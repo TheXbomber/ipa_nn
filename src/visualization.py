@@ -3,20 +3,44 @@ import networkx as nx
 import plotly.graph_objects as go
 from src.constellation import EARTH_RADIUS
 
-def generate_earth_sphere():
+def generate_earth_sphere(width=512, height=256):
     """
-    Generates coordinates for rendering Earth as a 3D sphere.
+    Generates coordinates for rendering Earth as a 3D sphere, along with
+    its texture mapping coordinates and colorscale if texture exists.
     """
-    # Create sphere coordinates
-    lats = np.linspace(0, np.pi, 50)
-    lons = np.linspace(0, 2 * np.pi, 100)
+    import os
+    from PIL import Image
     
-    # Grid of coordinates
+    lats = np.linspace(0, np.pi, height)
+    lons = np.linspace(-np.pi, np.pi, width)
+    
     x = EARTH_RADIUS * np.outer(np.cos(lons), np.sin(lats))
     y = EARTH_RADIUS * np.outer(np.sin(lons), np.sin(lats))
     z = EARTH_RADIUS * np.outer(np.ones(np.size(lons)), np.cos(lats))
     
-    return x, y, z
+    # Try to load local earth texture
+    cache_dir = os.path.dirname(os.path.abspath(__file__))
+    img_path = os.path.join(cache_dir, "earth_texture.jpg")
+    
+    if os.path.exists(img_path):
+        try:
+            img = Image.open(img_path).resize((width, height))
+            img_indexed = img.convert('P', palette=Image.Palette.ADAPTIVE, colors=256)
+            img_array = np.array(img_indexed)
+            
+            palette = img_indexed.getpalette()
+            colorscale = []
+            for val in range(256):
+                r = palette[3 * val]
+                g = palette[3 * val + 1]
+                b = palette[3 * val + 2]
+                colorscale.append([val / 255.0, f"rgb({r},{g},{b})"])
+            
+            return x, y, z, img_array.T, colorscale
+        except Exception as e:
+            print(f"Warning: Failed to process Earth texture ({e}). Using default sphere color.")
+            
+    return x, y, z, None, None
 
 def create_3d_visualization(G: nx.Graph, highlight_path: list[str] = None, title: str = "Satellite Constellation Network") -> go.Figure:
     """
@@ -33,17 +57,29 @@ def create_3d_visualization(G: nx.Graph, highlight_path: list[str] = None, title
     fig = go.Figure()
     
     # 1. Add Earth surface
-    ex, ey, ez = generate_earth_sphere()
-    # Deep blue/gray ocean color scale for a premium dark mode look
-    fig.add_trace(go.Surface(
-        x=ex, y=ey, z=ez,
-        colorscale=[[0, '#101f30'], [1, '#1a365d']],
-        showscale=False,
-        opacity=0.7,
-        name='Earth',
-        hoverinfo='skip',
-        lighting=dict(ambient=0.6, diffuse=0.8, roughness=0.9, specular=0.2)
-    ))
+    ex, ey, ez, tex, colorscale = generate_earth_sphere()
+    # Deep blue/gray ocean color scale for a premium dark mode look if texture is not found
+    if tex is not None:
+        fig.add_trace(go.Surface(
+            x=ex, y=ey, z=ez,
+            surfacecolor=tex,
+            colorscale=colorscale,
+            showscale=False,
+            opacity=1.0,
+            name='Earth',
+            hoverinfo='skip',
+            lighting=dict(ambient=0.6, diffuse=0.8, roughness=0.9, specular=0.2)
+        ))
+    else:
+        fig.add_trace(go.Surface(
+            x=ex, y=ey, z=ez,
+            colorscale=[[0, '#101f30'], [1, '#1a365d']],
+            showscale=False,
+            opacity=0.7,
+            name='Earth',
+            hoverinfo='skip',
+            lighting=dict(ambient=0.6, diffuse=0.8, roughness=0.9, specular=0.2)
+        ))
     
     # 2. Plot orbits
     # We can reconstruct orbits from the satellite locations grouped by plane.
@@ -302,16 +338,28 @@ def create_animated_3d_visualization(sim_results: dict[float, tuple[nx.Graph, li
     G_first, _ = sim_results[t_first]
     
     # 1. Add Earth surface (Static Trace index 0)
-    ex, ey, ez = generate_earth_sphere()
-    fig.add_trace(go.Surface(
-        x=ex, y=ey, z=ez,
-        colorscale=[[0, '#101f30'], [1, '#1a365d']],
-        showscale=False,
-        opacity=0.7,
-        name='Earth',
-        hoverinfo='skip',
-        lighting=dict(ambient=0.6, diffuse=0.8, roughness=0.9, specular=0.2)
-    ))
+    ex, ey, ez, tex, colorscale = generate_earth_sphere()
+    if tex is not None:
+        fig.add_trace(go.Surface(
+            x=ex, y=ey, z=ez,
+            surfacecolor=tex,
+            colorscale=colorscale,
+            showscale=False,
+            opacity=1.0,  # Fully opaque so we don't see the back side
+            name='Earth',
+            hoverinfo='skip',
+            lighting=dict(ambient=0.6, diffuse=0.8, roughness=0.9, specular=0.2)
+        ))
+    else:
+        fig.add_trace(go.Surface(
+            x=ex, y=ey, z=ez,
+            colorscale=[[0, '#101f30'], [1, '#1a365d']],
+            showscale=False,
+            opacity=0.7,
+            name='Earth',
+            hoverinfo='skip',
+            lighting=dict(ambient=0.6, diffuse=0.8, roughness=0.9, specular=0.2)
+        ))
     
     # 2. Add static Ground Stations (Static Trace index 1)
     gs_x, gs_y, gs_z, gs_text = [], [], [], []
