@@ -1,4 +1,6 @@
 import os
+import argparse
+
 from src import (
     WalkerDeltaConstellation,
     GroundStation,
@@ -7,15 +9,15 @@ from src import (
     export_visualization_html
 )
 
-def main():
+def main(T=100, P=5, F=2, inc=53.0, alt=550.0, gs_1="London", gs_2="Tokyo"):
     print("=" * 60)
-    # 1. Define Walker Delta constellation: 100 satellites, 5 planes, phasing 2
-    # This is a 53-degree inclined constellation at 550 km altitude.
-    T = 100
-    P = 5
-    F = 2
-    inc = 53.0
-    alt = 550.0
+
+    # 1. Define Walker Delta constellation:
+    # T satellites
+    # P planes
+    # F phasing
+    # inc degree of inclination
+    # alt km of altitude.
     
     print(f"Initializing Walker Delta Constellation: {inc:g}° {T}/{P}/{F} at {alt} km altitude...")
     constellation = WalkerDeltaConstellation(T=T, P=P, F=F, i_deg=inc, h_km=alt)
@@ -74,7 +76,8 @@ def main():
     # 7. Generate a 3D HTML visualization with a slider for all timesteps
     # We will track the routing path between London and Tokyo (which was connected at t=0)
     # to show off dynamic link transitions.
-    highlight_pair = ("London", "Tokyo")
+
+    highlight_pair = (gs_1, gs_2)
     print(f"\nGenerating 3D interactive visualization with timestep slider for {highlight_pair[0]} <-> {highlight_pair[1]}...")
     
     fig = create_animated_3d_visualization(
@@ -89,4 +92,22 @@ def main():
     print("=" * 60)
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description="Run Walker Delta Constellation Routing Simulation")
+    parser.add_argument("-T", "--satellites", type=int, default=100, help="Total number of satellites (default: 100)")
+    parser.add_argument("-P", "--planes", type=int, default=5, help="Number of orbital planes (default: 5)")
+    parser.add_argument("-F", "--phasing", type=int, default=2, help="Phasing parameter (default: 2)")
+    parser.add_argument("-i", "--inclination", type=float, default=53.0, help="Inclination in degrees (default: 53.0)")
+    parser.add_argument("-a", "--altitude", type=float, default=550.0, help="Altitude in km (default: 550.0)")
+    parser.add_argument("-gs1", "--ground_station_1", type=str, default="London", help="First ground station (default: London)")
+    parser.add_argument("-gs2", "--ground_station_2", type=str, default="Tokyo", help="Second ground station (default: Tokyo)")
+    
+    args = parser.parse_args()
+    main(
+        T=args.satellites,
+        P=args.planes,
+        F=args.phasing,
+        inc=args.inclination,
+        alt=args.altitude,
+        gs_1=args.ground_station_1,
+        gs_2=args.ground_station_2
+    )

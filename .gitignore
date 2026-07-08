@@ -14,3 +14,5 @@ __pycache__/
 .idea/
 *.swp
 *~
+
+satellite_network_simulation.html
