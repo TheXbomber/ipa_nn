@@ -42,6 +42,81 @@ def generate_earth_sphere(width=512, height=256):
             
     return x, y, z, None, None
 
+def generate_3d_spheres(positions: list[np.ndarray], radius: float = 80000.0, is_satellite: bool = False, lats_num: int = 6, lons_num: int = 8):
+    """
+    Generates combined Mesh3d coordinates for 3D spheres centered/aligned at positions.
+    For ground stations (not is_satellite), the sphere is shifted so its bottom point touches P.
+    For satellites, the sphere is centered at S.
+    """
+    x_all, y_all, z_all = [], [], []
+    i_all, j_all, k_all = [], [], []
+    
+    # Generate template sphere coordinates centered at 0
+    phi = np.linspace(0, np.pi, lats_num)
+    theta = np.linspace(0, 2 * np.pi, lons_num, endpoint=False)
+    
+    sphere_verts = []
+    sphere_verts.append(np.array([0.0, 0.0, 1.0])) # North pole
+    for p in phi[1:-1]:
+        sin_p = np.sin(p)
+        cos_p = np.cos(p)
+        for t in theta:
+            sphere_verts.append(np.array([sin_p * np.cos(t), sin_p * np.sin(t), cos_p]))
+    sphere_verts.append(np.array([0.0, 0.0, -1.0])) # South pole
+    
+    sphere_verts = np.array(sphere_verts)
+    num_verts_per_sphere = len(sphere_verts)
+    
+    triangles = []
+    # North pole triangles
+    for idx in range(lons_num):
+        next_idx = 1 + (idx + 1) % lons_num
+        triangles.append([0, 1 + idx, next_idx])
+        
+    # Middle bands
+    for band in range(lats_num - 3):
+        start_ring1 = 1 + band * lons_num
+        start_ring2 = 1 + (band + 1) * lons_num
+        for idx in range(lons_num):
+            next_idx = (idx + 1) % lons_num
+            triangles.append([start_ring1 + idx, start_ring2 + idx, start_ring2 + next_idx])
+            triangles.append([start_ring1 + idx, start_ring2 + next_idx, start_ring1 + next_idx])
+            
+    # South pole triangles
+    south_pole_idx = num_verts_per_sphere - 1
+    start_last_ring = south_pole_idx - lons_num
+    for idx in range(lons_num):
+        next_idx = start_last_ring + (idx + 1) % lons_num
+        triangles.append([south_pole_idx, next_idx, start_last_ring + idx])
+        
+    triangles = np.array(triangles)
+    
+    for p_idx, P in enumerate(positions):
+        norm_P = np.linalg.norm(P)
+        if norm_P == 0:
+            continue
+        n = P / norm_P
+        
+        if is_satellite:
+            center = P
+        else:
+            center = P + radius * n
+            
+        start_vert_idx = p_idx * num_verts_per_sphere
+        
+        for v in sphere_verts:
+            vert_pos = center + radius * v
+            x_all.append(vert_pos[0])
+            y_all.append(vert_pos[1])
+            z_all.append(vert_pos[2])
+            
+        for tri in triangles:
+            i_all.append(start_vert_idx + tri[0])
+            j_all.append(start_vert_idx + tri[1])
+            k_all.append(start_vert_idx + tri[2])
+            
+    return x_all, y_all, z_all, i_all, j_all, k_all, num_verts_per_sphere
+
 def create_3d_visualization(G: nx.Graph, highlight_path: list[str] = None, title: str = "Satellite Constellation Network") -> go.Figure:
     """
     Generates a 3D interactive Plotly visualization of the satellite constellation network.
@@ -218,11 +293,12 @@ def create_3d_visualization(G: nx.Graph, highlight_path: list[str] = None, title
         ))
 
     # 4. Plot nodes (Satellites & Ground Stations)
-    sat_x, sat_y, sat_z, sat_text = [], [], [], []
-    gs_x, gs_y, gs_z, gs_text = [], [], [], []
+    sat_positions = []
+    sat_text = []
+    gs_positions = []
+    gs_text = []
     
-    # If a node is in the highlight path, we'll plot it as a highlighted marker
-    highlight_nodes_x, highlight_nodes_y, highlight_nodes_z, highlight_nodes_text = [], [], [], []
+    highlight_nodes_info = [] # list of (pos, is_sat, text)
     highlight_nodes_set = set(highlight_path) if highlight_path else set()
     
     for node, data in G.nodes(data=True):
@@ -230,42 +306,71 @@ def create_3d_visualization(G: nx.Graph, highlight_path: list[str] = None, title
         node_type = data['type']
         
         if node in highlight_nodes_set:
-            highlight_nodes_x.append(pos[0])
-            highlight_nodes_y.append(pos[1])
-            highlight_nodes_z.append(pos[2])
-            highlight_nodes_text.append(f"<b>{node}</b> (On Route)<br>Type: {node_type}")
+            is_sat = (node_type == 'satellite')
+            if is_sat:
+                info_text = f"<b>{node}</b> (On Route)<br>Satellite<br>Plane: {data['plane']}<br>Index: {data['sat_idx']}"
+            else:
+                info_text = f"<b>{node}</b> (On Route)<br>Ground Station"
+            highlight_nodes_info.append((pos, is_sat, info_text))
             continue
             
         if node_type == 'satellite':
-            sat_x.append(pos[0])
-            sat_y.append(pos[1])
-            sat_z.append(pos[2])
+            sat_positions.append(pos)
             sat_text.append(f"Satellite: {node}<br>Plane: {data['plane']}<br>Index: {data['sat_idx']}")
         elif node_type == 'ground_station':
-            gs_x.append(pos[0])
-            gs_y.append(pos[1])
-            gs_z.append(pos[2])
+            gs_positions.append(pos)
             gs_text.append(f"Ground Station: {node}")
-
-    # Add Satellites Scatter3d
-    fig.add_trace(go.Scatter3d(
-        x=sat_x, y=sat_y, z=sat_z,
-        mode='markers',
-        marker=dict(size=4, color='#64b5f6', opacity=0.9, symbol='circle'),
-        text=sat_text,
-        hoverinfo='text',
-        name='Satellite'
-    ))
-    
-    # Add Ground Stations Scatter3d
-    fig.add_trace(go.Scatter3d(
-        x=gs_x, y=gs_y, z=gs_z,
-        mode='markers',
-        marker=dict(size=7, color='#ff7043', opacity=0.95, symbol='diamond'),
-        text=gs_text,
-        hoverinfo='text',
-        name='Ground Station'
-    ))
+            
+    # Add Satellites Mesh3d
+    if sat_positions:
+        sx, sy, sz, si, sj, sk, num_verts = generate_3d_spheres(sat_positions, radius=120000.0, is_satellite=True)
+        sat_text_repeated = []
+        for txt in sat_text:
+            sat_text_repeated.extend([txt] * num_verts)
+        fig.add_trace(go.Mesh3d(
+            x=sx, y=sy, z=sz, i=si, j=sj, k=sk,
+            color='#64b5f6', opacity=0.9, flatshading=True,
+            text=sat_text_repeated, hoverinfo='text',
+            name='Satellite',
+            showlegend=True
+        ))
+        
+    # Add Ground Stations Mesh3d
+    if gs_positions:
+        mx, my, mz, mi, mj, mk, num_verts = generate_3d_spheres(gs_positions, radius=150000.0, is_satellite=False)
+        gs_text_repeated = []
+        for txt in gs_text:
+            gs_text_repeated.extend([txt] * num_verts)
+        fig.add_trace(go.Mesh3d(
+            x=mx, y=my, z=mz, i=mi, j=mj, k=mk,
+            color='#ff7043', opacity=0.95, flatshading=True,
+            text=gs_text_repeated, hoverinfo='text',
+            name='Ground Station',
+            showlegend=True
+        ))
+        
+    # Add Highlighted Nodes Mesh3d
+    if highlight_nodes_info:
+        hx, hy, hz, hi, hj, hk = [], [], [], [], [], []
+        highlight_text_repeated = []
+        for idx, (pos, is_sat, txt) in enumerate(highlight_nodes_info):
+            cur_x, cur_y, cur_z, cur_i, cur_j, cur_k, num_verts = generate_3d_spheres([pos], radius=150000.0 if is_sat else 180000.0, is_satellite=is_sat)
+            shift = idx * num_verts
+            hx.extend(cur_x)
+            hy.extend(cur_y)
+            hz.extend(cur_z)
+            hi.extend([val + shift for val in cur_i])
+            hj.extend([val + shift for val in cur_j])
+            hk.extend([val + shift for val in cur_k])
+            highlight_text_repeated.extend([txt] * num_verts)
+            
+        fig.add_trace(go.Mesh3d(
+            x=hx, y=hy, z=hz, i=hi, j=hj, k=hk,
+            color='#00ffcc', opacity=1.0, flatshading=True,
+            text=highlight_text_repeated, hoverinfo='text',
+            name='Route Node',
+            showlegend=True
+        ))
 
     # Add Highlighted Nodes Scatter3d
     if highlight_nodes_x:
@@ -362,23 +467,26 @@ def create_animated_3d_visualization(sim_results: dict[float, tuple[nx.Graph, li
         ))
     
     # 2. Add static Ground Stations (Static Trace index 1)
-    gs_x, gs_y, gs_z, gs_text = [], [], [], []
+    gs_positions = []
+    gs_text = []
     for node, data in G_first.nodes(data=True):
         if data.get('type') == 'ground_station':
             pos = data['pos']
-            gs_x.append(pos[0])
-            gs_y.append(pos[1])
-            gs_z.append(pos[2])
+            gs_positions.append(pos)
             gs_text.append(f"Ground Station: {node}")
             
-    fig.add_trace(go.Scatter3d(
-        x=gs_x, y=gs_y, z=gs_z,
-        mode='markers',
-        marker=dict(size=7, color='#ff7043', opacity=0.95, symbol='diamond'),
-        text=gs_text,
-        hoverinfo='text',
-        name='Ground Station'
-    ))
+    if gs_positions:
+        mx, my, mz, mi, mj, mk, num_verts = generate_3d_spheres(gs_positions, radius=150000.0, is_satellite=False)
+        gs_text_repeated = []
+        for txt in gs_text:
+            gs_text_repeated.extend([txt] * num_verts)
+        fig.add_trace(go.Mesh3d(
+            x=mx, y=my, z=mz, i=mi, j=mj, k=mk,
+            color='#ff7043', opacity=0.95, flatshading=True,
+            text=gs_text_repeated, hoverinfo='text',
+            name='Ground Station',
+            showlegend=True
+        ))
     
     # 3. Add static dummy traces for Legend to remain visible across all timesteps (Static Traces indices 2-7)
     fig.add_trace(go.Scatter3d(
@@ -569,44 +677,45 @@ def create_animated_3d_visualization(sim_results: dict[float, tuple[nx.Graph, li
         ))
         
         # C. Satellites (Scatter3d)
-        sat_x, sat_y, sat_z, sat_text = [], [], [], []
-        highlight_nodes_x, highlight_nodes_y, highlight_nodes_z, highlight_nodes_text = [], [], [], []
+        # C. Satellites (Mesh3d)
+        sat_positions = []
+        sat_text = []
+        
+        highlight_nodes_info = [] # list of (pos, is_sat, text)
         highlight_nodes_set = set(current_path) if current_path else set()
         
         for node, data in G.nodes(data=True):
-            if data['type'] == 'ground_station':
-                if node in highlight_nodes_set:
-                    pos = data['pos']
-                    highlight_nodes_x.append(pos[0])
-                    highlight_nodes_y.append(pos[1])
-                    highlight_nodes_z.append(pos[2])
-                    highlight_nodes_text.append(f"<b>{node}</b> (On Route)")
+            pos = data['pos']
+            node_type = data['type']
+            
+            if node in highlight_nodes_set:
+                is_sat = (node_type == 'satellite')
+                if is_sat:
+                    info_text = f"<b>{node}</b> (On Route)<br>Satellite<br>Plane: {data['plane']}<br>Index: {data['sat_idx']}"
+                else:
+                    info_text = f"<b>{node}</b> (On Route)<br>Ground Station"
+                highlight_nodes_info.append((pos, is_sat, info_text))
                 continue
                 
-            pos = data['pos']
-            if node in highlight_nodes_set:
-                highlight_nodes_x.append(pos[0])
-                highlight_nodes_y.append(pos[1])
-                highlight_nodes_z.append(pos[2])
-                highlight_nodes_text.append(f"<b>{node}</b> (On Route)<br>Satellite<br>Plane: {data['plane']}<br>Index: {data['sat_idx']}")
-            else:
-                sat_x.append(pos[0])
-                sat_y.append(pos[1])
-                sat_z.append(pos[2])
+            if node_type == 'satellite':
+                sat_positions.append(pos)
                 sat_text.append(f"Satellite: {node}<br>Plane: {data['plane']}<br>Index: {data['sat_idx']}")
                 
-        fig.add_trace(go.Scatter3d(
-            x=sat_x, y=sat_y, z=sat_z,
-            mode='markers',
-            marker=dict(size=3.5, color='#64b5f6', opacity=0.85),
-            text=sat_text,
-            hoverinfo='text',
-            name='Satellite',
-            legendgroup='satellite',
-            showlegend=False,
-            visible=is_visible
-        ))
-        
+        if sat_positions:
+            sx, sy, sz, si, sj, sk, num_verts = generate_3d_spheres(sat_positions, radius=120000.0, is_satellite=True)
+            sat_text_repeated = []
+            for txt in sat_text:
+                sat_text_repeated.extend([txt] * num_verts)
+            fig.add_trace(go.Mesh3d(
+                x=sx, y=sy, z=sz, i=si, j=sj, k=sk,
+                color='#64b5f6', opacity=0.9, flatshading=True,
+                text=sat_text_repeated, hoverinfo='text',
+                name='Satellite',
+                visible=is_visible
+            ))
+        else:
+            fig.add_trace(go.Mesh3d(x=[], y=[], z=[], i=[], j=[], k=[], visible=is_visible))
+            
         # D. Route Path (Highlighted links)
         fig.add_trace(go.Scatter3d(
             x=highlight_trace['x'], y=highlight_trace['y'], z=highlight_trace['z'],
@@ -619,18 +728,30 @@ def create_animated_3d_visualization(sim_results: dict[float, tuple[nx.Graph, li
             visible=is_visible
         ))
         
-        # E. Route Nodes (Highlighted nodes)
-        fig.add_trace(go.Scatter3d(
-            x=highlight_nodes_x, y=highlight_nodes_y, z=highlight_nodes_z,
-            mode='markers',
-            marker=dict(size=7.5, color='#00ffcc', opacity=1.0, line=dict(color='white', width=1.2)),
-            text=highlight_nodes_text,
-            hoverinfo='text',
-            name='Route Node',
-            legendgroup='route_node',
-            showlegend=False,
-            visible=is_visible
-        ))
+        # E. Route Nodes (Mesh3d)
+        if highlight_nodes_info:
+            hx, hy, hz, hi, hj, hk = [], [], [], [], [], []
+            highlight_text_repeated = []
+            for h_idx, (pos, is_sat, txt) in enumerate(highlight_nodes_info):
+                cur_x, cur_y, cur_z, cur_i, cur_j, cur_k, num_verts = generate_3d_spheres([pos], radius=150000.0 if is_sat else 180000.0, is_satellite=is_sat)
+                shift = h_idx * num_verts
+                hx.extend(cur_x)
+                hy.extend(cur_y)
+                hz.extend(cur_z)
+                hi.extend([val + shift for val in cur_i])
+                hj.extend([val + shift for val in cur_j])
+                hk.extend([val + shift for val in cur_k])
+                highlight_text_repeated.extend([txt] * num_verts)
+                
+            fig.add_trace(go.Mesh3d(
+                x=hx, y=hy, z=hz, i=hi, j=hj, k=hk,
+                color='#00ffcc', opacity=1.0, flatshading=True,
+                text=highlight_text_repeated, hoverinfo='text',
+                name='Route Node',
+                visible=is_visible
+            ))
+        else:
+            fig.add_trace(go.Mesh3d(x=[], y=[], z=[], i=[], j=[], k=[], visible=is_visible))
         
     # Create slider steps
     sliders_steps = []
