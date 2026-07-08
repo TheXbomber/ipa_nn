@@ -37,14 +37,14 @@ def main(T=100, P=5, F=2, inc=53.0, alt=550.0, gs_1="London", gs_2="Tokyo"):
 
     # 3. Create Simulator
     print("\nInitializing Simulator...")
-    # GSL elevation threshold is set to 15 degrees, ISLs up to 4500 km
+    # GSL elevation threshold is set to 7 degrees, ISLs up to 4500 km
     simulator = SatelliteRoutingSimulator(
         constellation=constellation,
         ground_stations=ground_stations,
         max_isl_distance=4500000.0,
-        min_elevation_deg=15.0,
+        min_elevation_deg=7.0,
         inter_plane_strategy='closest', # Try 'grid' or 'closest'
-        gsl_strategy='closest'       # Connect each GS to closest visible satellite
+        gsl_strategy='closest'       # Connect each GS to closest visible satellite ('closest' or 'all_visible')
     )
 
     # 4. Run Simulation over 30 minutes (1800 seconds) with a 60 second step size

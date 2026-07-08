@@ -15,4 +15,6 @@ __pycache__/
 *.swp
 *~
 
+# Simulation data
+*.jsonl
 satellite_network_simulation.html

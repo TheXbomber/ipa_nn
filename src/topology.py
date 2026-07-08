@@ -171,7 +171,8 @@ class NetworkTopology:
                 el_deg = gs.elevation_angle_deg(sat_pos)
                 if el_deg >= self.min_elevation_deg:
                     # Double-check physical blockage by Earth (usually matches elevation check, but safe to verify)
-                    if line_of_sight_exists(gs_pos, sat_pos, EARTH_RADIUS): # GSL can go closer to surface than satellite-to-satellite
+                    # Added 1.0 tolerance to avoid rounding errors, GSL can go closer to surface than satellite-to-satellite.
+                    if line_of_sight_exists(gs_pos, sat_pos, EARTH_RADIUS - 1.0): 
                         dist = np.linalg.norm(sat_pos - gs_pos)
                         visible_sats.append((sat.sat_id, dist))
                         
