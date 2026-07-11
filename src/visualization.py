@@ -442,7 +442,7 @@ def create_animated_3d_visualization(sim_results: dict[float, tuple[nx.Graph, li
     t_first = sorted_t[0]
     G_first, _ = sim_results[t_first]
     
-    # 1. Add Earth surface (Static Trace index 0)
+    # Add Earth surface (Static Trace index 0)
     ex, ey, ez, tex, colorscale = generate_earth_sphere()
     if tex is not None:
         fig.add_trace(go.Surface(
@@ -466,7 +466,7 @@ def create_animated_3d_visualization(sim_results: dict[float, tuple[nx.Graph, li
             lighting=dict(ambient=0.6, diffuse=0.8, roughness=0.9, specular=0.2)
         ))
     
-    # 2. Add static Ground Stations (Static Trace index 1)
+    #  Add static Ground Stations (Static Trace index 1)
     gs_positions = []
     gs_text = []
     for node, data in G_first.nodes(data=True):
@@ -488,7 +488,7 @@ def create_animated_3d_visualization(sim_results: dict[float, tuple[nx.Graph, li
             showlegend=True
         ))
     
-    # 3. Add static dummy traces for Legend to remain visible across all timesteps (Static Traces indices 2-7)
+    # Add static dummy traces for Legend to remain visible across all timesteps (Static Traces indices 2-7)
     fig.add_trace(go.Scatter3d(
         x=[None], y=[None], z=[None],
         mode='lines',
@@ -566,7 +566,7 @@ def create_animated_3d_visualization(sim_results: dict[float, tuple[nx.Graph, li
             if connected_paths:
                 current_path = connected_paths[0]['path']
                 
-        # A. Orbits
+        # Orbits
         planes = {}
         for node, data in G.nodes(data=True):
             if data.get('type') == 'satellite':
@@ -611,7 +611,7 @@ def create_animated_3d_visualization(sim_results: dict[float, tuple[nx.Graph, li
             visible=is_visible
         ))
         
-        # B. Edges (Links)
+        # Edges (Links)
         edge_traces = {
             'intra_isl': {'x': [], 'y': [], 'z': []},
             'inter_isl': {'x': [], 'y': [], 'z': []},
@@ -676,8 +676,8 @@ def create_animated_3d_visualization(sim_results: dict[float, tuple[nx.Graph, li
             visible=is_visible
         ))
         
-        # C. Satellites (Scatter3d)
-        # C. Satellites (Mesh3d)
+        # Satellites (Scatter3d)
+        # Satellites (Mesh3d)
         sat_positions = []
         sat_text = []
         
@@ -716,7 +716,7 @@ def create_animated_3d_visualization(sim_results: dict[float, tuple[nx.Graph, li
         else:
             fig.add_trace(go.Mesh3d(x=[], y=[], z=[], i=[], j=[], k=[], visible=is_visible))
             
-        # D. Route Path (Highlighted links)
+        # Route Path (Highlighted links)
         fig.add_trace(go.Scatter3d(
             x=highlight_trace['x'], y=highlight_trace['y'], z=highlight_trace['z'],
             mode='lines',
@@ -728,7 +728,7 @@ def create_animated_3d_visualization(sim_results: dict[float, tuple[nx.Graph, li
             visible=is_visible
         ))
         
-        # E. Route Nodes (Mesh3d)
+        # Route Nodes (Mesh3d)
         if highlight_nodes_info:
             hx, hy, hz, hi, hj, hk = [], [], [], [], [], []
             highlight_text_repeated = []

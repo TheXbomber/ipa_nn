@@ -41,7 +41,7 @@ class Satellite:
             t: Time in seconds since t=0.
             
         Returns:
-            A numpy array of shape (3,) representing [x, y, z] coordinates in meters.
+            A numpy array representing [x, y, z] coordinates in meters.
         """
         # Mean anomaly at time t
         M = (self.mean_anomaly_0 + self.n * t) % (2 * np.pi)
@@ -54,12 +54,11 @@ class Satellite:
         y_orb = self.a * np.sin(u)
         
         # Rotate from orbital plane to ECI frame:
-        # R_z(raan) * R_x(inc) * [x_orb, y_orb, 0]^T
         cos_raan = np.cos(self.raan_0)
         sin_raan = np.sin(self.raan_0)
         cos_inc = np.cos(self.i)
         sin_inc = np.sin(self.i)
-        
+        # R_z(raan) * R_x(inc) * [x_orb, y_orb, 0]^T
         x_eci = x_orb * cos_raan - y_orb * sin_raan * cos_inc
         y_eci = x_orb * sin_raan + y_orb * cos_raan * cos_inc
         z_eci = y_orb * sin_inc
@@ -84,7 +83,6 @@ class Satellite:
         # Rotate ECI around Z-axis by -theta_e (clockwise)
         cos_theta = np.cos(theta_e)
         sin_theta = np.sin(theta_e)
-        
         x_ecef = pos_eci[0] * cos_theta + pos_eci[1] * sin_theta
         y_ecef = -pos_eci[0] * sin_theta + pos_eci[1] * cos_theta
         z_ecef = pos_eci[2]
@@ -98,9 +96,9 @@ class WalkerDeltaConstellation:
     Defined by:
         T: Total number of satellites
         P: Number of orbital planes
-        F: Phasing parameter (integer 0 to P-1)
+        F: Phasing parameter (integer 0 to P-1) - relative spaxing between satellites in adjacent planes
         i: Inclination (degrees)
-        h: Altitude above Earth's surface (km)
+        h_km: Altitude above Earth's surface (km)
     """
     def __init__(self, T: int, P: int, F: int, i_deg: float, h_km: float):
         if T % P != 0:
@@ -126,7 +124,7 @@ class WalkerDeltaConstellation:
         Generates the satellites in the Walker Delta constellation.
         """
         for p in range(self.P):
-            # RAAN of plane p: spaced equally over [0, 2*pi)
+            # RAAN (Right Ascension of the Ascending Node) of plane p: spaced equally over [0, 2*pi)
             raan = (2 * np.pi / self.P) * p
             
             for s in range(self.sats_per_plane):

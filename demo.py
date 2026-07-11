@@ -12,7 +12,7 @@ from src import (
 def main(T=100, P=5, F=2, inc=53.0, alt=550.0, gs_1="London", gs_2="Tokyo"):
     print("=" * 60)
 
-    # 1. Define Walker Delta constellation:
+    # Define Walker Delta constellation:
     # T satellites
     # P planes
     # F phasing
@@ -23,7 +23,7 @@ def main(T=100, P=5, F=2, inc=53.0, alt=550.0, gs_1="London", gs_2="Tokyo"):
     constellation = WalkerDeltaConstellation(T=T, P=P, F=F, i_deg=inc, h_km=alt)
     print(f"Total satellites generated: {len(constellation.satellites)}")
     
-    # 2. Define Ground Stations across the globe
+    # Define Ground Stations
     print("\nDefining Ground Stations...")
     ground_stations = [
         GroundStation("New York", 40.7128, -74.0060),
@@ -35,27 +35,26 @@ def main(T=100, P=5, F=2, inc=53.0, alt=550.0, gs_1="London", gs_2="Tokyo"):
     for gs in ground_stations:
         print(f" - {gs.station_id}: Lat {gs.lat_deg}°, Lon {gs.lon_deg}°")
 
-    # 3. Create Simulator
+    # Create Simulator
     print("\nInitializing Simulator...")
-    # GSL elevation threshold is set to 7 degrees, ISLs up to 4500 km
     simulator = SatelliteRoutingSimulator(
         constellation=constellation,
         ground_stations=ground_stations,
-        max_isl_distance=4500000.0,
-        min_elevation_deg=7.0,
-        inter_plane_strategy='closest', # Try 'grid' or 'closest'
-        gsl_strategy='closest'       # Connect each GS to closest visible satellite ('closest' or 'all_visible')
+        max_isl_distance=4500000.0, # ISLs can be up to 4500 km
+        min_elevation_deg=7.0, # GSL elevation threshold set to 7 deg
+        inter_plane_strategy='closest', # Can be 'grid' or 'closest'
+        gsl_strategy='closest'       # Connect each GS to closest visible satellite (can be 'closest' or 'all_visible')
     )
 
-    # 4. Run Simulation over 30 minutes (1800 seconds) with a 60 second step size
-    duration = 1800.0
-    step = 60.0
+    # Run Simulation
+    duration = 1800.0 # 30 minutes
+    step = 60.0 # 60 second steps
     steps_count = int(duration / step)
     print(f"Running simulation for {duration / 60:.0f} minutes in {steps_count} steps...")
     
     sim_results = simulator.run_simulation(duration_s=duration, step_s=step)
     
-    # 5. Print quick summary of metrics
+    # Print quick summary of metrics
     df = simulator.get_metrics_dataframe()
     print("\nSimulation Metrics Summary:")
     print(df.to_string(index=False, formatters={
@@ -66,17 +65,14 @@ def main(T=100, P=5, F=2, inc=53.0, alt=550.0, gs_1="London", gs_2="Tokyo"):
         'time': '{:,.0f}s'.format
     }))
     
-    # 6. Export dataset for AI training
+    # Export dataset for AI training
     output_dir = './dataset'
     print(f"\nExporting dataset to directory '{output_dir}'...")
     simulator.export_dataset(sim_results, output_dir)
     print(f" - Created {os.path.join(output_dir, 'topology_dataset.jsonl')}")
     print(f" - Created {os.path.join(output_dir, 'routing_dataset.jsonl')}")
 
-    # 7. Generate a 3D HTML visualization with a slider for all timesteps
-    # We will track the routing path between London and Tokyo (which was connected at t=0)
-    # to show off dynamic link transitions.
-
+    # Generate a 3D HTML visualization
     highlight_pair = (gs_1, gs_2)
     print(f"\nGenerating 3D interactive visualization with timestep slider for {highlight_pair[0]} <-> {highlight_pair[1]}...")
     

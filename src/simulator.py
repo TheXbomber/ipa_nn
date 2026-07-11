@@ -43,13 +43,13 @@ class SatelliteRoutingSimulator:
         Returns:
             A tuple of (Graph at t, list of ground-station-to-ground-station paths details).
         """
-        # 1. Build the network topology graph at time t
+        # Build the network topology graph at time t
         G = self.topology_builder.build_graph(t)
         
-        # 2. Compute shortest paths between all pairs of ground stations
+        # Compute shortest paths between all pairs of ground stations
         paths = self.routing_solver.solve_all_ground_station_pairs(G, self.ground_stations)
         
-        # 3. Compute network performance metrics
+        # Compute network performance metrics
         metrics = self.routing_solver.compute_network_metrics(G, self.ground_stations)
         metrics['time'] = t
         self.metrics_history.append(metrics)

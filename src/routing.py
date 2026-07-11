@@ -120,7 +120,7 @@ class RoutingSolver:
             for dst, path in paths.items():
                 if dst == source:
                     continue
-                # The next-hop is the second node in the path list
+                # Set the next hop
                 routing_table[dst] = path[1]
             return routing_table
         except Exception:

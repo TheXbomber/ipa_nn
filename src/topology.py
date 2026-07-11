@@ -102,7 +102,7 @@ class NetworkTopology:
                 pos=gs.get_position_ecef()
             )
             
-        # 1. Establish Intra-plane ISLs (Permanent loops within each plane)
+        # Establish Intra-plane ISLs (Permanent loops within each plane)
         S = self.constellation.sats_per_plane
         P = self.constellation.P
         for p in range(P):
@@ -114,14 +114,14 @@ class NetworkTopology:
                 pos2 = sat_positions[sat2_id]
                 dist = np.linalg.norm(pos2 - pos1)
                 
-                # Check for line of sight and max range (usually intra-plane links are short and clear)
+                # Check for line of sight and max range
                 if dist <= self.max_isl_distance and line_of_sight_exists(pos1, pos2, self.earth_blockage_radius):
                     G.add_edge(sat1_id, sat2_id, type='intra_isl', weight=dist, distance=dist)
                     
-        # 2. Establish Inter-plane ISLs
+        # Establish Inter-plane ISLs
         if P > 1 and self.inter_plane_strategy != 'none':
             if self.inter_plane_strategy == 'grid':
-                # Standard grid topology: satellite s in plane p connects to satellite s in plane p+1
+                # Grid topology: satellite s in plane p connects to satellite s in plane p+1
                 for p in range(P):
                     p_next = (p + 1) % P
                     for s in range(S):
@@ -159,7 +159,7 @@ class NetworkTopology:
                         if best_sat2_id is not None:
                             G.add_edge(sat1_id, best_sat2_id, type='inter_isl', weight=min_dist, distance=min_dist)
 
-        # 3. Establish Ground-to-Satellite Links (GSLs)
+        # Establish Ground-to-Satellite Links (GSLs)
         for gs in self.ground_stations:
             gs_pos = gs.get_position_ecef()
             visible_sats = []
@@ -167,11 +167,10 @@ class NetworkTopology:
             for sat in self.constellation.satellites:
                 sat_pos = sat_positions[sat.sat_id]
                 
-                # Check elevation angle first (this implicitly checks line of sight if elevation > 0)
+                # Check elevation angle first (implicitly checks line of sight if elevation > 0)
                 el_deg = gs.elevation_angle_deg(sat_pos)
                 if el_deg >= self.min_elevation_deg:
-                    # Double-check physical blockage by Earth (usually matches elevation check, but safe to verify)
-                    # Added 1.0 tolerance to avoid rounding errors, GSL can go closer to surface than satellite-to-satellite.
+                    # Double-check physical blockage by Earth (added 1.0 tolerance to avoid rounding errors)
                     if line_of_sight_exists(gs_pos, sat_pos, EARTH_RADIUS - 1.0): 
                         dist = np.linalg.norm(sat_pos - gs_pos)
                         visible_sats.append((sat.sat_id, dist))
