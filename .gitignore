@@ -18,3 +18,8 @@ __pycache__/
 # Simulation data
 *.jsonl
 satellite_network_simulation.html
+
+# Models
+*.pt
+*.onnx
+*.onnx.data

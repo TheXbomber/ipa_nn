@@ -47,7 +47,7 @@ def convert_simulator_data_to_pyg(snap_dict: dict, routing_dict: dict, norm_radi
     edge_index = torch.tensor([coo_src, coo_dst], dtype=torch.long)
 
     # 4. Map simulator next_hop_tables directly to port training targets (y)
-    src_nodes, dst_nodes, target_ports = [], []
+    src_nodes, dst_nodes, target_ports = [], [], []
 
     for src_id, table in next_hop_tables.items():
         if src_id not in node_id_to_idx:

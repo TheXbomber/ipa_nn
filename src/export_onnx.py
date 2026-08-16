@@ -38,14 +38,11 @@ if __name__ == "__main__":
         dummy_input,
         onnx_filename,
         export_params=True,        # Store the trained parameter weights inside the model
-        opset_version=11,          # ONNX opset version
+        opset_version=17,          # ONNX opset version
         do_constant_folding=True,  # Run constant folding optimization
         input_names=['input'],     # Define input tensor names
         output_names=['output'],   # Define output tensor names
-        dynamic_axes={
-            'input': {0: 'batch_size'},   # Allow dynamic batch sizes
-            'output': {0: 'batch_size'}
-        }
+        dynamo=False               # Force legacy exporter to inline weights
     )
     print("ONNX export complete.")
 
