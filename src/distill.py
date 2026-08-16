@@ -118,7 +118,7 @@ if __name__ == "__main__":
     # 1. Load Dataset
     print("Loading datasets...")
     try:
-        full_dataset = SatelliteDataset("topology_dataset.jsonl", "routing_dataset.jsonl")
+        full_dataset = SatelliteDataset("../data")
     except FileNotFoundError as e:
         print(f"Error loading dataset: {e}")
         print("Please ensure 'topology_dataset.jsonl' and 'routing_dataset.jsonl' are present in the root directory.")

@@ -16,7 +16,7 @@ if __name__ == "__main__":
     print(f"Using device: {device}")
 
     # Load dataset
-    full_dataset = SatelliteDataset("topology_dataset.jsonl", "routing_dataset.jsonl")
+    full_dataset = SatelliteDataset("../data")
     
     # Time-based split (80% Train, 20% Validation)
     train_size = int(0.8 * len(full_dataset))

@@ -1,6 +1,8 @@
 import json
 import torch
 from torch.utils.data import Dataset
+import os
+import glob
 import networkx as nx
 from torch_geometric.data import Data
 
@@ -80,8 +82,43 @@ def convert_simulator_data_to_pyg(snap_dict: dict, routing_dict: dict, norm_radi
     )
 
 class SatelliteDataset(Dataset):
-    def __init__(self, topo_path: str, routing_path: str):
+    def __init__(self, topo_path_or_dir: str, routing_path: str = None):
         self.pyg_snapshots = []
+        
+        # Scenario 1: Loaded with two explicit file paths (backwards compatibility)
+        if routing_path is not None:
+            self._load_file_pair(topo_path_or_dir, routing_path)
+        # Scenario 2: Loaded with a single directory path to scan multiple runs
+        else:
+            if os.path.isdir(topo_path_or_dir):
+                topo_patterns = [
+                    os.path.join(topo_path_or_dir, "*topology*.jsonl"),
+                    os.path.join(topo_path_or_dir, "topology_*.jsonl")
+                ]
+                topo_files = []
+                for pattern in topo_patterns:
+                    topo_files.extend(glob.glob(pattern))
+                topo_files = sorted(list(set(topo_files)))
+                
+                if not topo_files:
+                    print(f"Warning: No topology files found in directory '{topo_path_or_dir}'")
+                
+                for t_file in topo_files:
+                    dir_name = os.path.dirname(t_file)
+                    base_name = os.path.basename(t_file)
+                    
+                    r_base_name = base_name.replace("topology", "routing")
+                    r_file = os.path.join(dir_name, r_base_name)
+                    
+                    if os.path.exists(r_file):
+                        print(f"Loading paired dataset: {base_name} & {r_base_name}")
+                        self._load_file_pair(t_file, r_file)
+                    else:
+                        print(f"Warning: Paired routing file '{r_file}' not found for '{t_file}'")
+            else:
+                raise ValueError("If topo_path_or_dir is a file path, routing_path must also be provided.")
+
+    def _load_file_pair(self, topo_path: str, routing_path: str):
         with open(topo_path, "r") as f_top, open(routing_path, "r") as f_rout:
             for line_top, line_rout in zip(f_top, f_rout):
                 if line_top.strip() and line_rout.strip():
