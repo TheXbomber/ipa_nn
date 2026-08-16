@@ -83,22 +83,22 @@ class SatelliteRoutingSimulator:
         """
         return pd.DataFrame(self.metrics_history)
 
-    def export_dataset(self, sim_results: dict[float, tuple[nx.Graph, list[dict]]], output_dir: str):
+    def export_dataset(self, sim_results: dict[float, tuple[nx.Graph, list[dict]]], output_dir: str,
+                       topology_filename: str = 'topology_dataset.jsonl',
+                       routing_filename: str = 'routing_dataset.jsonl'):
         """
         Exports the simulation results into structured training datasets for AI modeling.
-        
-        Saves two main JSON Lines datasets:
-        1. topology_dataset.jsonl: Holds the network topology structure at each timestep (nodes & active edges).
-        2. routing_dataset.jsonl: Holds shortest-path routing queries and ground-truth routing tables.
         
         Args:
             sim_results: Output of run_simulation.
             output_dir: Directory where the datasets will be saved.
+            topology_filename: Filename for the topology dataset.
+            routing_filename: Filename for the routing dataset.
         """
         os.makedirs(output_dir, exist_ok=True)
         
-        topology_file = os.path.join(output_dir, 'topology_dataset.jsonl')
-        routing_file = os.path.join(output_dir, 'routing_dataset.jsonl')
+        topology_file = os.path.join(output_dir, topology_filename)
+        routing_file = os.path.join(output_dir, routing_filename)
         
         with open(topology_file, 'w') as f_top, open(routing_file, 'w') as f_rout:
             for t, (G, paths) in sim_results.items():
