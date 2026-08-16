@@ -36,6 +36,7 @@ def convert_simulator_data_to_pyg(snap_dict: dict, routing_dict: dict, norm_radi
 
     # 3. Construct edge_index COO tensor & NetworkX graph for local port indexing
     nx_graph = nx.Graph()
+    nx_graph.add_nodes_from(node_id_to_idx.values())  # Ensure isolated nodes are added to prevent NetworkXError
     coo_src, coo_dst = [], []
 
     for edge in edges_list:
@@ -115,8 +116,10 @@ class SatelliteDataset(Dataset):
                         self._load_file_pair(t_file, r_file)
                     else:
                         print(f"Warning: Paired routing file '{r_file}' not found for '{t_file}'")
-            else:
+            elif os.path.exists(topo_path_or_dir):
                 raise ValueError("If topo_path_or_dir is a file path, routing_path must also be provided.")
+            else:
+                raise FileNotFoundError(f"Directory or file path '{topo_path_or_dir}' does not exist.")
 
     def _load_file_pair(self, topo_path: str, routing_path: str):
         with open(topo_path, "r") as f_top, open(routing_path, "r") as f_rout:
