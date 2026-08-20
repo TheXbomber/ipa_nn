@@ -24,7 +24,7 @@ if __name__ == "__main__":
         sys.exit(1)
 
     print("Initializing Student MLP...")
-    model = MLPRouter(in_features=12, hidden_dim=64, num_ports=8)
+    model = MLPRouter(in_features=12, hidden_dim=8, num_ports=8)
     model.load_state_dict(torch.load(model_checkpoint, map_location="cpu"))
     model.eval()
 

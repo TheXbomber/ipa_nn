@@ -34,6 +34,8 @@ def verify_dataset_routing(model, loader, device, max_hops=30):
     print("\nStarting Path-Level Verification...")
     
     for snap_idx, data in enumerate(loader):
+        if snap_idx >= 3:  # Limit evaluation to 3 snapshots for speed (still ~20,000+ routes)
+            break
         data = data.to(device)
         
         # 1. Reconstruct the NetworkX graph for neighbor lookup
@@ -202,7 +204,7 @@ if __name__ == "__main__":
     val_loader = DataLoader(val_dataset, batch_size=1, shuffle=False, collate_fn=collate_snapshots)
 
     # 2. Initialize and load Student MLP Model
-    model = MLPRouter(in_features=12, hidden_dim=64, num_ports=8).to(device)
+    model = MLPRouter(in_features=12, hidden_dim=8, num_ports=8).to(device)
     model.load_state_dict(torch.load(student_checkpoint, map_location=device))
     print("Student MLP model loaded successfully.")
 

@@ -109,17 +109,25 @@ if __name__ == "__main__":
     print(f"Using device: {device}")
 
     # Verify that teacher model exists
+    script_dir = os.path.dirname(os.path.abspath(__file__))
     teacher_checkpoint = "gcn_router_teacher.pt"
     if not os.path.exists(teacher_checkpoint):
-        print(f"Error: '{teacher_checkpoint}' not found. Please train the teacher GCN model first by running:")
-        print("    python src/main.py")
-        sys.exit(1)
+        teacher_checkpoint = os.path.join(script_dir, "gcn_router_teacher.pt")
+        if not os.path.exists(teacher_checkpoint):
+            print("Error: 'gcn_router_teacher.pt' not found. Please train the teacher GCN model first by running:")
+            print("    python src/main.py")
+            sys.exit(1)
 
     # 1. Load Dataset
     print("Loading datasets...")
+    data_dir = os.path.join(os.path.dirname(script_dir), "data")
+    if not os.path.exists(data_dir):
+        data_dir = os.path.join(script_dir, "data")
+        if not os.path.exists(data_dir):
+            data_dir = "../data"  # fallback
     try:
-        full_dataset = SatelliteDataset("../data")
-    except FileNotFoundError as e:
+        full_dataset = SatelliteDataset(data_dir)
+    except Exception as e:
         print(f"Error loading dataset: {e}")
         print("Please ensure 'topology_dataset.jsonl' and 'routing_dataset.jsonl' are present in the root directory.")
         sys.exit(1)
@@ -140,7 +148,7 @@ if __name__ == "__main__":
 
     # 3. Instantiate Student MLP
     print("Initializing Student MLP...")
-    student = MLPRouter(in_features=12, hidden_dim=64, num_ports=8).to(device)
+    student = MLPRouter(in_features=12, hidden_dim=8, num_ports=8).to(device)
 
     # 4. Hyperparameters
     epochs = 40
