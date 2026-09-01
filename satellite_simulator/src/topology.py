@@ -1,0 +1,188 @@
+import numpy as np
+import networkx as nx
+from src.constellation import EARTH_RADIUS, WalkerDeltaConstellation
+from src.ground_station import GroundStation
+
+def line_of_sight_exists(pos1: np.ndarray, pos2: np.ndarray, earth_radius_margin: float = EARTH_RADIUS + 80000.0) -> bool:
+    """
+    Checks if a line of sight exists between two ECEF positions, 
+    accounting for Earth blockage with an atmospheric safety margin.
+    
+    Args:
+        pos1: 3D ECEF position of the first object (meters).
+        pos2: 3D ECEF position of the second object (meters).
+        earth_radius_margin: Earth radius plus safety margin (meters). Default is Earth radius + 80km atmosphere.
+        
+    Returns:
+        True if line of sight exists (not blocked), False otherwise.
+    """
+    d = pos2 - pos1
+    d_len_sq = np.dot(d, d)
+    
+    if d_len_sq == 0:
+        return True
+        
+    # Projection parameter lambda of the closest point on the line to the origin
+    # lambda = - (pos1 . d) / ||d||^2
+    lam = -np.dot(pos1, d) / d_len_sq
+    
+    # Clamp lambda to [0, 1] to find the closest point on the line segment
+    lam_clamped = np.clip(lam, 0.0, 1.0)
+    
+    # Closest point on the segment
+    closest_point = pos1 + lam_clamped * d
+    
+    # Distance from origin to closest point
+    dist_sq = np.dot(closest_point, closest_point)
+    
+    return dist_sq >= (earth_radius_margin ** 2)
+
+class NetworkTopology:
+    """
+    Constructs and manages the time-varying network graph of satellites and ground stations.
+    """
+    def __init__(self, constellation: WalkerDeltaConstellation, ground_stations: list[GroundStation] = None,
+                 max_isl_distance: float = 5000000.0,  # 5000 km
+                 min_elevation_deg: float = 10.0,
+                 inter_plane_strategy: str = 'grid',   # 'grid', 'closest', or 'none'
+                 gsl_strategy: str = 'closest',         # 'closest' or 'all_visible'
+                 atmosphere_margin_m: float = 80000.0): # 80 km atmospheric margin
+        """
+        Args:
+            constellation: WalkerDeltaConstellation instance.
+            ground_stations: List of GroundStation instances.
+            max_isl_distance: Maximum distance for an Inter-Satellite Link (meters).
+            min_elevation_deg: Minimum elevation angle for Ground-to-Satellite Links (degrees).
+            inter_plane_strategy: Strategy for inter-plane ISLs ('grid', 'closest', 'none').
+            gsl_strategy: Strategy for GSL connections ('closest', 'all_visible').
+            atmosphere_margin_m: Atmospheric safety margin for Earth blockage (meters).
+        """
+        self.constellation = constellation
+        self.ground_stations = ground_stations if ground_stations is not None else []
+        self.max_isl_distance = max_isl_distance
+        self.min_elevation_deg = min_elevation_deg
+        self.inter_plane_strategy = inter_plane_strategy
+        self.gsl_strategy = gsl_strategy
+        self.atmosphere_margin_m = atmosphere_margin_m
+        
+        self.earth_blockage_radius = EARTH_RADIUS + atmosphere_margin_m
+
+    def build_graph(self, t: float) -> nx.Graph:
+        """
+        Builds the network topology graph at a specific time t.
+        
+        Args:
+            t: Time in seconds.
+            
+        Returns:
+            A networkx Graph representing the network. Nodes are labeled with satellite IDs
+            and ground station IDs. Edges represent communication links with weights representing
+            distance (in meters).
+        """
+        G = nx.Graph()
+        
+        # Get current satellite positions
+        sat_positions = self.constellation.get_satellite_positions_ecef(t)
+        
+        # Add satellite nodes
+        for sat in self.constellation.satellites:
+            G.add_node(
+                sat.sat_id,
+                type='satellite',
+                pos=sat_positions[sat.sat_id],
+                plane=sat.plane_idx,
+                sat_idx=sat.sat_idx
+            )
+            
+        # Add ground station nodes
+        for gs in self.ground_stations:
+            G.add_node(
+                gs.station_id,
+                type='ground_station',
+                pos=gs.get_position_ecef()
+            )
+            
+        # Establish Intra-plane ISLs (Permanent loops within each plane)
+        S = self.constellation.sats_per_plane
+        P = self.constellation.P
+        for p in range(P):
+            for s in range(S):
+                sat1_id = f"sat_{p}_{s}"
+                sat2_id = f"sat_{p}_{(s + 1) % S}"
+                
+                pos1 = sat_positions[sat1_id]
+                pos2 = sat_positions[sat2_id]
+                dist = np.linalg.norm(pos2 - pos1)
+                
+                # Check for line of sight and max range
+                if dist <= self.max_isl_distance and line_of_sight_exists(pos1, pos2, self.earth_blockage_radius):
+                    G.add_edge(sat1_id, sat2_id, type='intra_isl', weight=dist, distance=dist)
+                    
+        # Establish Inter-plane ISLs
+        if P > 1 and self.inter_plane_strategy != 'none':
+            if self.inter_plane_strategy == 'grid':
+                # Grid topology: satellite s in plane p connects to satellite s in plane p+1
+                for p in range(P):
+                    p_next = (p + 1) % P
+                    for s in range(S):
+                        sat1_id = f"sat_{p}_{s}"
+                        sat2_id = f"sat_{p_next}_{s}"
+                        
+                        pos1 = sat_positions[sat1_id]
+                        pos2 = sat_positions[sat2_id]
+                        dist = np.linalg.norm(pos2 - pos1)
+                        
+                        if dist <= self.max_isl_distance and line_of_sight_exists(pos1, pos2, self.earth_blockage_radius):
+                            G.add_edge(sat1_id, sat2_id, type='inter_isl', weight=dist, distance=dist)
+                            
+            elif self.inter_plane_strategy == 'closest':
+                # Connect each satellite in plane p to the closest satellite in plane p+1
+                for p in range(P):
+                    p_next = (p + 1) % P
+                    for s in range(S):
+                        sat1_id = f"sat_{p}_{s}"
+                        pos1 = sat_positions[sat1_id]
+                        
+                        best_sat2_id = None
+                        min_dist = float('inf')
+                        
+                        for s_other in range(S):
+                            sat2_id = f"sat_{p_next}_{s_other}"
+                            pos2 = sat_positions[sat2_id]
+                            dist = np.linalg.norm(pos2 - pos1)
+                            
+                            if dist < min_dist and dist <= self.max_isl_distance:
+                                if line_of_sight_exists(pos1, pos2, self.earth_blockage_radius):
+                                    min_dist = dist
+                                    best_sat2_id = sat2_id
+                                    
+                        if best_sat2_id is not None:
+                            G.add_edge(sat1_id, best_sat2_id, type='inter_isl', weight=min_dist, distance=min_dist)
+
+        # Establish Ground-to-Satellite Links (GSLs)
+        for gs in self.ground_stations:
+            gs_pos = gs.get_position_ecef()
+            visible_sats = []
+            
+            for sat in self.constellation.satellites:
+                sat_pos = sat_positions[sat.sat_id]
+                
+                # Check elevation angle first (implicitly checks line of sight if elevation > 0)
+                el_deg = gs.elevation_angle_deg(sat_pos)
+                if el_deg >= self.min_elevation_deg:
+                    # Double-check physical blockage by Earth (added 1.0 tolerance to avoid rounding errors)
+                    if line_of_sight_exists(gs_pos, sat_pos, EARTH_RADIUS - 1.0): 
+                        dist = np.linalg.norm(sat_pos - gs_pos)
+                        visible_sats.append((sat.sat_id, dist))
+                        
+            if visible_sats:
+                if self.gsl_strategy == 'closest':
+                    # Connect only to the single closest visible satellite
+                    closest_sat, dist = min(visible_sats, key=lambda x: x[1])
+                    G.add_edge(gs.station_id, closest_sat, type='gsl', weight=dist, distance=dist)
+                elif self.gsl_strategy == 'all_visible':
+                    # Connect to all visible satellites
+                    for sat_id, dist in visible_sats:
+                        G.add_edge(gs.station_id, sat_id, type='gsl', weight=dist, distance=dist)
+                        
+        return G
