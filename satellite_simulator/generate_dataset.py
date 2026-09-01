@@ -50,7 +50,7 @@ def get_random_walker_config():
 def main():
     parser = argparse.ArgumentParser(description="Batch Satellite Constellation Simulator for ML Dataset Generation.")
     parser.add_argument("--runs", type=int, default=10, help="Number of simulation runs to generate.")
-    parser.add_argument("--dir", type=str, default="./dataset", help="Output directory for training datasets.")
+    parser.add_argument("--dir", type=str, default="../data", help="Output directory for training datasets.")
     parser.add_argument("--duration", type=float, default=1200.0, help="Simulation duration per run in seconds.")
     parser.add_argument("--step", type=float, default=60.0, help="Time step in seconds.")
     parser.add_argument("--stations", type=int, default=8, help="Number of ground stations to generate per run.")
