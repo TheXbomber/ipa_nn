@@ -49,12 +49,13 @@ def get_random_walker_config():
 
 def main():
     parser = argparse.ArgumentParser(description="Batch Satellite Constellation Simulator for ML Dataset Generation.")
-    parser.add_argument("--runs", type=int, default=10, help="Number of simulation runs to generate.")
-    parser.add_argument("--dir", type=str, default="../data", help="Output directory for training datasets.")
-    parser.add_argument("--duration", type=float, default=1200.0, help="Simulation duration per run in seconds.")
+    parser.add_argument("--runs", type=int, default=5, help="Number of simulation runs to generate.")
+    parser.add_argument("--dir", type=str, default="data", help="Output directory for training datasets.")
+    parser.add_argument("--duration", type=float, default=600.0, help="Simulation duration per run in seconds.")
     parser.add_argument("--step", type=float, default=60.0, help="Time step in seconds.")
-    parser.add_argument("--stations", type=int, default=8, help="Number of ground stations to generate per run.")
-    parser.add_argument("--seed", type=int, default=None, help="Random seed for reproducibility.")
+    parser.add_argument("--stations", type=int, default=6, help="Number of ground stations to generate per run.")
+    parser.add_argument("--max-failures", type=int, default=6, help="Maximum number of simultaneous link failures K.")
+    parser.add_argument("--seed", type=int, default=42, help="Random seed for reproducibility.")
     
     args = parser.parse_args()
     
@@ -67,37 +68,38 @@ def main():
     print("=" * 70)
     print(f"Starting batch simulation to generate {args.runs} datasets...")
     print(f"Output Directory: {os.path.abspath(args.dir)}")
-    print(f"Simulation parameters: Duration = {args.duration}s, Step = {args.step}s, Stations/run = {args.stations}")
+    print(f"Simulation parameters: Duration = {args.duration}s, Step = {args.step}s, Max Failures K = {args.max_failures}")
     print("=" * 70)
     
     for run_idx in range(1, args.runs + 1):
-        # 1. Generate random Walker constellation
         T, P, F, inc, alt = get_random_walker_config()
         
         print(f"\n[Run {run_idx}/{args.runs}] Config: Walker {inc}° {T}/{P}/{F} at {alt} km altitude")
-        print(f" -> Generating {args.stations} ground stations...")
         ground_stations = generate_random_ground_stations(args.stations)
-        
-        # 2. Initialize constellation
         constellation = WalkerDeltaConstellation(T=T, P=P, F=F, i_deg=inc, h_km=alt)
         
-        # 3. Setup simulator
-        # Using a line-of-sight threshold and realistic parameters
         simulator = SatelliteRoutingSimulator(
             constellation=constellation,
             ground_stations=ground_stations,
-            max_isl_distance=4500000.0,  # 4500 km max range
-            min_elevation_deg=10.0,      # 10 degrees min elevation GSL
+            max_isl_distance=4500000.0,
+            min_elevation_deg=10.0,
             inter_plane_strategy='closest',
             gsl_strategy='closest'
         )
         
-        # 4. Run simulation
-        print(f" -> Simulating {int(args.duration/args.step)} timesteps...")
         sim_results = simulator.run_simulation(duration_s=args.duration, step_s=args.step)
         
-        # 5. Export dataset files with the specific format expected by the ML Agent:
-        # topology_run{run_id}.jsonl and routing_run{run_id}.jsonl
+        # Inject random link failures (0 to max_failures) per timestep
+        failed_edges_per_step = {}
+        for t, (G, _) in sim_results.items():
+            num_failures = random.randint(0, args.max_failures)
+            all_edges = list(G.edges())
+            if all_edges and num_failures > 0:
+                selected_indices = np.random.choice(len(all_edges), size=min(num_failures, len(all_edges)), replace=False)
+                failed_edges_per_step[t] = [all_edges[idx] for idx in selected_indices]
+            else:
+                failed_edges_per_step[t] = []
+        
         top_filename = f"topology_run{run_idx}.jsonl"
         rout_filename = f"routing_run{run_idx}.jsonl"
         
@@ -105,14 +107,10 @@ def main():
             sim_results=sim_results,
             output_dir=args.dir,
             topology_filename=top_filename,
-            routing_filename=rout_filename
+            routing_filename=rout_filename,
+            failed_edges_per_step=failed_edges_per_step
         )
         
-        # Print metrics summary
-        df = simulator.get_metrics_dataframe()
-        avg_conn = df['connected_fraction'].mean()
-        avg_lat = df[df['avg_latency_ms'] != float('inf')]['avg_latency_ms'].mean()
-        print(f" -> Finished. Avg Connectivity: {avg_conn:.1%}, Avg Latency: {avg_lat:.2f} ms")
         print(f" -> Saved: {top_filename} and {rout_filename}")
         
     print("\n" + "=" * 70)

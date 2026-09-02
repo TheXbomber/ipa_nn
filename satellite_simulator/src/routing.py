@@ -96,6 +96,114 @@ class RoutingSolver:
                 
         return results
 
+    def solve_local_reroute(self, G: nx.Graph, failed_edges: set, source: str, target: str, max_ttl: int = 30) -> list:
+        """
+        Implements the LOCAL rerouting reference algorithm from Sec IV-A of the IPA paper.
+        A packet traverses the network hop-by-hop. At each node, if a failure is encountered
+        on the ideal shortest path, the node recomputes the shortest path on the reduced graph
+        (excluding links known to be failed locally or encountered so far).
+        
+        Args:
+            G: Full baseline network topology (NetworkX Graph).
+            failed_edges: Set of frozenset({u, v}) or tuple(u, v) edges that are failed in the network.
+            source: Node ID of the source.
+            target: Node ID of the target.
+            max_ttl: Maximum time to live (max hops).
+            
+        Returns:
+            List of hop records: dict with keys ('curr_node', 'dst_node', 'ingress_port', 'ttl_remaining', 'local_interface_states', 'next_hop', 'action')
+        """
+        if source not in G or target not in G:
+            return []
+
+        # Convert failed_edges to standardized set of undirected pairs
+        failed_set = set()
+        for e in failed_edges:
+            u, v = list(e)[:2]
+            failed_set.add(frozenset({u, v}))
+
+        curr = source
+        visited_nodes = [curr]
+        encountered_failures = set()
+        hops_records = []
+        ingress_node = None
+        ttl_remaining = max_ttl
+
+        while curr != target and ttl_remaining > 0:
+            # 1. Determine local neighbors in baseline topology (sorted for deterministic port indexing)
+            neighbors = sorted(list(G.neighbors(curr)))
+            
+            # Map ingress node to ingress port index (-1 if source)
+            ingress_port = neighbors.index(ingress_node) if (ingress_node is not None and ingress_node in neighbors) else -1
+            
+            # Build local interface status vector (1 = UP, 0 = DOWN / FAILED)
+            interface_states = []
+            for nbr in neighbors:
+                edge_pair = frozenset({curr, nbr})
+                if edge_pair in failed_set:
+                    interface_states.append(0)
+                    encountered_failures.add(edge_pair)
+                else:
+                    interface_states.append(1)
+
+            # 2. Build reduced graph excluding all failures encountered by packet so far
+            G_reduced = G.copy()
+            for u, v in [list(e) for e in encountered_failures]:
+                if G_reduced.has_edge(u, v):
+                    G_reduced.remove_edge(u, v)
+
+            # 3. Compute shortest path on G_reduced from curr to target
+            next_node = None
+            action = "DROP"
+            next_port = len(neighbors) # Port index equal to degree means DROP
+
+            try:
+                path = nx.dijkstra_path(G_reduced, curr, target, weight='weight')
+                if len(path) > 1:
+                    candidate_next = path[1]
+                    # Check if the candidate link is actually functional
+                    if frozenset({curr, candidate_next}) not in failed_set:
+                        next_node = candidate_next
+                        next_port = neighbors.index(next_node)
+                        action = "FORWARD"
+                    else:
+                        # Mark link as failed and attempt alternative locally reachable neighbor
+                        encountered_failures.add(frozenset({curr, candidate_next}))
+                        G_reduced.remove_edge(curr, candidate_next)
+                        path_retry = nx.dijkstra_path(G_reduced, curr, target, weight='weight')
+                        if len(path_retry) > 1 and frozenset({curr, path_retry[1]}) not in failed_set:
+                            next_node = path_retry[1]
+                            next_port = neighbors.index(next_node)
+                            action = "FORWARD"
+            except nx.NetworkXNoPath:
+                action = "DROP"
+
+            record = {
+                'curr_node': curr,
+                'dst_node': target,
+                'ingress_port': ingress_port,
+                'ttl_remaining': ttl_remaining,
+                'max_ttl': max_ttl,
+                'neighbors': neighbors,
+                'interface_states': interface_states,
+                'next_hop_node': next_node,
+                'next_port': next_port,
+                'action': action
+            }
+            hops_records.append(record)
+
+            if action == "DROP" or next_node is None:
+                break
+
+            ingress_node = curr
+            curr = next_node
+            ttl_remaining -= 1
+            if curr in visited_nodes and len(visited_nodes) > max_ttl:
+                break
+            visited_nodes.append(curr)
+
+        return hops_records
+
     def get_routing_table(self, G: nx.Graph, source: str) -> dict[str, str]:
         """
         Computes the routing table for a given source node (satellite or ground station).

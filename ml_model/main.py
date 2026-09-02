@@ -11,14 +11,33 @@ except ImportError:
     from dataset import SatelliteDataset, collate_snapshots
     from trainer import GCNTrainer
 
+import os
+import argparse
+
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Train GCN Router Teacher Model.")
+    parser.add_argument("--epochs", type=int, default=30, help="Number of training epochs.")
+    parser.add_argument("--dir", type=str, default=None, help="Directory containing dataset files.")
+    parser.add_argument("--lr", type=float, default=1e-3, help="Learning rate.")
+    parser.add_argument("--hidden-dim", type=int, default=64, help="GCN hidden dimension size.")
+    args = parser.parse_args()
+
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"Using device: {device}")
 
-    # Load dataset
-    full_dataset = SatelliteDataset("../data")
+    # Dynamically find data directory if not passed
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    if args.dir is not None:
+        data_dir = args.dir
+    else:
+        data_dir = os.path.join(os.path.dirname(script_dir), "data")
+        if not os.path.exists(data_dir):
+            data_dir = "data"
+
+    print(f"Loading dataset from: {data_dir}")
+    full_dataset = SatelliteDataset(data_dir)
     
-    # Time-based split (80% Train, 20% Validation)
+    # Split dataset
     train_size = int(0.8 * len(full_dataset))
     val_size = len(full_dataset) - train_size
     train_dataset, val_dataset = torch.utils.data.random_split(full_dataset, [train_size, val_size])
@@ -26,13 +45,12 @@ if __name__ == "__main__":
     train_loader = DataLoader(train_dataset, batch_size=1, shuffle=True, collate_fn=collate_snapshots)
     val_loader = DataLoader(val_dataset, batch_size=1, shuffle=False, collate_fn=collate_snapshots)
 
-    # Initialize Hyperparameters & Models
-    model = GCNRouter(in_features=6, hidden_dim=64, num_ports=8).to(device)
-    optimizer = torch.optim.Adam(model.parameters(), lr=1e-3, weight_decay=1e-4)
+    # Initialize Hyperparameters & Models (num_ports=9 for 8 interfaces + 1 DROP class)
+    model = GCNRouter(in_features=6, hidden_dim=args.hidden_dim, num_ports=9).to(device)
+    optimizer = torch.optim.Adam(model.parameters(), lr=args.lr, weight_decay=1e-4)
     criterion = nn.CrossEntropyLoss()
     scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode='min', factor=0.5, patience=5)
 
-    # Instantiate Trainer
     trainer = GCNTrainer(
         model=model,
         optimizer=optimizer,
@@ -41,10 +59,10 @@ if __name__ == "__main__":
         device=device
     )
 
-    epochs = 30
+    epochs = args.epochs
     best_val_loss = float('inf')
 
-    print("\n--- Starting Model Training ---")
+    print(f"\n--- Starting Model Training ({epochs} epochs) ---")
     for epoch in range(1, epochs + 1):
         train_loss, train_acc = trainer.train_epoch(train_loader)
         val_loss, val_acc = trainer.evaluate(val_loader)
@@ -55,9 +73,9 @@ if __name__ == "__main__":
               f"Train Loss: {train_loss:.4f} | Train Acc: {train_acc*100:.2f}% | "
               f"Val Loss: {val_loss:.4f} | Val Acc: {val_acc*100:.2f}%")
 
-        # Save Best Model Checkpoint
         if val_loss < best_val_loss:
             best_val_loss = val_loss
-            torch.save(model.state_dict(), "gcn_router_teacher.pt")
+            ckpt_path = os.path.join(script_dir, "gcn_router_teacher.pt")
+            torch.save(model.state_dict(), ckpt_path)
 
-    print("\nTraining Complete! Best GCN Teacher checkpoint saved to 'gcn_router_teacher.pt'.")
+    print(f"\nTraining Complete! Best GCN Teacher checkpoint saved to '{os.path.join(script_dir, 'gcn_router_teacher.pt')}'.")

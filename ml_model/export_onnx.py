@@ -15,40 +15,59 @@ except ImportError:
     ORT_AVAILABLE = False
 
 if __name__ == "__main__":
-    # 1. Load Student model
-    model_checkpoint = "student_router.pt"
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    model_checkpoint = os.path.join(script_dir, "student_router.pt")
     if not os.path.exists(model_checkpoint):
         print(f"Error: checkpoint '{model_checkpoint}' not found.")
-        print("Please train the student model first by running:")
-        print("    python src/distill.py")
+        print("Please train the student model first by running 'python ml_model/distill.py'.")
         sys.exit(1)
 
     print("Initializing Student MLP...")
-    model = MLPRouter(in_features=12, hidden_dim=8, num_ports=8)
+    model = MLPRouter(in_features=22, hidden_dim=16, num_ports=9)
     model.load_state_dict(torch.load(model_checkpoint, map_location="cpu"))
     model.eval()
 
+    # Calculate parameter count and IPA Header Footprint
+    total_params = sum(p.numel() for p in model.parameters())
+    fixed_header_bytes = 106  # Polverini et al. Section V-A
+    weights_8bit_bytes = total_params
+    weights_6bit_bytes = int(total_params * 6 / 8)
+    
+    total_header_8bit = fixed_header_bytes + weights_8bit_bytes
+    total_header_6bit = fixed_header_bytes + weights_6bit_bytes
+
+    print("\n" + "="*60)
+    print("        IPA PACKET HEADER OVERHEAD ANALYSIS")
+    print("="*60)
+    print(f"Total Student Model Parameters:     {total_params}")
+    print(f"Fixed IPA Metadata Header Size:     {fixed_header_bytes} bytes")
+    print(f"Serialized Weights Footprint (8-bit): {weights_8bit_bytes} bytes")
+    print(f"Serialized Weights Footprint (6-bit): {weights_6bit_bytes} bytes")
+    print(f"Total IPA Header Size (8-bit):      {total_header_8bit} bytes ({total_header_8bit/1500*100:.1f}% of 1500B MTU)")
+    print(f"Total IPA Header Size (6-bit):      {total_header_6bit} bytes ({total_header_6bit/1500*100:.1f}% of 1500B MTU)")
+    print("="*60 + "\n")
+
     # 2. Export to ONNX format
-    dummy_input = torch.randn(1, 12, dtype=torch.float32)
-    onnx_filename = "student_router.onnx"
+    dummy_input = torch.randn(1, 22, dtype=torch.float32)
+    onnx_filename = os.path.join(script_dir, "student_router.onnx")
     
     print(f"Exporting PyTorch model to {onnx_filename}...")
     torch.onnx.export(
         model,
         dummy_input,
         onnx_filename,
-        export_params=True,        # Store the trained parameter weights inside the model
-        opset_version=17,          # ONNX opset version
-        do_constant_folding=True,  # Run constant folding optimization
-        input_names=['input'],     # Define input tensor names
-        output_names=['output'],   # Define output tensor names
-        dynamo=False               # Force legacy exporter to inline weights
+        export_params=True,
+        opset_version=17,
+        do_constant_folding=True,
+        input_names=['input'],
+        output_names=['output'],
+        dynamo=False
     )
     print("ONNX export complete.")
 
     # 3. Dynamic Quantization (FP32 -> INT8)
     if ORT_AVAILABLE:
-        quant_filename = "student_router_quant.onnx"
+        quant_filename = os.path.join(script_dir, "student_router_quant.onnx")
         print(f"\nQuantizing ONNX model to {quant_filename}...")
         
         quantize_dynamic(
@@ -58,13 +77,7 @@ if __name__ == "__main__":
         )
         print("ONNX dynamic quantization complete.")
         
-        # Verify the quantized model using an ONNX Runtime inference session
-        print("\nVerifying quantized model with ONNX Runtime...")
-        import numpy as np
-        
         session = onnxruntime.InferenceSession(quant_filename)
-        
-        # Get input/output metadata
         input_meta = session.get_inputs()[0]
         output_meta = session.get_outputs()[0]
         
@@ -73,13 +86,11 @@ if __name__ == "__main__":
         print(f"  Output Name: {output_meta.name}")
         print(f"  Output Shape: {output_meta.shape}")
         
-        # Perform test inference
-        test_input = np.random.randn(1, 12).astype(np.float32)
+        import numpy as np
+        test_input = np.random.randn(1, 22).astype(np.float32)
         outputs = session.run([output_meta.name], {input_meta.name: test_input})
         
-        print(f"  Test inputs: {test_input}")
         print(f"  Test logits: {outputs[0]}")
         print("Quantized ONNX model verified successfully!")
     else:
-        print("\n[WARNING] 'onnxruntime' is not installed, so INT8 quantization could not be completed.")
-        print("Please install it using 'pip install onnxruntime' and run this script again to quantize.")
+        print("\n[WARNING] 'onnxruntime' is not installed.")

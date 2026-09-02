@@ -85,28 +85,35 @@ class SatelliteRoutingSimulator:
 
     def export_dataset(self, sim_results: dict[float, tuple[nx.Graph, list[dict]]], output_dir: str,
                        topology_filename: str = 'topology_dataset.jsonl',
-                       routing_filename: str = 'routing_dataset.jsonl'):
+                       routing_filename: str = 'routing_dataset.jsonl',
+                       failed_edges_per_step: dict[float, list] = None):
         """
         Exports the simulation results into structured training datasets for AI modeling.
+        Includes failure states and hop-by-hop LOCAL rerouting records as specified in the IPA paper.
         
         Args:
             sim_results: Output of run_simulation.
             output_dir: Directory where the datasets will be saved.
             topology_filename: Filename for the topology dataset.
             routing_filename: Filename for the routing dataset.
+            failed_edges_per_step: Dict mapping timestep -> list of failed edges.
         """
         os.makedirs(output_dir, exist_ok=True)
         
         topology_file = os.path.join(output_dir, topology_filename)
         routing_file = os.path.join(output_dir, routing_filename)
         
+        if failed_edges_per_step is None:
+            failed_edges_per_step = {}
+
         with open(topology_file, 'w') as f_top, open(routing_file, 'w') as f_rout:
             for t, (G, paths) in sim_results.items():
-                
+                failed_edges = failed_edges_per_step.get(t, [])
+                failed_set = set(frozenset(e) for e in failed_edges)
+
                 # --- Export Topology ---
                 nodes_data = {}
                 for node, data in G.nodes(data=True):
-                    # Convert np.ndarray position to list for JSON serialization
                     pos_list = data['pos'].tolist() if isinstance(data['pos'], np.ndarray) else list(data['pos'])
                     nodes_data[node] = {
                         'type': data['type'],
@@ -117,41 +124,44 @@ class SatelliteRoutingSimulator:
                     
                 edges_data = []
                 for u, v, data in G.edges(data=True):
+                    is_failed = frozenset({u, v}) in failed_set
                     edges_data.append({
                         'source': u,
                         'target': v,
                         'type': data['type'],
                         'weight': float(data['weight']),
-                        'distance': float(data['distance'])
+                        'distance': float(data['distance']),
+                        'failed': is_failed
                     })
                     
                 top_record = {
                     'timestep': float(t),
                     'nodes': nodes_data,
-                    'edges': edges_data
+                    'edges': edges_data,
+                    'failed_edges': [list(e) for e in failed_edges]
                 }
                 f_top.write(json.dumps(top_record) + '\n')
                 
-                # --- Export Routing Paths & Next-Hops ---
-                # Generate next-hop tables for all satellites and ground stations to help train local next-hop classifiers
+                # --- Export Hop-by-Hop LOCAL Rerouting Dataset ---
+                local_records = []
+                nodes_list = list(G.nodes())
+                # Sample source-destination pairs for dataset generation
+                num_nodes = len(nodes_list)
+                if num_nodes > 1:
+                    for src in nodes_list:
+                        # Select up to 10 random targets per source node
+                        targets = np.random.choice([n for n in nodes_list if n != src], size=min(10, num_nodes - 1), replace=False)
+                        for dst in targets:
+                            hops = self.routing_solver.solve_local_reroute(G, failed_set, src, dst)
+                            local_records.extend(hops)
+                
                 routing_tables = {}
                 for node in G.nodes():
                     routing_tables[node] = self.routing_solver.get_routing_table(G, node)
-                
-                # Ground Station pair paths
-                gs_paths = []
-                for p in paths:
-                    gs_paths.append({
-                        'src': p['src'],
-                        'dst': p['dst'],
-                        'path': p['path'],
-                        'latency_ms': float(p['latency_ms']) if p['latency_ms'] != float('inf') else None,
-                        'hops': int(p['hops']) if p['path'] is not None else 0,
-                    })
-                    
+
                 rout_record = {
                     'timestep': float(t),
-                    'gs_pair_paths': gs_paths,
+                    'local_hop_records': local_records,
                     'next_hop_tables': routing_tables
                 }
                 f_rout.write(json.dumps(rout_record) + '\n')

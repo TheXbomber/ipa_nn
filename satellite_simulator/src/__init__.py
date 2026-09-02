@@ -2,8 +2,14 @@ from src.constellation import Satellite, WalkerDeltaConstellation
 from src.ground_station import GroundStation
 from src.topology import NetworkTopology, line_of_sight_exists
 from src.routing import RoutingSolver
-from src.visualization import create_3d_visualization, create_animated_3d_visualization, export_visualization_html
 from src.simulator import SatelliteRoutingSimulator
+
+try:
+    from src.visualization import create_3d_visualization, create_animated_3d_visualization, export_visualization_html
+except ImportError:
+    create_3d_visualization = None
+    create_animated_3d_visualization = None
+    export_visualization_html = None
 
 __all__ = [
     'Satellite',

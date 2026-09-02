@@ -4,21 +4,21 @@ import torch.nn.functional as F
 from torch_geometric.nn import GCNConv
 
 class GCNRouter(nn.Module):
-    def __init__(self, in_features: int = 6, hidden_dim: int = 64, num_ports: int = 4):
+    def __init__(self, in_features: int = 6, hidden_dim: int = 64, num_ports: int = 9):
         """
         GCN Router for Satellite Constellations.
         
         Args:
-            in_features: Number of features per satellite node (e.g., 3D pos, velocity, plane ID).
+            in_features: Number of features per satellite node.
             hidden_dim: Hidden dimension size for GCN embeddings.
-            num_ports: Number of outgoing ports per satellite (default: 4 -> +Intra, -Intra, +Inter, -Inter).
+            num_ports: Number of outgoing ports per satellite + 1 for DROP action (default: 9).
         """
         super().__init__()
         # Graph Convolutional Layers capture spatial topology
         self.conv1 = GCNConv(in_features, hidden_dim)
         self.conv2 = GCNConv(hidden_dim, hidden_dim)
         
-        # Policy Head: maps [current_node_embed || dest_node_embed] -> ISL Port Index
+        # Policy Head: maps [current_node_embed || dest_node_embed] -> ISL Port Index or DROP
         self.classifier = nn.Sequential(
             nn.Linear(hidden_dim * 2, hidden_dim),
             nn.ReLU(),
