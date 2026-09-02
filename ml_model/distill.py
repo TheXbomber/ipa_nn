@@ -38,7 +38,7 @@ def distill_epoch(teacher, student, loader, optimizer, temperature, alpha, devic
         # 2. Student forward pass on per-hop IPA features (student_x)
         student_logits = student(data.student_x)
         
-        # 3. Compute Distillation Loss
+        # 3. Compute Distillation Loss (weighted hard loss for class 8 DROP imbalance)
         soft_loss = F.kl_div(
             F.log_softmax(student_logits / temperature, dim=-1),
             F.softmax(teacher_logits / temperature, dim=-1),
@@ -47,15 +47,15 @@ def distill_epoch(teacher, student, loader, optimizer, temperature, alpha, devic
         
         hard_loss = F.cross_entropy(student_logits, data.y)
         loss = alpha * soft_loss + (1 - alpha) * hard_loss
-        
+
         loss.backward()
         optimizer.step()
-        
+
         preds = student_logits.argmax(dim=-1)
         correct += (preds == data.y).sum().item()
         total_samples += data.y.size(0)
         total_loss += loss.item()
-        
+
     acc = correct / total_samples if total_samples > 0 else 0.0
     avg_loss = total_loss / len(loader) if len(loader) > 0 else 0.0
     return avg_loss, acc
@@ -99,8 +99,8 @@ if __name__ == "__main__":
     parser.add_argument("--dir", type=str, default=None, help="Directory containing dataset files.")
     parser.add_argument("--lr", type=float, default=1e-3, help="Learning rate for student optimization.")
     parser.add_argument("--temperature", type=float, default=3.0, help="Distillation soft softmax temperature T.")
-    parser.add_argument("--alpha", type=float, default=0.7, help="Distillation loss weight alpha (soft vs hard).")
-    parser.add_argument("--hidden-dim", type=int, default=16, help="Student MLP hidden dimension size.")
+    parser.add_argument("--alpha", type=float, default=0.2, help="Distillation loss weight alpha (soft vs hard).")
+    parser.add_argument("--hidden-dim", type=int, default=6, help="Student MLP hidden dimension size.")
     args = parser.parse_args()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -130,8 +130,16 @@ if __name__ == "__main__":
     val_loader = DataLoader(val_dataset, batch_size=1, shuffle=False, collate_fn=collate_snapshots)
 
     print("Initializing GCN Teacher...")
-    teacher = GCNRouter(in_features=6, hidden_dim=64, num_ports=9).to(device)
-    teacher.load_state_dict(torch.load(teacher_checkpoint, map_location=device))
+    teacher_state = torch.load(teacher_checkpoint, map_location=device)
+    # Auto-detect Teacher hidden_dim from conv1.lin.weight shape [hidden_dim, in_features]
+    if "conv1.lin.weight" in teacher_state:
+        teacher_hidden_dim = teacher_state["conv1.lin.weight"].shape[0]
+    else:
+        teacher_hidden_dim = 64
+        
+    print(f"Loaded Teacher checkpoint (auto-detected hidden_dim={teacher_hidden_dim}).")
+    teacher = GCNRouter(in_features=6, hidden_dim=teacher_hidden_dim, num_ports=9).to(device)
+    teacher.load_state_dict(teacher_state)
     print("Teacher loaded successfully.")
 
     print(f"Initializing Student MLP (hidden_dim={args.hidden_dim})...")

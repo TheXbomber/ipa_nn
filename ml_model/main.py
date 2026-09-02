@@ -19,7 +19,7 @@ if __name__ == "__main__":
     parser.add_argument("--epochs", type=int, default=30, help="Number of training epochs.")
     parser.add_argument("--dir", type=str, default=None, help="Directory containing dataset files.")
     parser.add_argument("--lr", type=float, default=1e-3, help="Learning rate.")
-    parser.add_argument("--hidden-dim", type=int, default=64, help="GCN hidden dimension size.")
+    parser.add_argument("--hidden-dim", type=int, default=128, help="GCN hidden dimension size.")
     args = parser.parse_args()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -48,7 +48,9 @@ if __name__ == "__main__":
     # Initialize Hyperparameters & Models (num_ports=9 for 8 interfaces + 1 DROP class)
     model = GCNRouter(in_features=6, hidden_dim=args.hidden_dim, num_ports=9).to(device)
     optimizer = torch.optim.Adam(model.parameters(), lr=args.lr, weight_decay=1e-4)
-    criterion = nn.CrossEntropyLoss()
+    # Weighted loss: Assign higher weight to class 8 (DROP) to handle imbalance
+    class_weights = torch.tensor([1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 3.0], device=device)
+    criterion = nn.CrossEntropyLoss(weight=class_weights)
     scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode='min', factor=0.5, patience=5)
 
     trainer = GCNTrainer(

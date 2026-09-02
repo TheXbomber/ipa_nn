@@ -56,6 +56,7 @@ def main():
     parser.add_argument("--stations", type=int, default=6, help="Number of ground stations to generate per run.")
     parser.add_argument("--max-failures", type=int, default=6, help="Maximum number of simultaneous link failures K.")
     parser.add_argument("--seed", type=int, default=42, help="Random seed for reproducibility.")
+    parser.add_argument("--fixed-constellation", action="store_true", default=True, help="Use consistent constellation geometry across runs.")
     
     args = parser.parse_args()
     
@@ -68,11 +69,17 @@ def main():
     print("=" * 70)
     print(f"Starting batch simulation to generate {args.runs} datasets...")
     print(f"Output Directory: {os.path.abspath(args.dir)}")
-    print(f"Simulation parameters: Duration = {args.duration}s, Step = {args.step}s, Max Failures K = {args.max_failures}")
+    print(f"Simulation parameters: Duration = {args.duration}s, Step = {args.step}s, Max Failures K = {args.max_failures}, Fixed Constellation = {args.fixed_constellation}")
     print("=" * 70)
     
+    # Fixed reference constellation: Walker 53.0° 64/8/1 at 550.0 km altitude (64 satellites)
+    fixed_config = (64, 8, 1, 53.0, 550.0)
+
     for run_idx in range(1, args.runs + 1):
-        T, P, F, inc, alt = get_random_walker_config()
+        if getattr(args, 'fixed_constellation', True):
+            T, P, F, inc, alt = fixed_config
+        else:
+            T, P, F, inc, alt = get_random_walker_config()
         
         print(f"\n[Run {run_idx}/{args.runs}] Config: Walker {inc}° {T}/{P}/{F} at {alt} km altitude")
         ground_stations = generate_random_ground_stations(args.stations)

@@ -22,9 +22,15 @@ if __name__ == "__main__":
         print("Please train the student model first by running 'python ml_model/distill.py'.")
         sys.exit(1)
 
-    print("Initializing Student MLP...")
-    model = MLPRouter(in_features=22, hidden_dim=16, num_ports=9)
-    model.load_state_dict(torch.load(model_checkpoint, map_location="cpu"))
+    model_state = torch.load(model_checkpoint, map_location="cpu")
+    if "fc1.weight" in model_state:
+        auto_hidden_dim = model_state["fc1.weight"].shape[0]
+    else:
+        auto_hidden_dim = 16
+
+    print(f"Initializing Student MLP (auto-detected hidden_dim={auto_hidden_dim})...")
+    model = MLPRouter(in_features=22, hidden_dim=auto_hidden_dim, num_ports=9)
+    model.load_state_dict(model_state)
     model.eval()
 
     # Calculate parameter count and IPA Header Footprint

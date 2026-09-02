@@ -32,7 +32,8 @@ def convert_simulator_data_to_pyg(snap_dict: dict, routing_dict: dict, max_degre
         
     x = torch.tensor(features, dtype=torch.float32)
 
-    # 3. Construct edge_index COO tensor & NetworkX graph for edge awareness
+    # 3. Construct edge_index COO tensor & NetworkX graph (excluding failed links)
+    failed_edges_set = set(frozenset(e) for e in snap_dict.get("failed_edges", []))
     nx_graph = nx.Graph()
     nx_graph.add_nodes_from(node_id_to_idx.values())
     coo_src, coo_dst = [], []
@@ -40,9 +41,13 @@ def convert_simulator_data_to_pyg(snap_dict: dict, routing_dict: dict, max_degre
     for edge in edges_list:
         u = node_id_to_idx[edge["source"]]
         v = node_id_to_idx[edge["target"]]
-        coo_src.extend([u, v])
-        coo_dst.extend([v, u])
+        edge_pair = frozenset({edge["source"], edge["target"]})
         nx_graph.add_edge(u, v)
+        
+        # Only add functional links to GCN topology edge_index
+        if not edge.get("failed", False) and edge_pair not in failed_edges_set:
+            coo_src.extend([u, v])
+            coo_dst.extend([v, u])
 
     edge_index = torch.tensor([coo_src, coo_dst], dtype=torch.long)
 
@@ -120,7 +125,8 @@ def convert_simulator_data_to_pyg(snap_dict: dict, routing_dict: dict, max_degre
         dst_idx=dst_nodes_tensor,
         student_x=student_features_tensor,
         y=target_ports_tensor,
-        timestep=snap_dict.get("timestep", 0.0)
+        timestep=snap_dict.get("timestep", 0.0),
+        node_ids=list(node_id_to_idx.keys())
     )
 
 class SatelliteDataset(Dataset):
