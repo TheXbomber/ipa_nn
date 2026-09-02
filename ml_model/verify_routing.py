@@ -31,6 +31,7 @@ def verify_dataset_routing(model, loader, device, max_hops=30, max_degree=8):
     faulty_interface_routes = 0
     dropped_routes = 0
     ttl_exceeded_routes = 0
+    path_stretches = []
 
     print("\nStarting IPA Path & Hop-Level Verification...")
     
@@ -111,10 +112,14 @@ def verify_dataset_routing(model, loader, device, max_hops=30, max_degree=8):
 
                     inp_vec = torch.tensor(if_states + [ingress_norm, ttl_norm] + curr_feat + dst_feat, dtype=torch.float32).unsqueeze(0).to(device)
 
-                    # Apply Split-Horizon Rule: Mask ingress port logits so packet never bounces back out arrival port
+                    # Apply Split-Horizon & Visited Node Suppression: Mask ingress port and visited nodes
                     logits = model(inp_vec)[0].clone()
                     if ingress_port >= 0 and ingress_port < max_degree:
                         logits[ingress_port] = -float('inf')
+
+                    for idx_nbr, nbr in enumerate(neighbors[:max_degree]):
+                        if nbr in visited:
+                            logits[idx_nbr] = -float('inf')
 
                     # Rank-Based Port Selection (IPA Paper Sec III-C):
                     sorted_candidate_ports = torch.argsort(logits, descending=True).tolist()
@@ -140,6 +145,13 @@ def verify_dataset_routing(model, loader, device, max_hops=30, max_degree=8):
 
                     if next_node == dst:
                         successful_routes += 1
+                        actual_hops = len(visited)
+                        try:
+                            opt_hops = len(nx.shortest_path(nx_graph, src, dst)) - 1
+                            if opt_hops > 0:
+                                path_stretches.append(float(actual_hops) / float(opt_hops))
+                        except Exception:
+                            pass
                         route_done = True
                         break
 
@@ -158,18 +170,18 @@ def verify_dataset_routing(model, loader, device, max_hops=30, max_degree=8):
 
     acc = (correct_hops / total_samples * 100.0) if total_samples > 0 else 0.0
     route_success_acc = (successful_routes / max(1, total_routes) * 100.0)
+    avg_stretch = (sum(path_stretches) / len(path_stretches)) if path_stretches else 1.0
 
     print("\n" + "="*60)
-    print("           IPA ROUTING VERIFICATION REPORT")
+    print("        IPA END-TO-END PATH ROUTING REPORT (Paper Sec V-B)")
     print("="*60)
     print(f"Total Per-Hop Decisions Evaluated: {total_samples}")
-    print(f"Per-Hop Accuracy vs LOCAL:       {correct_hops} / {total_samples} ({acc:.2f}%)")
-    print(f"FORWARD Predictions:              {forward_predictions} ({forward_predictions/max(1,total_samples)*100:.1f}%)")
-    print(f"DROP Predictions:                 {drop_predictions} ({drop_predictions/max(1,total_samples)*100:.1f}%)")
+    print(f"Per-Hop Decision Accuracy:       {correct_hops} / {total_samples} ({acc:.2f}%)")
     print("-"*60)
-    print("End-to-End Hop-by-Hop Packet Walk Evaluation (Split-Horizon Masking):")
+    print("End-to-End Traffic Path Evaluation:")
     print(f"  Total Simulated Routes:         {total_routes}")
     print(f"  Successful Delivery Rate:       {successful_routes} / {total_routes} ({route_success_acc:.2f}%)")
+    print(f"  Average Path Stretch Factor:    {avg_stretch:.3f}x optimal shortest path")
     print(f"  Routing Loop Rate:              {loop_routes} ({loop_routes/max(1,total_routes)*100:.2f}%)")
     print(f"  Faulty Interface Drop Rate:    {faulty_interface_routes} ({faulty_interface_routes/max(1,total_routes)*100:.2f}%)")
     print(f"  Explicit Model DROP Rate:       {dropped_routes} ({dropped_routes/max(1,total_routes)*100:.2f}%)")
