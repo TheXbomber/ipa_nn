@@ -120,7 +120,7 @@ if __name__ == "__main__":
         if os.path.exists(legacy_teacher):
             teacher_checkpoint = legacy_teacher
         else:
-            print(f"Error: Teacher checkpoint '{teacher_checkpoint}' not found. Train the teacher model first using main.py.")
+            print(f"Error: Teacher checkpoint '{teacher_checkpoint}' not found. Train the teacher model first using train_teacher.py.")
             sys.exit(1)
 
     student_ckpt_path = args.output_model if args.output_model is not None else os.path.join(default_ckpt_dir, "student_router.pt")

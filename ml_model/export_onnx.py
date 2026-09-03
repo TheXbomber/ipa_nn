@@ -35,7 +35,7 @@ if __name__ == "__main__":
             model_checkpoint = legacy_student
         else:
             print(f"Error: Model checkpoint '{model_checkpoint}' not found.")
-            print("Please train the student model first by running distill.py.")
+            print("Please train the student model first by running distill_student.py.")
             sys.exit(1)
 
     model_state = torch.load(model_checkpoint, map_location="cpu")

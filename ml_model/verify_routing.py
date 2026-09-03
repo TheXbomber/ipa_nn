@@ -211,7 +211,7 @@ if __name__ == "__main__":
             student_checkpoint = legacy_student
         else:
             print(f"Error: Student checkpoint '{student_checkpoint}' not found.")
-            print("Please train the student model first by running distill.py.")
+            print("Please train the student model first by running distill_student.py.")
             sys.exit(1)
 
     print("Loading test dataset...")
