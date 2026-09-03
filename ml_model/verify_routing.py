@@ -189,21 +189,22 @@ def verify_dataset_routing(model, loader, device, max_hops=30, max_degree=8):
     print("="*60 + "\n")
 
 if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser(description="Verify Hop-by-Hop and End-to-End Routing Accuracy.")
+    parser.add_argument("--model-path", "-m", type=str, default=None, help="Path to Student MLP model checkpoint (.pt).")
+    parser.add_argument("--dir", type=str, default=None, help="Directory containing dataset files.")
+    parser.add_argument("--max-hops", type=int, default=30, help="Maximum TTL/hops for simulation.")
+    args = parser.parse_args()
+
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"Using device: {device}")
 
     script_dir = os.path.dirname(os.path.abspath(__file__))
-    student_checkpoint = os.path.join(script_dir, "student_router.pt")
+    student_checkpoint = args.model_path if args.model_path is not None else os.path.join(script_dir, "student_router.pt")
     if not os.path.exists(student_checkpoint):
-        print(f"Error: checkpoint '{student_checkpoint}' not found.")
-        print("Please train the student model first by running 'python ml_model/distill.py'.")
+        print(f"Error: Student checkpoint '{student_checkpoint}' not found.")
+        print("Please train the student model first by running distill.py.")
         sys.exit(1)
-
-    import argparse
-    parser = argparse.ArgumentParser(description="Verify Hop-by-Hop and End-to-End Routing Accuracy.")
-    parser.add_argument("--dir", type=str, default=None, help="Directory containing dataset files.")
-    parser.add_argument("--max-hops", type=int, default=30, help="Maximum TTL/hops for simulation.")
-    args = parser.parse_args()
 
     print("Loading test dataset...")
     if args.dir is not None:

@@ -15,11 +15,18 @@ except ImportError:
     ORT_AVAILABLE = False
 
 if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser(description="Export and Quantize Student MLP Model to ONNX.")
+    parser.add_argument("--input-model", "-i", type=str, default=None, help="Input path for PyTorch Student model checkpoint (.pt).")
+    parser.add_argument("--output-onnx", "-ox", type=str, default=None, help="Output path for exported unquantized ONNX model (.onnx).")
+    parser.add_argument("--output-quant", "-oq", type=str, default=None, help="Output path for quantized ONNX model (.onnx).")
+    args = parser.parse_args()
+
     script_dir = os.path.dirname(os.path.abspath(__file__))
-    model_checkpoint = os.path.join(script_dir, "student_router.pt")
+    model_checkpoint = args.input_model if args.input_model is not None else os.path.join(script_dir, "student_router.pt")
     if not os.path.exists(model_checkpoint):
-        print(f"Error: checkpoint '{model_checkpoint}' not found.")
-        print("Please train the student model first by running 'python ml_model/distill.py'.")
+        print(f"Error: Model checkpoint '{model_checkpoint}' not found.")
+        print("Please train the student model first by running distill.py.")
         sys.exit(1)
 
     model_state = torch.load(model_checkpoint, map_location="cpu")
@@ -55,7 +62,8 @@ if __name__ == "__main__":
 
     # 2. Export to ONNX format
     dummy_input = torch.randn(1, 22, dtype=torch.float32)
-    onnx_filename = os.path.join(script_dir, "student_router.onnx")
+    onnx_filename = args.output_onnx if args.output_onnx is not None else os.path.join(script_dir, "student_router.onnx")
+    os.makedirs(os.path.dirname(os.path.abspath(onnx_filename)), exist_ok=True)
     
     print(f"Exporting PyTorch model to {onnx_filename}...")
     torch.onnx.export(
@@ -74,7 +82,8 @@ if __name__ == "__main__":
 
     # 3. Dynamic Quantization (FP32 -> INT8)
     if ORT_AVAILABLE:
-        quant_filename = os.path.join(script_dir, "student_router_quant.onnx")
+        quant_filename = args.output_quant if args.output_quant is not None else os.path.join(script_dir, "student_router_quant.onnx")
+        os.makedirs(os.path.dirname(os.path.abspath(quant_filename)), exist_ok=True)
         print(f"\nQuantizing ONNX model to {quant_filename}...")
         
         quantize_dynamic(

@@ -101,16 +101,21 @@ if __name__ == "__main__":
     parser.add_argument("--temperature", type=float, default=3.0, help="Distillation soft softmax temperature T.")
     parser.add_argument("--alpha", type=float, default=0.2, help="Distillation loss weight alpha (soft vs hard).")
     parser.add_argument("--hidden-dim", type=int, default=6, help="Student MLP hidden dimension size.")
+    parser.add_argument("--teacher-model", "-i", type=str, default=None, help="Input path for trained GCN Teacher model (.pt).")
+    parser.add_argument("--output-model", "-o", type=str, default=None, help="Output path for distilled Student MLP model (.pt).")
     args = parser.parse_args()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"Using device: {device}")
 
     script_dir = os.path.dirname(os.path.abspath(__file__))
-    teacher_checkpoint = os.path.join(script_dir, "gcn_router_teacher.pt")
+    teacher_checkpoint = args.teacher_model if args.teacher_model is not None else os.path.join(script_dir, "gcn_router_teacher.pt")
     if not os.path.exists(teacher_checkpoint):
-        print(f"Error: '{teacher_checkpoint}' not found. Please train the teacher GCN model first by running main.py.")
+        print(f"Error: Teacher checkpoint '{teacher_checkpoint}' not found. Train the teacher model first using main.py.")
         sys.exit(1)
+
+    student_ckpt_path = args.output_model if args.output_model is not None else os.path.join(script_dir, "student_router.pt")
+    os.makedirs(os.path.dirname(os.path.abspath(student_ckpt_path)), exist_ok=True)
 
     print("Loading datasets...")
     if args.dir is not None:
@@ -183,7 +188,6 @@ if __name__ == "__main__":
 
         if student_val_acc > best_student_acc:
             best_student_acc = student_val_acc
-            student_ckpt_path = os.path.join(script_dir, "student_router.pt")
             torch.save(student.state_dict(), student_ckpt_path)
 
-    print(f"\nDistillation Complete! Best Student MLP checkpoint saved to '{os.path.join(script_dir, 'student_router.pt')}' (Val Acc: {best_student_acc*100:.2f}%).")
+    print(f"\nDistillation Complete! Best Student MLP checkpoint saved to '{os.path.abspath(student_ckpt_path)}' (Val Acc: {best_student_acc*100:.2f}%).")

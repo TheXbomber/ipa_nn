@@ -20,13 +20,15 @@ if __name__ == "__main__":
     parser.add_argument("--dir", type=str, default=None, help="Directory containing dataset files.")
     parser.add_argument("--lr", type=float, default=1e-3, help="Learning rate.")
     parser.add_argument("--hidden-dim", type=int, default=128, help="GCN hidden dimension size.")
+    parser.add_argument("--output-model", "-o", type=str, default=None, help="Output path for trained GCN Teacher model (.pt).")
     args = parser.parse_args()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"Using device: {device}")
 
-    # Dynamically find data directory if not passed
     script_dir = os.path.dirname(os.path.abspath(__file__))
+    output_ckpt_path = args.output_model if args.output_model is not None else os.path.join(script_dir, "gcn_router_teacher.pt")
+    os.makedirs(os.path.dirname(os.path.abspath(output_ckpt_path)), exist_ok=True)
     if args.dir is not None:
         data_dir = args.dir
     else:
@@ -77,7 +79,6 @@ if __name__ == "__main__":
 
         if val_loss < best_val_loss:
             best_val_loss = val_loss
-            ckpt_path = os.path.join(script_dir, "gcn_router_teacher.pt")
-            torch.save(model.state_dict(), ckpt_path)
+            torch.save(model.state_dict(), output_ckpt_path)
 
-    print(f"\nTraining Complete! Best GCN Teacher checkpoint saved to '{os.path.join(script_dir, 'gcn_router_teacher.pt')}'.")
+    print(f"\nTraining Complete! Best GCN Teacher checkpoint saved to '{os.path.abspath(output_ckpt_path)}'.")
