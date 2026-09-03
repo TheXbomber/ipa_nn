@@ -21,6 +21,7 @@ if __name__ == "__main__":
     parser.add_argument("--lr", type=float, default=1e-3, help="Learning rate.")
     parser.add_argument("--hidden-dim", type=int, default=128, help="GCN hidden dimension size.")
     parser.add_argument("--output-model", "-o", type=str, default=None, help="Output path for trained GCN Teacher model (.pt).")
+    parser.add_argument("--patience", type=int, default=10, help="Number of epochs without validation accuracy improvement before early stopping (0 to disable).")
     args = parser.parse_args()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -64,9 +65,10 @@ if __name__ == "__main__":
     )
 
     epochs = args.epochs
-    best_val_loss = float('inf')
+    best_val_acc = 0.0
+    patience_counter = 0
 
-    print(f"\n--- Starting Model Training ({epochs} epochs) ---")
+    print(f"\n--- Starting Model Training ({epochs} epochs, patience={args.patience}) ---")
     for epoch in range(1, epochs + 1):
         train_loss, train_acc = trainer.train_epoch(train_loader)
         val_loss, val_acc = trainer.evaluate(val_loader)
@@ -77,8 +79,14 @@ if __name__ == "__main__":
               f"Train Loss: {train_loss:.4f} | Train Acc: {train_acc*100:.2f}% | "
               f"Val Loss: {val_loss:.4f} | Val Acc: {val_acc*100:.2f}%")
 
-        if val_loss < best_val_loss:
-            best_val_loss = val_loss
+        if val_acc > best_val_acc + 1e-4:
+            best_val_acc = val_acc
+            patience_counter = 0
             torch.save(model.state_dict(), output_ckpt_path)
+        else:
+            patience_counter += 1
+            if args.patience > 0 and patience_counter >= args.patience:
+                print(f"\nEarly stopping triggered at epoch {epoch:02d}! No validation accuracy improvement for {args.patience} consecutive epochs.")
+                break
 
-    print(f"\nTraining Complete! Best GCN Teacher checkpoint saved to '{os.path.abspath(output_ckpt_path)}'.")
+    print(f"\nTraining Complete! Best GCN Teacher checkpoint saved to '{os.path.abspath(output_ckpt_path)}' (Val Acc: {best_val_acc*100:.2f}%).")

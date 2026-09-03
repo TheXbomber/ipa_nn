@@ -103,6 +103,7 @@ if __name__ == "__main__":
     parser.add_argument("--hidden-dim", type=int, default=6, help="Student MLP hidden dimension size.")
     parser.add_argument("--teacher-model", "-i", type=str, default=None, help="Input path for trained GCN Teacher model (.pt).")
     parser.add_argument("--output-model", "-o", type=str, default=None, help="Output path for distilled Student MLP model (.pt).")
+    parser.add_argument("--patience", type=int, default=10, help="Number of epochs without validation accuracy improvement before early stopping (0 to disable).")
     args = parser.parse_args()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -158,8 +159,9 @@ if __name__ == "__main__":
     optimizer = torch.optim.Adam(student.parameters(), lr=learning_rate, weight_decay=1e-5)
     scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode='max', factor=0.5, patience=5)
 
-    print(f"\n--- Starting Knowledge Distillation ({epochs} epochs) ---")
+    print(f"\n--- Starting Knowledge Distillation ({epochs} epochs, patience={args.patience}) ---")
     best_student_acc = 0.0
+    patience_counter = 0
 
     for epoch in range(1, epochs + 1):
         train_loss, train_acc = distill_epoch(
@@ -186,8 +188,14 @@ if __name__ == "__main__":
               f"Student Val Acc: {student_val_acc*100:.2f}% | "
               f"Teacher Val Acc: {teacher_val_acc*100:.2f}%")
 
-        if student_val_acc > best_student_acc:
+        if student_val_acc > best_student_acc + 1e-4:
             best_student_acc = student_val_acc
+            patience_counter = 0
             torch.save(student.state_dict(), student_ckpt_path)
+        else:
+            patience_counter += 1
+            if args.patience > 0 and patience_counter >= args.patience:
+                print(f"\nEarly stopping triggered at epoch {epoch:02d}! No validation accuracy improvement for {args.patience} consecutive epochs.")
+                break
 
     print(f"\nDistillation Complete! Best Student MLP checkpoint saved to '{os.path.abspath(student_ckpt_path)}' (Val Acc: {best_student_acc*100:.2f}%).")
