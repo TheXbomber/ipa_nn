@@ -2,6 +2,11 @@ import torch
 import os
 import sys
 
+# Ensure ml_model directory is on pythonpath for src module imports
+script_dir = os.path.dirname(os.path.abspath(__file__))
+if script_dir not in sys.path:
+    sys.path.insert(0, script_dir)
+
 try:
     from src.student_model import MLPRouter
 except ImportError:

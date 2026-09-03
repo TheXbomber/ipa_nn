@@ -4,8 +4,19 @@ import numpy as np
 import torch
 import onnxruntime as ort
 from torch.utils.data import DataLoader
-from dataset import SatelliteDataset, collate_snapshots
-from student_model import MLPRouter
+import sys
+
+# Ensure ml_model directory is on pythonpath for src module imports
+script_dir = os.path.dirname(os.path.abspath(__file__))
+if script_dir not in sys.path:
+    sys.path.insert(0, script_dir)
+
+try:
+    from src.dataset import SatelliteDataset, collate_snapshots
+    from src.student_model import MLPRouter
+except ImportError:
+    from dataset import SatelliteDataset, collate_snapshots
+    from student_model import MLPRouter
 
 def test_onnx_model(onnx_path=None, pytorch_path=None, data_dir="data_fixed", max_degree=8):
     script_dir = os.path.dirname(os.path.abspath(__file__))
