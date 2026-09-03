@@ -23,11 +23,20 @@ if __name__ == "__main__":
     args = parser.parse_args()
 
     script_dir = os.path.dirname(os.path.abspath(__file__))
-    model_checkpoint = args.input_model if args.input_model is not None else os.path.join(script_dir, "student_router.pt")
+    project_root = os.path.dirname(script_dir)
+    default_ckpt_dir = os.path.join(project_root, "checkpoints")
+    default_onnx_dir = os.path.join(project_root, "onnx_out")
+
+    model_checkpoint = args.input_model if args.input_model is not None else os.path.join(default_ckpt_dir, "student_router.pt")
     if not os.path.exists(model_checkpoint):
-        print(f"Error: Model checkpoint '{model_checkpoint}' not found.")
-        print("Please train the student model first by running distill.py.")
-        sys.exit(1)
+        # Fallback check for legacy path in ml_model directory
+        legacy_student = os.path.join(script_dir, "student_router.pt")
+        if os.path.exists(legacy_student):
+            model_checkpoint = legacy_student
+        else:
+            print(f"Error: Model checkpoint '{model_checkpoint}' not found.")
+            print("Please train the student model first by running distill.py.")
+            sys.exit(1)
 
     model_state = torch.load(model_checkpoint, map_location="cpu")
     if "fc1.weight" in model_state:
@@ -62,7 +71,7 @@ if __name__ == "__main__":
 
     # 2. Export to ONNX format
     dummy_input = torch.randn(1, 22, dtype=torch.float32)
-    onnx_filename = args.output_onnx if args.output_onnx is not None else os.path.join(script_dir, "student_router.onnx")
+    onnx_filename = args.output_onnx if args.output_onnx is not None else os.path.join(default_onnx_dir, "student_router.onnx")
     os.makedirs(os.path.dirname(os.path.abspath(onnx_filename)), exist_ok=True)
     
     print(f"Exporting PyTorch model to {onnx_filename}...")
@@ -82,7 +91,7 @@ if __name__ == "__main__":
 
     # 3. Dynamic Quantization (FP32 -> INT8)
     if ORT_AVAILABLE:
-        quant_filename = args.output_quant if args.output_quant is not None else os.path.join(script_dir, "student_router_quant.onnx")
+        quant_filename = args.output_quant if args.output_quant is not None else os.path.join(default_onnx_dir, "student_router_quant.onnx")
         os.makedirs(os.path.dirname(os.path.abspath(quant_filename)), exist_ok=True)
         print(f"\nQuantizing ONNX model to {quant_filename}...")
         

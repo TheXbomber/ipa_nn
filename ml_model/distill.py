@@ -110,12 +110,20 @@ if __name__ == "__main__":
     print(f"Using device: {device}")
 
     script_dir = os.path.dirname(os.path.abspath(__file__))
-    teacher_checkpoint = args.teacher_model if args.teacher_model is not None else os.path.join(script_dir, "gcn_router_teacher.pt")
-    if not os.path.exists(teacher_checkpoint):
-        print(f"Error: Teacher checkpoint '{teacher_checkpoint}' not found. Train the teacher model first using main.py.")
-        sys.exit(1)
+    project_root = os.path.dirname(script_dir)
+    default_ckpt_dir = os.path.join(project_root, "checkpoints")
 
-    student_ckpt_path = args.output_model if args.output_model is not None else os.path.join(script_dir, "student_router.pt")
+    teacher_checkpoint = args.teacher_model if args.teacher_model is not None else os.path.join(default_ckpt_dir, "gcn_router_teacher.pt")
+    if not os.path.exists(teacher_checkpoint):
+        # Fallback check for legacy path in ml_model directory
+        legacy_teacher = os.path.join(script_dir, "gcn_router_teacher.pt")
+        if os.path.exists(legacy_teacher):
+            teacher_checkpoint = legacy_teacher
+        else:
+            print(f"Error: Teacher checkpoint '{teacher_checkpoint}' not found. Train the teacher model first using main.py.")
+            sys.exit(1)
+
+    student_ckpt_path = args.output_model if args.output_model is not None else os.path.join(default_ckpt_dir, "student_router.pt")
     os.makedirs(os.path.dirname(os.path.abspath(student_ckpt_path)), exist_ok=True)
 
     print("Loading datasets...")

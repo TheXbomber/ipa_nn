@@ -28,7 +28,10 @@ if __name__ == "__main__":
     print(f"Using device: {device}")
 
     script_dir = os.path.dirname(os.path.abspath(__file__))
-    output_ckpt_path = args.output_model if args.output_model is not None else os.path.join(script_dir, "gcn_router_teacher.pt")
+    project_root = os.path.dirname(script_dir)
+    default_ckpt_dir = os.path.join(project_root, "checkpoints")
+    
+    output_ckpt_path = args.output_model if args.output_model is not None else os.path.join(default_ckpt_dir, "gcn_router_teacher.pt")
     os.makedirs(os.path.dirname(os.path.abspath(output_ckpt_path)), exist_ok=True)
     if args.dir is not None:
         data_dir = args.dir

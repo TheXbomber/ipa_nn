@@ -200,11 +200,19 @@ if __name__ == "__main__":
     print(f"Using device: {device}")
 
     script_dir = os.path.dirname(os.path.abspath(__file__))
-    student_checkpoint = args.model_path if args.model_path is not None else os.path.join(script_dir, "student_router.pt")
+    project_root = os.path.dirname(script_dir)
+    default_ckpt_dir = os.path.join(project_root, "checkpoints")
+
+    student_checkpoint = args.model_path if args.model_path is not None else os.path.join(default_ckpt_dir, "student_router.pt")
     if not os.path.exists(student_checkpoint):
-        print(f"Error: Student checkpoint '{student_checkpoint}' not found.")
-        print("Please train the student model first by running distill.py.")
-        sys.exit(1)
+        # Fallback check for legacy path in ml_model directory
+        legacy_student = os.path.join(script_dir, "student_router.pt")
+        if os.path.exists(legacy_student):
+            student_checkpoint = legacy_student
+        else:
+            print(f"Error: Student checkpoint '{student_checkpoint}' not found.")
+            print("Please train the student model first by running distill.py.")
+            sys.exit(1)
 
     print("Loading test dataset...")
     if args.dir is not None:

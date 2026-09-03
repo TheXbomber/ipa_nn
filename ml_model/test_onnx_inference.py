@@ -9,15 +9,27 @@ from student_model import MLPRouter
 
 def test_onnx_model(onnx_path=None, pytorch_path=None, data_dir="data_fixed", max_degree=8):
     script_dir = os.path.dirname(os.path.abspath(__file__))
+    project_root = os.path.dirname(script_dir)
+    default_onnx_dir = os.path.join(project_root, "onnx_out")
+    default_ckpt_dir = os.path.join(project_root, "checkpoints")
+
     if onnx_path is None:
-        onnx_path = os.path.join(script_dir, "student_router_quant.onnx")
+        onnx_path = os.path.join(default_onnx_dir, "student_router_quant.onnx")
 
     if not os.path.exists(onnx_path):
-        # Fallback to unquantized model if quantized file is not found
-        fallback_path = os.path.join(script_dir, "student_router.onnx")
-        if os.path.exists(fallback_path):
-            onnx_path = fallback_path
-        else:
+        # Fallback to unquantized model or legacy ml_model directory
+        fallback_paths = [
+            os.path.join(default_onnx_dir, "student_router.onnx"),
+            os.path.join(script_dir, "student_router_quant.onnx"),
+            os.path.join(script_dir, "student_router.onnx")
+        ]
+        found = False
+        for f_path in fallback_paths:
+            if os.path.exists(f_path):
+                onnx_path = f_path
+                found = True
+                break
+        if not found:
             print(f"Error: ONNX model file '{onnx_path}' not found. Run export_onnx.py first.")
             return
 
@@ -35,7 +47,12 @@ def test_onnx_model(onnx_path=None, pytorch_path=None, data_dir="data_fixed", ma
     print(f"ONNX Session initialized successfully! Input: '{input_name}', Output: '{output_name}'")
 
     # 2. Load PyTorch model checkpoint for parity comparison
-    pt_checkpoint = pytorch_path if pytorch_path is not None else os.path.join(script_dir, "student_router.pt")
+    pt_checkpoint = pytorch_path if pytorch_path is not None else os.path.join(default_ckpt_dir, "student_router.pt")
+    if not os.path.exists(pt_checkpoint):
+        legacy_pt = os.path.join(script_dir, "student_router.pt")
+        if os.path.exists(legacy_pt):
+            pt_checkpoint = legacy_pt
+
     pytorch_model = None
     if os.path.exists(pt_checkpoint):
         state_dict = torch.load(pt_checkpoint, map_location="cpu")
@@ -123,7 +140,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Test exported ONNX IPA router model.")
     parser.add_argument("--onnx", "-ox", type=str, default=None, help="Path to input ONNX model file (.onnx).")
     parser.add_argument("--pytorch-model", "-m", type=str, default=None, help="Path to PyTorch Student model checkpoint (.pt) for parity check.")
-    parser.add_argument("--dir", "-d", type=str, default="data_fixed", help="Directory containing dataset files.")
+    parser.add_argument("--dir", "-d", type=str, default=None, help="Directory containing dataset files.")
     args = parser.parse_args()
 
-    test_onnx_model(onnx_path=args.onnx, pytorch_path=args.pytorch_model, data_dir=args.dir)
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    project_root = os.path.dirname(script_dir)
+    
+    data_dir = args.dir if args.dir is not None else os.path.join(project_root, "data")
+
+    test_onnx_model(onnx_path=args.onnx, pytorch_path=args.pytorch_model, data_dir=data_dir)
