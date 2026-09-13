@@ -51,6 +51,9 @@ def distill_epoch(teacher, student, loader, optimizer, temperature, alpha, devic
         ) * (temperature * temperature)
         
         hard_loss = F.cross_entropy(student_logits, data.y)
+
+        # We combine the two loss functions so that the model can learn to use backup ports
+        # when the optimal port is not available (by learning from the teacher's soft predictions)
         loss = alpha * soft_loss + (1 - alpha) * hard_loss
 
         loss.backward()

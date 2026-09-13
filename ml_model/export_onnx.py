@@ -56,9 +56,9 @@ if __name__ == "__main__":
 
     # Calculate parameter count and IPA Header Footprint
     total_params = sum(p.numel() for p in model.parameters())
-    fixed_header_bytes = 106  # Polverini et al. Section V-A
+    fixed_header_bytes = 106  # From IPA paper
     weights_8bit_bytes = total_params
-    weights_6bit_bytes = int(total_params * 6 / 8)
+    weights_6bit_bytes = int(total_params * 6 / 8)  # If we later use 6-bit serialization, the model size shrinks to 312 bytes from 418 bytes (with default parameters)
     
     total_header_8bit = fixed_header_bytes + weights_8bit_bytes
     total_header_6bit = fixed_header_bytes + weights_6bit_bytes
@@ -94,7 +94,7 @@ if __name__ == "__main__":
     )
     print("ONNX export complete.")
 
-    # 3. Dynamic Quantization (FP32 -> INT8)
+    # 3. Dynamic Quantization (FP32 -> INT8) => Shrinks the model to a quarter of its size
     if ORT_AVAILABLE:
         quant_filename = args.output_quant if args.output_quant is not None else os.path.join(default_onnx_dir, "student_router_quant.onnx")
         os.makedirs(os.path.dirname(os.path.abspath(quant_filename)), exist_ok=True)

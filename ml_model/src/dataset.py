@@ -9,7 +9,7 @@ from torch_geometric.data import Data
 def convert_simulator_data_to_pyg(snap_dict: dict, routing_dict: dict, max_degree: int = 8, norm_radius: float = 7e6) -> Data:
     """
     Converts topology and routing JSON snapshot records into a PyTorch Geometric Data object
-    compliant with the IPA per-hop feature formulation (Polverini et al. Sec III & IV-A).
+    compliant with the IPA per-hop feature formulation.
     """
     nodes_dict = snap_dict["nodes"]
     edges_list = snap_dict["edges"]

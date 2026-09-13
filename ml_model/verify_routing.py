@@ -178,7 +178,7 @@ def verify_dataset_routing(model, loader, device, max_hops=30, max_degree=8):
     avg_stretch = (sum(path_stretches) / len(path_stretches)) if path_stretches else 1.0
 
     print("\n" + "="*60)
-    print("        IPA END-TO-END PATH ROUTING REPORT (Paper Sec V-B)")
+    print("        IPA END-TO-END PATH ROUTING REPORT")
     print("="*60)
     print(f"Total Per-Hop Decisions Evaluated: {total_samples}")
     print(f"Per-Hop Decision Accuracy:       {correct_hops} / {total_samples} ({acc:.2f}%)")

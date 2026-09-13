@@ -18,7 +18,7 @@ class GCNRouter(nn.Module):
         self.conv1 = GCNConv(in_features, hidden_dim)
         self.conv2 = GCNConv(hidden_dim, hidden_dim)
         
-        # Policy Head: maps [current_node_embed || dest_node_embed] -> ISL Port Index or DROP
+        # Policy Head: maps [current_node_embed || dest_node_embed] -> ISL Port Index or DROP (shows probability for each port)
         self.classifier = nn.Sequential(
             nn.Linear(hidden_dim * 2, hidden_dim),
             nn.ReLU(),

@@ -6,7 +6,7 @@ class MLPRouter(nn.Module):
     def __init__(self, in_features: int = 22, hidden_dim: int = 12, num_ports: int = 9):
         """
         Lightweight Multi-Layer Perceptron (MLP) Student Router for Intelligent Packets (IPA).
-        Fits directly within ~300 bytes packet header footprint.
+        With default parameters, 22x12+12 + 12x6+6 + 6x9+9 = 417 weights
         
         Args:
             in_features: Number of per-hop features:
