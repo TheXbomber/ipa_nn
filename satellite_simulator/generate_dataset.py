@@ -73,7 +73,7 @@ def main():
     parser.add_argument("--stations-file", type=str, default=None, help="Path to JSON file specifying custom ground stations.")
     parser.add_argument("--max-failures", type=int, default=6, help="Maximum number of simultaneous link failures K.")
     parser.add_argument("--max-isl", type=float, default=4500000.0, help="Maximum ISL distance in meters (default: 4500000.0 = 4500km).")
-    parser.add_argument("--inter-plane-strategy", type=str, default="grid", choices=["grid", "closest", "none"], help="Strategy for inter-plane ISLs ('grid', 'closest', or 'none').")
+    parser.add_argument("--inter-plane-strategy", type=str, default="closest", choices=["grid", "closest", "none"], help="Strategy for inter-plane ISLs ('grid', 'closest', or 'none').")
     parser.add_argument("--seed", type=int, default=42, help="Random seed for reproducibility.")
     parser.add_argument("--fixed-constellation", action="store_true", default=True, help="Use consistent constellation geometry across runs.")
     
