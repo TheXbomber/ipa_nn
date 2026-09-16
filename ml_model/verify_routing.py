@@ -122,8 +122,15 @@ def verify_dataset_routing(model, loader, device, max_hops=30, max_degree=8):
                     if ingress_port >= 0 and ingress_port < max_degree:
                         logits[ingress_port] = -float('inf')
 
+                    recent_visited = set(visited[-2:]) if len(visited) >= 2 else set(visited)
                     for idx_nbr, nbr in enumerate(neighbors[:max_degree]):
-                        if nbr in visited:
+                        if nbr in recent_visited:
+                            logits[idx_nbr] = -float('inf')
+
+                    # Mask Intermediate Ground Stations (Non-destination ground stations)
+                    for idx_nbr, nbr in enumerate(neighbors[:max_degree]):
+                        is_nbr_gs = (data.x[nbr, 3].item() == 0.0) or (hasattr(data, "node_ids") and data.node_ids[nbr].startswith("gs_"))
+                        if is_nbr_gs and nbr != dst:
                             logits[idx_nbr] = -float('inf')
 
                     # Rank-Based Port Selection (IPA Paper Sec III-C):

@@ -22,10 +22,10 @@ def convert_simulator_data_to_pyg(snap_dict: dict, routing_dict: dict, max_degre
     node_features_map = {}
     features = []
     for node_id, attrs in nodes_dict.items():
-        pos = [p / norm_radius for p in attrs["pos"]]  # Normalized XYZ
+        pos = [p / norm_radius for p in attrs["pos"]]  # Normalized XYZ (-1.0 to +1.0)
         is_sat = 1.0 if attrs["type"] == "satellite" else 0.0
-        plane = float(attrs["plane"]) if attrs.get("plane") is not None else -1.0
-        sat_idx = float(attrs["sat_idx"]) if attrs.get("sat_idx") is not None else -1.0
+        plane = (float(attrs["plane"]) / 10.0) if attrs.get("plane") is not None else -0.1
+        sat_idx = (float(attrs["sat_idx"]) / 10.0) if attrs.get("sat_idx") is not None else -0.1
         feat_vector = pos + [is_sat, plane, sat_idx]
         node_features_map[node_id] = feat_vector
         features.append(feat_vector)

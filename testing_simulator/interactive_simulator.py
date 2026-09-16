@@ -1,0 +1,424 @@
+import os
+import sys
+import argparse
+import time
+import numpy as np
+import torch
+import torch.nn.functional as F
+import networkx as nx
+from torch.utils.data import DataLoader
+
+# Ensure project root and ml_model directory are on pythonpath for src module imports
+script_dir = os.path.dirname(os.path.abspath(__file__))
+project_root = os.path.dirname(script_dir)
+ml_model_dir = os.path.join(project_root, "ml_model")
+
+for path in [project_root, ml_model_dir, script_dir]:
+    if path not in sys.path:
+        sys.path.insert(0, path)
+
+try:
+    from ml_model.src.dataset import SatelliteDataset, collate_snapshots
+    from ml_model.src.student_model import MLPRouter
+except ImportError:
+    try:
+        from src.dataset import SatelliteDataset, collate_snapshots
+        from src.student_model import MLPRouter
+    except ImportError:
+        from dataset import SatelliteDataset, collate_snapshots
+        from student_model import MLPRouter
+
+try:
+    import onnxruntime as ort
+    ORT_AVAILABLE = True
+except ImportError:
+    ORT_AVAILABLE = False
+
+
+def softmax_np(x):
+    """Computes softmax over 1D numpy array handling -inf cleanly."""
+    valid_mask = x > -1e8
+    if not np.any(valid_mask):
+        return np.zeros_like(x)
+    shifted = x - np.max(x[valid_mask])
+    exp_x = np.exp(shifted)
+    exp_x[~valid_mask] = 0.0
+    sum_exp = np.sum(exp_x)
+    return exp_x / sum_exp if sum_exp > 0 else np.zeros_like(x)
+
+
+class InteractiveRoutingSimulator:
+    def __init__(self, dataset_dir="data", model_path=None, onnx_path=None, max_hops=30, max_degree=8):
+        self.dataset_dir = dataset_dir
+        self.max_hops = max_hops
+        self.max_degree = max_degree
+        self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        
+        # 1. Load Dataset
+        print(f"Loading dataset from '{os.path.abspath(dataset_dir)}'...")
+        self.dataset = SatelliteDataset(dataset_dir)
+        if len(self.dataset) == 0:
+            raise FileNotFoundError(f"No snapshot dataset files found in '{dataset_dir}'. Generate dataset first.")
+        print(f"Loaded {len(self.dataset)} dataset snapshot(s).")
+        
+        # 2. Load Model (PyTorch or ONNX)
+        self.use_onnx = False
+        self.pytorch_model = None
+        self.onnx_session = None
+        
+        script_dir = os.path.dirname(os.path.abspath(__file__))
+        project_root = os.path.dirname(script_dir)
+        default_ckpt_dir = os.path.join(project_root, "checkpoints")
+        default_onnx_dir = os.path.join(project_root, "onnx_out")
+        
+        if onnx_path is not None or (model_path is None and not os.path.exists(os.path.join(default_ckpt_dir, "student_router.pt"))):
+            if onnx_path is None:
+                onnx_path = os.path.join(default_onnx_dir, "student_router_quant.onnx")
+            
+            if ORT_AVAILABLE and os.path.exists(onnx_path):
+                print(f"Initializing ONNX Runtime session for '{onnx_path}'...")
+                self.onnx_session = ort.InferenceSession(onnx_path, providers=['CPUExecutionProvider'])
+                self.onnx_input_name = self.onnx_session.get_inputs()[0].name
+                self.onnx_output_name = self.onnx_session.get_outputs()[0].name
+                self.use_onnx = True
+                print("ONNX Engine loaded successfully.")
+            elif not ORT_AVAILABLE:
+                print("Warning: ONNX Runtime not installed. Falling back to PyTorch model.")
+
+        if not self.use_onnx:
+            if model_path is None:
+                model_path = os.path.join(default_ckpt_dir, "student_router.pt")
+                if not os.path.exists(model_path):
+                    model_path = os.path.join(project_root, "ml_model", "student_router.pt")
+                if not os.path.exists(model_path):
+                    model_path = os.path.join(script_dir, "student_router.pt")
+
+            if not os.path.exists(model_path):
+                raise FileNotFoundError(f"Student model checkpoint '{model_path}' not found. Train or export model first.")
+
+            print(f"Loading PyTorch Student model from '{model_path}'...")
+            state_dict = torch.load(model_path, map_location=self.device)
+            hidden_dim = state_dict["fc1.weight"].shape[0] if "fc1.weight" in state_dict else 12
+            print(f"Loaded PyTorch Model Checkpoint (auto-detected hidden_dim={hidden_dim}).")
+            self.pytorch_model = MLPRouter(in_features=22, hidden_dim=hidden_dim, num_ports=9).to(self.device)
+            self.pytorch_model.load_state_dict(state_dict)
+            self.pytorch_model.eval()
+
+    def run_interactive_session(self, snap_idx=0, src=None, dst=None, auto_play=False, delay=0.5):
+        """Runs the interactive hop-by-hop simulator loop for a selected route."""
+        snap_data = self.dataset[snap_idx]
+        num_nodes = snap_data.x.size(0)
+        node_ids = getattr(snap_data, 'node_ids', [f"node_{i}" for i in range(num_nodes)])
+        id_to_idx = {nid: i for i, nid in enumerate(node_ids)}
+        idx_to_id = {i: nid for i, nid in enumerate(node_ids)}
+
+        # Build NetworkX graph representation
+        nx_graph = nx.Graph()
+        nx_graph.add_nodes_from(range(num_nodes))
+        edges = snap_data.edge_index.t().tolist()
+        nx_graph.add_edges_from(edges)
+
+        # Identify Ground Station Nodes (type == ground_station / is_sat == 0.0 or ID starts with 'gs_')
+        gs_indices = [i for i, nid in enumerate(node_ids) if nid.startswith("gs_") or (hasattr(snap_data, "x") and snap_data.x[i, 3].item() == 0.0)]
+        gs_connected = [g_idx for g_idx in gs_indices if len(list(nx_graph.neighbors(g_idx))) > 0]
+
+        # Handle Source & Destination Selection (Prioritize Connected Ground Stations)
+        if src is None:
+            if gs_connected:
+                src = gs_connected[0]
+            elif gs_indices:
+                src = gs_indices[0]
+            else:
+                src_list = getattr(snap_data, 'src_idx', torch.tensor([])).tolist()
+                src = src_list[0] if len(src_list) > 0 else 0
+
+        if dst is None:
+            if len(gs_connected) > 1:
+                dst = gs_connected[-1]
+            elif len(gs_indices) > 1:
+                dst = gs_indices[-1]
+            else:
+                dst_list = getattr(snap_data, 'dst_idx', torch.tensor([])).tolist()
+                dst = dst_list[0] if len(dst_list) > 0 else num_nodes - 1
+
+        src_idx = id_to_idx.get(src, src if isinstance(src, int) else 0)
+        dst_idx = id_to_idx.get(dst, dst if isinstance(dst, int) else num_nodes - 1)
+
+        # Track Dynamic Failures
+        failed_edges_snap = getattr(snap_data, 'failed_edges', [])
+        failed_set = set(frozenset(e) for e in failed_edges_snap)
+
+        curr = src_idx
+        visited = [curr]
+        ingress_node = None
+        ttl_remaining = self.max_hops
+        hop_count = 0
+        current_auto = auto_play
+
+        print("\n" + "="*75)
+        print("          IPA INTERACTIVE HOP-BY-HOP ROUTING SIMULATOR")
+        print("="*75)
+        print(f"Snapshot Index: {snap_idx} | Total Satellites: {num_nodes}")
+        print(f"Source Node:      {idx_to_id[src_idx]} (idx: {src_idx})")
+        print(f"Destination Node: {idx_to_id[dst_idx]} (idx: {dst_idx})")
+        try:
+            opt_path = nx.shortest_path(nx_graph, src_idx, dst_idx)
+            print(f"Theoretical Optimal Shortest Path: {len(opt_path)-1} hops -> {' -> '.join([idx_to_id[n] for n in opt_path])}")
+        except Exception:
+            print("Theoretical Optimal Shortest Path: N/A (Graph Disconnected)")
+        print("="*75 + "\n")
+
+        while True:
+            # 1. Determine Neighbors (sorted for string consistency)
+            raw_nbrs = list(nx_graph.neighbors(curr))
+            nbrs_str_sorted = sorted([idx_to_id[nbr] for nbr in raw_nbrs])
+            neighbors = [id_to_idx[nid] for nid in nbrs_str_sorted]
+
+            # 2. Extract Interface States
+            if_states = []
+            for nbr in neighbors[:self.max_degree]:
+                if frozenset({curr, nbr}) in failed_set:
+                    if_states.append(0)  # Broken link
+                else:
+                    if_states.append(1)  # Active link
+            if len(if_states) < self.max_degree:
+                if_states += [0] * (self.max_degree - len(if_states))
+
+            # 3. Compute Ingress Port and Normalized Features
+            ingress_port = neighbors.index(ingress_node) if (ingress_node is not None and ingress_node in neighbors) else -1
+            ingress_norm = float(ingress_port + 1) / float(self.max_degree + 1)
+            ttl_norm = float(ttl_remaining) / 30.0
+
+            curr_feat = snap_data.x[curr].tolist()
+            dst_feat = snap_data.x[dst_idx].tolist()
+
+            feat_vector_list = if_states + [ingress_norm, ttl_norm] + curr_feat + dst_feat
+            inp_tensor = torch.tensor(feat_vector_list, dtype=torch.float32).unsqueeze(0)
+
+            # 4. Model Inference
+            if self.use_onnx:
+                inputs_np = inp_tensor.numpy().astype(np.float32)
+                raw_logits = self.onnx_session.run([self.onnx_output_name], {self.onnx_input_name: inputs_np})[0][0]
+            else:
+                with torch.no_grad():
+                    raw_logits = self.pytorch_model(inp_tensor.to(self.device))[0].cpu().numpy()
+
+            # 5. Apply Data Plane Masking
+            masked_logits = raw_logits.copy()
+            mask_reasons = [""] * 9
+
+            # Mask Ingress Port (Split-Horizon)
+            if ingress_port >= 0 and ingress_port < self.max_degree:
+                masked_logits[ingress_port] = -float('inf')
+                mask_reasons[ingress_port] = "[MASKED: INGRESS SPLIT-HORIZON]"
+
+            # Mask Recent Visited Nodes (Immediate Loop Suppression - Last 2 Hops)
+            recent_visited = set(visited[-2:]) if len(visited) >= 2 else set(visited)
+            for idx_nbr, nbr in enumerate(neighbors[:self.max_degree]):
+                if nbr in recent_visited and idx_nbr != ingress_port:
+                    masked_logits[idx_nbr] = -float('inf')
+                    mask_reasons[idx_nbr] = "[MASKED: RECENT LOOP SUPPRESSION]"
+
+            # Mask Intermediate Ground Stations (Non-destination ground stations)
+            for idx_nbr, nbr in enumerate(neighbors[:self.max_degree]):
+                is_nbr_gs = (snap_data.x[nbr, 3].item() == 0.0) or idx_to_id[nbr].startswith("gs_")
+                if is_nbr_gs and nbr != dst_idx:
+                    masked_logits[idx_nbr] = -float('inf')
+                    mask_reasons[idx_nbr] = "[MASKED: INTERMEDIATE GROUND STATION]"
+
+            # Mark Link Failures
+            for idx_nbr, st in enumerate(if_states[:self.max_degree]):
+                if st == 0:
+                    mask_reasons[idx_nbr] += " [LINK DOWN]"
+
+            # Compute Softmax Probabilities on Masked Logits
+            probabilities = softmax_np(masked_logits) * 100.0
+
+            # Rank Ports for Action Selection
+            sorted_candidate_ports = np.argsort(-masked_logits)
+            top1_raw = int(np.argmax(raw_logits))
+
+            port_selected = self.max_degree
+            selection_type = "EXPLICIT DROP"
+
+            if top1_raw < self.max_degree and masked_logits[top1_raw] > -1e8 and if_states[top1_raw] == 1:
+                port_selected = top1_raw
+                selection_type = "PRIMARY TOP-1 ROUTE"
+            else:
+                for p in sorted_candidate_ports:
+                    if p < len(neighbors) and if_states[p] == 1 and masked_logits[p] > -1e8:
+                        port_selected = p
+                        selection_type = "RANK-BASED ACTIVE FALLBACK"
+                        break
+
+            # Print Hop Dashboard Panel
+            self._render_dashboard(
+                hop_count=hop_count,
+                ttl_remaining=ttl_remaining,
+                curr_node_id=idx_to_id[curr],
+                curr_idx=curr,
+                dst_node_id=idx_to_id[dst_idx],
+                dst_idx=dst_idx,
+                visited_history=[idx_to_id[n] for n in visited],
+                neighbors=neighbors,
+                idx_to_id=idx_to_id,
+                if_states=if_states,
+                raw_logits=raw_logits,
+                masked_logits=masked_logits,
+                probabilities=probabilities,
+                mask_reasons=mask_reasons,
+                port_selected=port_selected,
+                selection_type=selection_type,
+                max_degree=self.max_degree
+            )
+
+            # Check Termination Conditions
+            if curr == dst_idx:
+                print("\n" + "*"*75)
+                print(f"🎉 SUCCESS! Destination '{idx_to_id[dst_idx]}' reached in {hop_count} hops.")
+                try:
+                    opt_len = len(nx.shortest_path(nx_graph, src_idx, dst_idx)) - 1
+                    stretch = float(hop_count) / float(opt_len) if opt_len > 0 else 1.0
+                    print(f"    Path Stretch: {stretch:.3f}x optimal shortest path ({hop_count}/{opt_len} hops)")
+                except Exception:
+                    pass
+                print("*"*75 + "\n")
+                break
+
+            if port_selected == self.max_degree:
+                print("\n" + "!"*75)
+                print(f"🛑 PACKET DROPPED at Hop {hop_count} on Node '{idx_to_id[curr]}'. No viable forwarding port available.")
+                print("!"*75 + "\n")
+                break
+
+            if ttl_remaining <= 0:
+                print("\n" + "!"*75)
+                print(f"⏱️ TTL EXCEEDED (Max Hops {self.max_hops} reached). Packet dropped.")
+                print("!"*75 + "\n")
+                break
+
+            next_node = neighbors[port_selected]
+            if visited.count(next_node) >= 2:
+                print("\n" + "!"*75)
+                print(f"🔄 ROUTING LOOP DETECTED! Next node '{idx_to_id[next_node]}' was visited multiple times.")
+                print("!"*75 + "\n")
+                break
+
+            # Handle Controls / User Prompts
+            if current_auto:
+                time.sleep(delay)
+                user_cmd = ""
+            else:
+                prompt_msg = "\n[Commands: Enter (step) | a (auto) | f (fail port) | v (input vector) | r (reset) | q (quit)] > "
+                user_cmd = input(prompt_msg).strip().lower()
+
+            if user_cmd == 'q' or user_cmd == 'quit':
+                print("Exiting interactive simulator.")
+                break
+            elif user_cmd == 'a' or user_cmd == 'auto':
+                current_auto = True
+            elif user_cmd == 'v' or user_cmd == 'vector':
+                print("\nRaw 22-Element Input Feature Vector:")
+                print(np.array(feat_vector_list).round(4))
+                input("\nPress Enter to continue...")
+            elif user_cmd == 'r' or user_cmd == 'reset':
+                curr = src_idx
+                visited = [curr]
+                ingress_node = None
+                ttl_remaining = self.max_hops
+                hop_count = 0
+                current_auto = False
+                print(f"\nReset packet walk to source '{idx_to_id[src_idx]}'.")
+                continue
+            elif user_cmd == 'f' or user_cmd == 'fail':
+                port_str = input(f"Enter interface port to toggle failure (0..{len(neighbors)-1}): ").strip()
+                if port_str.isdigit():
+                    p_idx = int(port_str)
+                    if 0 <= p_idx < len(neighbors):
+                        target_nbr = neighbors[p_idx]
+                        edge_pair = frozenset({curr, target_nbr})
+                        if edge_pair in failed_set:
+                            failed_set.remove(edge_pair)
+                            print(f"-> Repaired link between '{idx_to_id[curr]}' and '{idx_to_id[target_nbr]}'.")
+                        else:
+                            failed_set.add(edge_pair)
+                            print(f"-> INJECTED LINK FAILURE between '{idx_to_id[curr]}' and '{idx_to_id[target_nbr]}'!")
+                        continue
+
+            # Advance to Next Hop
+            ingress_node = curr
+            curr = next_node
+            visited.append(curr)
+            ttl_remaining -= 1
+            hop_count += 1
+
+    def _render_dashboard(self, hop_count, ttl_remaining, curr_node_id, curr_idx, dst_node_id, dst_idx,
+                          visited_history, neighbors, idx_to_id, if_states, raw_logits, masked_logits,
+                          probabilities, mask_reasons, port_selected, selection_type, max_degree):
+        """Renders formatted ASCII dashboard panel for the current hop."""
+        print("-" * 75)
+        print(f"HOP {hop_count:02d} | Current Node: \033[1;36m{curr_node_id}\033[0m (idx: {curr_idx}) -> Target: \033[1;33m{dst_node_id}\033[0m (idx: {dst_idx})")
+        print(f"TTL Remaining: {ttl_remaining}/{self.max_hops} | Visited Path: {' -> '.join(visited_history)}")
+        print("-" * 75)
+        print(f"{'Port':<6} {'Neighbor Node':<14} {'Link Status':<12} {'Raw Logit':<11} {'Masked Prob':<12} {'Action Status'}")
+        print("-" * 75)
+
+        for p in range(max_degree):
+            if p < len(neighbors):
+                nbr_id = idx_to_id[neighbors[p]]
+                st_str = "\033[1;32mUP\033[0m" if if_states[p] == 1 else "\033[1;31mDOWN\033[0m"
+                raw_l = f"{raw_logits[p]:+.3f}"
+                prob_s = f"{probabilities[p]:5.1f}%"
+                
+                status_tag = ""
+                if p == port_selected:
+                    status_tag = f"\033[1;32m[SELECTED: {selection_type}]\033[0m"
+                elif mask_reasons[p]:
+                    status_tag = f"\033[1;31m{mask_reasons[p]}\033[0m"
+
+                print(f"Port {p:<1}  {nbr_id:<14} {st_str:<21} {raw_l:<11} {prob_s:<12} {status_tag}")
+            else:
+                raw_l = f"{raw_logits[p]:+.3f}"
+                prob_s = f"{probabilities[p]:5.1f}%"
+                status_tag = "[UNUSED PORT]"
+                print(f"Port {p:<1}  {'N/A':<14} {'N/A':<21} {raw_l:<11} {prob_s:<12} {status_tag}")
+
+        # DROP Class (Port 8)
+        drop_raw = f"{raw_logits[max_degree]:+.3f}"
+        drop_prob = f"{probabilities[max_degree]:5.1f}%"
+        drop_tag = "\033[1;31m[SELECTED: EXPLICIT DROP]\033[0m" if port_selected == max_degree else ""
+        print(f"Port 8  {'EXPLICIT DROP':<14} {'N/A':<21} {drop_raw:<11} {drop_prob:<12} {drop_tag}")
+        print("-" * 75)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Interactive Hop-by-Hop IPA Packet Routing Simulator.")
+    parser.add_argument("--model-path", "-m", type=str, default=None, help="Path to Student PyTorch model checkpoint (.pt).")
+    parser.add_argument("--onnx", "-ox", type=str, default=None, help="Path to ONNX model file (.onnx).")
+    parser.add_argument("--dir", "-d", type=str, default=None, help="Directory containing dataset files.")
+    parser.add_argument("--src", type=str, default=None, help="Source satellite / node ID or index.")
+    parser.add_argument("--dst", type=str, default=None, help="Destination satellite / node ID or index.")
+    parser.add_argument("--snap-idx", type=int, default=0, help="Snapshot index in dataset to simulate.")
+    parser.add_argument("--max-hops", type=int, default=30, help="Maximum TTL/hops for packet walk.")
+    parser.add_argument("--auto", action="store_true", help="Auto-play route walk to completion.")
+    parser.add_argument("--delay", type=float, default=0.5, help="Delay in seconds between steps during auto-play.")
+    args = parser.parse_args()
+
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    project_root = os.path.dirname(script_dir)
+    data_dir = args.dir if args.dir is not None else os.path.join(project_root, "data")
+
+    simulator = InteractiveRoutingSimulator(
+        dataset_dir=data_dir,
+        model_path=args.model_path,
+        onnx_path=args.onnx,
+        max_hops=args.max_hops
+    )
+
+    simulator.run_interactive_session(
+        snap_idx=args.snap_idx,
+        src=args.src,
+        dst=args.dst,
+        auto_play=args.auto,
+        delay=args.delay
+    )

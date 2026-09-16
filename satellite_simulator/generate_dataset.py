@@ -8,6 +8,22 @@ from src import (
     SatelliteRoutingSimulator
 )
 
+def load_ground_stations_from_json(json_path: str) -> list[GroundStation]:
+    """
+    Loads ground stations from a JSON file containing an array of objects with id, lat, lon.
+    """
+    import json
+    with open(json_path, "r") as f:
+        data = json.load(f)
+    stations = []
+    for item in data:
+        s_id = str(item.get("id", item.get("station_id", f"gs_{len(stations)+1}")))
+        lat = float(item["lat"] if "lat" in item else item["lat_deg"])
+        lon = float(item["lon"] if "lon" in item else item["lon_deg"])
+        alt = float(item.get("alt_m", item.get("alt", 0.0)))
+        stations.append(GroundStation(s_id, lat, lon, alt))
+    return stations
+
 def generate_random_ground_stations(num_stations: int) -> list[GroundStation]:
     """
     Generates a list of GroundStation objects distributed uniformly on the Earth's surface.
@@ -54,7 +70,10 @@ def main():
     parser.add_argument("--duration", type=float, default=600.0, help="Simulation duration per run in seconds.")
     parser.add_argument("--step", type=float, default=60.0, help="Time step in seconds.")
     parser.add_argument("--stations", type=int, default=6, help="Number of ground stations to generate per run.")
+    parser.add_argument("--stations-file", type=str, default=None, help="Path to JSON file specifying custom ground stations.")
     parser.add_argument("--max-failures", type=int, default=6, help="Maximum number of simultaneous link failures K.")
+    parser.add_argument("--max-isl", type=float, default=4500000.0, help="Maximum ISL distance in meters (default: 4500000.0 = 4500km).")
+    parser.add_argument("--inter-plane-strategy", type=str, default="grid", choices=["grid", "closest", "none"], help="Strategy for inter-plane ISLs ('grid', 'closest', or 'none').")
     parser.add_argument("--seed", type=int, default=42, help="Random seed for reproducibility.")
     parser.add_argument("--fixed-constellation", action="store_true", default=True, help="Use consistent constellation geometry across runs.")
     
@@ -69,11 +88,15 @@ def main():
     print("=" * 70)
     print(f"Starting batch simulation to generate {args.runs} datasets...")
     print(f"Output Directory: {os.path.abspath(args.dir)}")
-    print(f"Simulation parameters: Duration = {args.duration}s, Step = {args.step}s, Max Failures K = {args.max_failures}, Fixed Constellation = {args.fixed_constellation}")
+    if args.stations_file is not None:
+        print(f"Ground Stations: Loading from '{args.stations_file}'")
+    else:
+        print(f"Ground Stations: Generating {args.stations} random stations per run")
+    print(f"Simulation parameters: Duration = {args.duration}s, Step = {args.step}s, Max ISL = {args.max_isl/1000.0:.0f}km, Strategy = {args.inter_plane_strategy}")
     print("=" * 70)
     
-    # Fixed reference constellation: Walker 53.0° 64/8/1 at 550.0 km altitude (64 satellites)
-    fixed_config = (64, 8, 1, 53.0, 550.0)
+    # Fixed reference constellation: Walker 53.0° 100/10/1 at 550.0 km altitude (100 satellites: 10 planes x 10 sats/plane)
+    fixed_config = (100, 10, 1, 53.0, 550.0)
 
     for run_idx in range(1, args.runs + 1):
         if getattr(args, 'fixed_constellation', True):
@@ -82,15 +105,19 @@ def main():
             T, P, F, inc, alt = get_random_walker_config()
         
         print(f"\n[Run {run_idx}/{args.runs}] Config: Walker {inc}° {T}/{P}/{F} at {alt} km altitude")
-        ground_stations = generate_random_ground_stations(args.stations)
+        
+        if args.stations_file is not None and os.path.exists(args.stations_file):
+            ground_stations = load_ground_stations_from_json(args.stations_file)
+        else:
+            ground_stations = generate_random_ground_stations(args.stations)
         constellation = WalkerDeltaConstellation(T=T, P=P, F=F, i_deg=inc, h_km=alt)
         
         simulator = SatelliteRoutingSimulator(
             constellation=constellation,
             ground_stations=ground_stations,
-            max_isl_distance=4500000.0,
+            max_isl_distance=args.max_isl,
             min_elevation_deg=10.0,
-            inter_plane_strategy='closest',
+            inter_plane_strategy=args.inter_plane_strategy,
             gsl_strategy='closest'
         )
         
