@@ -1,10 +1,53 @@
 import json
+import math
 import torch
 from torch.utils.data import Dataset
 import os
 import glob
 import networkx as nx
 from torch_geometric.data import Data
+
+def compute_port_directional_cosines(curr_pos: list, nbr_positions: list, dst_pos: list, max_degree: int = 8) -> list:
+    """
+    Computes unit vector dot products (directional cosines) between candidate neighbor ports and target direction.
+    Returns a list of max_degree float values in [-1.0, 1.0]. Inactive/unused ports default to -1.0.
+    """
+    xc, yc, zc = curr_pos[0], curr_pos[1], curr_pos[2]
+    xd, yd, zd = dst_pos[0], dst_pos[1], dst_pos[2]
+    
+    dx, dy, dz = xd - xc, yd - yc, zd - zc
+    d_norm = (dx**2 + dy**2 + dz**2)**0.5 + 1e-6
+    ux_d, uy_d, uz_d = dx / d_norm, dy / d_norm, dz / d_norm
+    
+    cosines = []
+    for p in range(max_degree):
+        if p < len(nbr_positions) and nbr_positions[p] is not None:
+            xn, yn, zn = nbr_positions[p][0], nbr_positions[p][1], nbr_positions[p][2]
+            vx, vy, vz = xn - xc, yn - yc, zn - zc
+            v_norm = (vx**2 + vy**2 + vz**2)**0.5 + 1e-6
+            cos_val = (vx * ux_d + vy * uy_d + vz * uz_d) / v_norm
+            cosines.append(float(cos_val))
+        else:
+            cosines.append(-1.0)
+            
+    return cosines
+
+def compute_spherical_deltas(curr_pos: list, dst_pos: list) -> list:
+    xc, yc, zc = curr_pos[0], curr_pos[1], curr_pos[2]
+    xd, yd, zd = dst_pos[0], dst_pos[1], dst_pos[2]
+    rc = max(1e-6, (xc**2 + yc**2 + zc**2)**0.5)
+    rd = max(1e-6, (xd**2 + yd**2 + zd**2)**0.5)
+    
+    lat_c = math.asin(max(-1.0, min(1.0, zc / rc)))
+    lon_c = math.atan2(yc, xc)
+    
+    lat_d = math.asin(max(-1.0, min(1.0, zd / rd)))
+    lon_d = math.atan2(yd, xd)
+    
+    d_lat = lat_d - lat_c
+    d_lon = (lon_d - lon_c + math.pi) % (2 * math.pi) - math.pi
+    
+    return [d_lat / math.pi, d_lon / math.pi]
 
 def convert_simulator_data_to_pyg(snap_dict: dict, routing_dict: dict, max_degree: int = 8, norm_radius: float = 7e6) -> Data:
     """
@@ -17,6 +60,7 @@ def convert_simulator_data_to_pyg(snap_dict: dict, routing_dict: dict, max_degre
 
     # 1. Map string node IDs ("sat_0_0", "gs_1") to integer indices 0..N-1
     node_id_to_idx = {node_id: i for i, node_id in enumerate(nodes_dict.keys())}
+    idx_to_node_id = {i: node_id for i, node_id in enumerate(nodes_dict.keys())}
 
     # 2. Construct Normalized Node Feature Matrix X [N, 6]
     node_features_map = {}
@@ -33,7 +77,7 @@ def convert_simulator_data_to_pyg(snap_dict: dict, routing_dict: dict, max_degre
     x = torch.tensor(features, dtype=torch.float32)
 
     # 3. Construct edge_index COO tensor & NetworkX graph (excluding failed links)
-    failed_edges_set = set(frozenset(e) for e in snap_dict.get("failed_edges", []))
+    failed_edges_set = set(frozenset(node_id_to_idx.get(n, n) for n in e) for e in snap_dict.get("failed_edges", []))
     nx_graph = nx.Graph()
     nx_graph.add_nodes_from(node_id_to_idx.values())
     coo_src, coo_dst = [], []
@@ -41,13 +85,10 @@ def convert_simulator_data_to_pyg(snap_dict: dict, routing_dict: dict, max_degre
     for edge in edges_list:
         u = node_id_to_idx[edge["source"]]
         v = node_id_to_idx[edge["target"]]
-        edge_pair = frozenset({edge["source"], edge["target"]})
-        nx_graph.add_edge(u, v)
-        
-        # Only add functional links to GCN topology edge_index
-        if not edge.get("failed", False) and edge_pair not in failed_edges_set:
+        if frozenset({u, v}) not in failed_edges_set:
             coo_src.extend([u, v])
             coo_dst.extend([v, u])
+            nx_graph.add_edge(u, v)
 
     edge_index = torch.tensor([coo_src, coo_dst], dtype=torch.long)
 
@@ -57,8 +98,8 @@ def convert_simulator_data_to_pyg(snap_dict: dict, routing_dict: dict, max_degre
 
     if local_records:
         for rec in local_records:
-            curr_id = rec["curr_node"]
-            dst_id = rec["dst_node"]
+            curr_id = rec.get("curr_node", rec.get("current_node"))
+            dst_id = rec.get("dst_node", rec.get("destination_node"))
             if curr_id not in node_id_to_idx or dst_id not in node_id_to_idx:
                 continue
 
@@ -76,8 +117,19 @@ def convert_simulator_data_to_pyg(snap_dict: dict, routing_dict: dict, max_degre
             curr_feat = node_features_map[curr_id]
             dst_feat = node_features_map[dst_id]
 
-            # Combined per-hop Student input vector: 8 (interfaces) + 1 (ingress) + 1 (ttl) + 6 (curr) + 6 (dst) = 22
-            student_vec = if_states + [ingress_port_norm, norm_ttl] + curr_feat + dst_feat
+            # Compute relative spatial displacement vector & distance
+            rel_vec = [dst_feat[0] - curr_feat[0], dst_feat[1] - curr_feat[1], dst_feat[2] - curr_feat[2]]
+            rel_dist = (rel_vec[0]**2 + rel_vec[1]**2 + rel_vec[2]**2) ** 0.5
+            sph_deltas = compute_spherical_deltas(nodes_dict[curr_id]["pos"], nodes_dict[dst_id]["pos"])
+
+            # Extract neighbor positions for port directional cosines
+            raw_nbrs = list(nx_graph.neighbors(s_idx))
+            nbrs_str_sorted = sorted([idx_to_node_id[nbr] for nbr in raw_nbrs])
+            nbr_positions = [nodes_dict[nid]["pos"] for nid in nbrs_str_sorted[:max_degree]]
+            port_cosines = compute_port_directional_cosines(nodes_dict[curr_id]["pos"], nbr_positions, nodes_dict[dst_id]["pos"], max_degree=max_degree)
+
+            # Combined per-hop Student input vector: 8 (interfaces) + 1 (ingress) + 1 (ttl) + 6 (curr) + 6 (dst) + 3 (rel_vec) + 1 (rel_dist) + 2 (sph_deltas) + 8 (cosines) = 36
+            student_vec = if_states + [ingress_port_norm, norm_ttl] + curr_feat + dst_feat + rel_vec + [rel_dist] + sph_deltas + port_cosines
             student_features_list.append(student_vec)
 
             src_nodes.append(s_idx)
@@ -90,8 +142,9 @@ def convert_simulator_data_to_pyg(snap_dict: dict, routing_dict: dict, max_degre
             if src_id not in node_id_to_idx:
                 continue
             s_idx = node_id_to_idx[src_id]
-            neighbors = sorted(list(nx_graph.neighbors(s_idx)))
-            nbr_map = {nbr: p for p, nbr in enumerate(neighbors)}
+            raw_nbrs = list(nx_graph.neighbors(s_idx))
+            nbrs_str_sorted = sorted([idx_to_node_id[nbr] for nbr in raw_nbrs])
+            nbr_map = {node_id_to_idx[nid]: p for p, nid in enumerate(nbrs_str_sorted[:max_degree])}
 
             for dst_id, nxt_id in table.items():
                 if dst_id not in node_id_to_idx or nxt_id not in node_id_to_idx:
@@ -100,15 +153,24 @@ def convert_simulator_data_to_pyg(snap_dict: dict, routing_dict: dict, max_degre
                 nxt_idx = node_id_to_idx[nxt_id]
 
                 if nxt_idx in nbr_map:
-                    if_states = [1] * min(len(neighbors), max_degree) + [0] * max(0, max_degree - len(neighbors))
-                    student_vec = if_states + [0.0, 1.0] + node_features_map[src_id] + node_features_map[dst_id]
+                    if_states = [1] * min(len(nbrs_str_sorted), max_degree) + [0] * max(0, max_degree - len(nbrs_str_sorted))
+                    curr_feat = node_features_map[src_id]
+                    dst_feat = node_features_map[dst_id]
+                    rel_vec = [dst_feat[0] - curr_feat[0], dst_feat[1] - curr_feat[1], dst_feat[2] - curr_feat[2]]
+                    rel_dist = (rel_vec[0]**2 + rel_vec[1]**2 + rel_vec[2]**2) ** 0.5
+                    sph_deltas = compute_spherical_deltas(nodes_dict[src_id]["pos"], nodes_dict[dst_id]["pos"])
+
+                    nbr_positions = [nodes_dict[nid]["pos"] for nid in nbrs_str_sorted[:max_degree]]
+                    port_cosines = compute_port_directional_cosines(nodes_dict[src_id]["pos"], nbr_positions, nodes_dict[dst_id]["pos"], max_degree=max_degree)
+
+                    student_vec = if_states + [0.0, 1.0] + curr_feat + dst_feat + rel_vec + [rel_dist] + sph_deltas + port_cosines
                     student_features_list.append(student_vec)
                     src_nodes.append(s_idx)
                     dst_nodes.append(d_idx)
                     target_ports.append(nbr_map[nxt_idx])
 
     if not student_features_list:
-        student_features_tensor = torch.zeros((0, 22), dtype=torch.float32)
+        student_features_tensor = torch.zeros((0, 36), dtype=torch.float32)
         src_nodes_tensor = torch.zeros((0,), dtype=torch.long)
         dst_nodes_tensor = torch.zeros((0,), dtype=torch.long)
         target_ports_tensor = torch.zeros((0,), dtype=torch.long)
@@ -162,7 +224,15 @@ class SatelliteDataset(Dataset):
                     else:
                         print(f"Warning: Paired routing file '{r_file}' not found for '{t_file}'")
             elif os.path.exists(topo_path_or_dir):
-                raise ValueError("If topo_path_or_dir is a file path, routing_path must also be provided.")
+                dir_name = os.path.dirname(topo_path_or_dir)
+                base_name = os.path.basename(topo_path_or_dir)
+                r_base_name = base_name.replace("topology", "routing")
+                r_file = os.path.join(dir_name, r_base_name)
+                if os.path.exists(r_file):
+                    print(f"Loading single dataset pair: {base_name} & {r_base_name}")
+                    self._load_file_pair(topo_path_or_dir, r_file)
+                else:
+                    raise FileNotFoundError(f"Paired routing file '{r_file}' not found for '{topo_path_or_dir}'")
             else:
                 raise FileNotFoundError(f"Directory or file path '{topo_path_or_dir}' does not exist.")
 

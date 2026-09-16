@@ -1,5 +1,6 @@
 import torch
 import torch.nn as nn
+import math
 from torch.utils.data import DataLoader
 import networkx as nx
 import os
@@ -115,17 +116,60 @@ def verify_dataset_routing(model, loader, device, max_hops=30, max_degree=8):
                     curr_feat = data.x[curr].tolist()
                     dst_feat = data.x[dst].tolist()
 
-                    inp_vec = torch.tensor(if_states + [ingress_norm, ttl_norm] + curr_feat + dst_feat, dtype=torch.float32).unsqueeze(0).to(device)
+                    # Compute relative spatial displacement vector, distance, & geodesic deltas
+                    rel_vec = [dst_feat[0] - curr_feat[0], dst_feat[1] - curr_feat[1], dst_feat[2] - curr_feat[2]]
+                    rel_dist = (rel_vec[0]**2 + rel_vec[1]**2 + rel_vec[2]**2) ** 0.5
 
-                    # Apply Split-Horizon & Visited Node Suppression: Mask ingress port and visited nodes
+                    # Compute spherical deltas
+                    xc, yc, zc = curr_feat[0] * 7e6, curr_feat[1] * 7e6, curr_feat[2] * 7e6
+                    xd, yd, zd = dst_feat[0] * 7e6, dst_feat[1] * 7e6, dst_feat[2] * 7e6
+                    rc = max(1e-6, (xc**2 + yc**2 + zc**2)**0.5)
+                    rd = max(1e-6, (xd**2 + yd**2 + zd**2)**0.5)
+                    lat_c = math.asin(max(-1.0, min(1.0, zc / rc)))
+                    lon_c = math.atan2(yc, xc)
+                    lat_d = math.asin(max(-1.0, min(1.0, zd / rd)))
+                    lon_d = math.atan2(yd, xd)
+                    d_lat = lat_d - lat_c
+                    d_lon = (lon_d - lon_c + math.pi) % (2 * math.pi) - math.pi
+                    sph_deltas = [d_lat / math.pi, d_lon / math.pi]
+
+                    feat_vec = if_states + [ingress_norm, ttl_norm] + curr_feat + dst_feat
+                    in_feat = getattr(model.fc1, 'in_features', 36)
+                    if in_feat >= 26:
+                        feat_vec += rel_vec + [rel_dist]
+                    if in_feat >= 28:
+                        feat_vec += sph_deltas
+                    if in_feat >= 36:
+                        curr_pos_m = [curr_feat[0] * 7e6, curr_feat[1] * 7e6, curr_feat[2] * 7e6]
+                        dst_pos_m = [dst_feat[0] * 7e6, dst_feat[1] * 7e6, dst_feat[2] * 7e6]
+                        nbr_positions_m = [[data.x[nbr, 0].item() * 7e6, data.x[nbr, 1].item() * 7e6, data.x[nbr, 2].item() * 7e6] for nbr in neighbors[:max_degree]]
+                        
+                        dx, dy, dz = dst_pos_m[0] - curr_pos_m[0], dst_pos_m[1] - curr_pos_m[1], dst_pos_m[2] - curr_pos_m[2]
+                        d_norm = (dx**2 + dy**2 + dz**2)**0.5 + 1e-6
+                        ux_d, uy_d, uz_d = dx / d_norm, dy / d_norm, dz / d_norm
+                        
+                        cosines = []
+                        for p in range(max_degree):
+                            if p < len(nbr_positions_m):
+                                xn, yn, zn = nbr_positions_m[p][0], nbr_positions_m[p][1], nbr_positions_m[p][2]
+                                vx, vy, vz = xn - curr_pos_m[0], yn - curr_pos_m[1], zn - curr_pos_m[2]
+                                v_norm = (vx**2 + vy**2 + vz**2)**0.5 + 1e-6
+                                cosines.append(float((vx * ux_d + vy * uy_d + vz * uz_d) / v_norm))
+                            else:
+                                cosines.append(-1.0)
+                        feat_vec += cosines
+
+                    inp_vec = torch.tensor(feat_vec, dtype=torch.float32).unsqueeze(0).to(device)
+
+                    # Apply Split-Horizon & 4-Hop Soft Logit Penalty (-3.0) for recent visited nodes
                     logits = model(inp_vec)[0].clone()
                     if ingress_port >= 0 and ingress_port < max_degree:
                         logits[ingress_port] = -float('inf')
 
-                    recent_visited = set(visited[-2:]) if len(visited) >= 2 else set(visited)
+                    recent_visited = set(visited[-4:]) if len(visited) >= 4 else set(visited)
                     for idx_nbr, nbr in enumerate(neighbors[:max_degree]):
-                        if nbr in recent_visited:
-                            logits[idx_nbr] = -float('inf')
+                        if nbr in recent_visited and idx_nbr != ingress_port:
+                            logits[idx_nbr] -= 3.0  # Soft logit decay to discourage cycles
 
                     # Mask Intermediate Ground Stations (Non-destination ground stations)
                     for idx_nbr, nbr in enumerate(neighbors[:max_degree]):
@@ -241,15 +285,17 @@ if __name__ == "__main__":
     _, val_dataset = torch.utils.data.random_split(full_dataset, [train_size, val_size])
     val_loader = DataLoader(val_dataset, batch_size=1, shuffle=False, collate_fn=collate_snapshots)
 
-    # Auto-detect Student MLP hidden_dim from checkpoint
+    # Auto-detect Student MLP hidden_dim & in_features from checkpoint
     student_state = torch.load(student_checkpoint, map_location=device)
     if "fc1.weight" in student_state:
+        auto_in_features = student_state["fc1.weight"].shape[1]
         auto_hidden_dim = student_state["fc1.weight"].shape[0]
     else:
-        auto_hidden_dim = 16
+        auto_in_features = 26
+        auto_hidden_dim = 64
 
-    print(f"Loaded Student MLP checkpoint (auto-detected hidden_dim={auto_hidden_dim}).")
-    model = MLPRouter(in_features=22, hidden_dim=auto_hidden_dim, num_ports=9).to(device)
+    print(f"Loaded Student MLP checkpoint (auto-detected in_features={auto_in_features}, hidden_dim={auto_hidden_dim}).")
+    model = MLPRouter(in_features=auto_in_features, hidden_dim=auto_hidden_dim, num_ports=9).to(device)
     model.load_state_dict(student_state)
 
     verify_dataset_routing(model, val_loader, device)

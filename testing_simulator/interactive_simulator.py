@@ -1,5 +1,6 @@
 import os
 import sys
+import math
 import argparse
 import time
 import numpy as np
@@ -98,9 +99,10 @@ class InteractiveRoutingSimulator:
 
             print(f"Loading PyTorch Student model from '{model_path}'...")
             state_dict = torch.load(model_path, map_location=self.device)
-            hidden_dim = state_dict["fc1.weight"].shape[0] if "fc1.weight" in state_dict else 12
-            print(f"Loaded PyTorch Model Checkpoint (auto-detected hidden_dim={hidden_dim}).")
-            self.pytorch_model = MLPRouter(in_features=22, hidden_dim=hidden_dim, num_ports=9).to(self.device)
+            hidden_dim = state_dict["fc1.weight"].shape[0] if "fc1.weight" in state_dict else 64
+            in_features = state_dict["fc1.weight"].shape[1] if "fc1.weight" in state_dict else 26
+            print(f"Loaded PyTorch Model Checkpoint (auto-detected in_features={in_features}, hidden_dim={hidden_dim}).")
+            self.pytorch_model = MLPRouter(in_features=in_features, hidden_dim=hidden_dim, num_ports=9).to(self.device)
             self.pytorch_model.load_state_dict(state_dict)
             self.pytorch_model.eval()
 
@@ -187,12 +189,53 @@ class InteractiveRoutingSimulator:
             # 3. Compute Ingress Port and Normalized Features
             ingress_port = neighbors.index(ingress_node) if (ingress_node is not None and ingress_node in neighbors) else -1
             ingress_norm = float(ingress_port + 1) / float(self.max_degree + 1)
-            ttl_norm = float(ttl_remaining) / 30.0
+            ttl_norm = float(ttl_remaining) / float(self.max_hops)
 
             curr_feat = snap_data.x[curr].tolist()
             dst_feat = snap_data.x[dst_idx].tolist()
 
+            # Compute relative spatial displacement vector, distance, & geodesic deltas
+            rel_vec = [dst_feat[0] - curr_feat[0], dst_feat[1] - curr_feat[1], dst_feat[2] - curr_feat[2]]
+            rel_dist = (rel_vec[0]**2 + rel_vec[1]**2 + rel_vec[2]**2) ** 0.5
+
+            xc, yc, zc = curr_feat[0] * 7e6, curr_feat[1] * 7e6, curr_feat[2] * 7e6
+            xd, yd, zd = dst_feat[0] * 7e6, dst_feat[1] * 7e6, dst_feat[2] * 7e6
+            rc = max(1e-6, (xc**2 + yc**2 + zc**2)**0.5)
+            rd = max(1e-6, (xd**2 + yd**2 + zd**2)**0.5)
+            lat_c = math.asin(max(-1.0, min(1.0, zc / rc)))
+            lon_c = math.atan2(yc, xc)
+            lat_d = math.asin(max(-1.0, min(1.0, zd / rd)))
+            lon_d = math.atan2(yd, xd)
+            d_lat = lat_d - lat_c
+            d_lon = (lon_d - lon_c + math.pi) % (2 * math.pi) - math.pi
+            sph_deltas = [d_lat / math.pi, d_lon / math.pi]
+
             feat_vector_list = if_states + [ingress_norm, ttl_norm] + curr_feat + dst_feat
+            in_feat = getattr(self.pytorch_model.fc1, 'in_features', 36) if hasattr(self, 'pytorch_model') and self.pytorch_model is not None else 36
+            if in_feat >= 26:
+                feat_vector_list += rel_vec + [rel_dist]
+            if in_feat >= 28:
+                feat_vector_list += sph_deltas
+            if in_feat >= 36:
+                curr_pos_m = [curr_feat[0] * 7e6, curr_feat[1] * 7e6, curr_feat[2] * 7e6]
+                dst_pos_m = [dst_feat[0] * 7e6, dst_feat[1] * 7e6, dst_feat[2] * 7e6]
+                nbr_positions_m = [[snap_data.x[nbr, 0].item() * 7e6, snap_data.x[nbr, 1].item() * 7e6, snap_data.x[nbr, 2].item() * 7e6] for nbr in neighbors[:self.max_degree]]
+                
+                dx, dy, dz = dst_pos_m[0] - curr_pos_m[0], dst_pos_m[1] - curr_pos_m[1], dst_pos_m[2] - curr_pos_m[2]
+                d_norm = (dx**2 + dy**2 + dz**2)**0.5 + 1e-6
+                ux_d, uy_d, uz_d = dx / d_norm, dy / d_norm, dz / d_norm
+                
+                cosines = []
+                for p in range(self.max_degree):
+                    if p < len(nbr_positions_m):
+                        xn, yn, zn = nbr_positions_m[p][0], nbr_positions_m[p][1], nbr_positions_m[p][2]
+                        vx, vy, vz = xn - curr_pos_m[0], yn - curr_pos_m[1], zn - curr_pos_m[2]
+                        v_norm = (vx**2 + vy**2 + vz**2)**0.5 + 1e-6
+                        cosines.append(float((vx * ux_d + vy * uy_d + vz * uz_d) / v_norm))
+                    else:
+                        cosines.append(-1.0)
+                feat_vector_list += cosines
+
             inp_tensor = torch.tensor(feat_vector_list, dtype=torch.float32).unsqueeze(0)
 
             # 4. Model Inference
@@ -212,12 +255,12 @@ class InteractiveRoutingSimulator:
                 masked_logits[ingress_port] = -float('inf')
                 mask_reasons[ingress_port] = "[MASKED: INGRESS SPLIT-HORIZON]"
 
-            # Mask Recent Visited Nodes (Immediate Loop Suppression - Last 2 Hops)
-            recent_visited = set(visited[-2:]) if len(visited) >= 2 else set(visited)
+            # Apply Soft Logit Penalty for Visited Nodes (Full path visit-count decay)
             for idx_nbr, nbr in enumerate(neighbors[:self.max_degree]):
-                if nbr in recent_visited and idx_nbr != ingress_port:
-                    masked_logits[idx_nbr] = -float('inf')
-                    mask_reasons[idx_nbr] = "[MASKED: RECENT LOOP SUPPRESSION]"
+                if nbr in visited and idx_nbr != ingress_port:
+                    v_count = visited.count(nbr)
+                    masked_logits[idx_nbr] -= 10.0 * v_count
+                    mask_reasons[idx_nbr] = f"[SOFT DECAY: VISITED ({v_count}x)]"
 
             # Mask Intermediate Ground Stations (Non-destination ground stations)
             for idx_nbr, nbr in enumerate(neighbors[:self.max_degree]):
@@ -241,15 +284,11 @@ class InteractiveRoutingSimulator:
             port_selected = self.max_degree
             selection_type = "EXPLICIT DROP"
 
-            if top1_raw < self.max_degree and masked_logits[top1_raw] > -1e8 and if_states[top1_raw] == 1:
-                port_selected = top1_raw
-                selection_type = "PRIMARY TOP-1 ROUTE"
-            else:
-                for p in sorted_candidate_ports:
-                    if p < len(neighbors) and if_states[p] == 1 and masked_logits[p] > -1e8:
-                        port_selected = p
-                        selection_type = "RANK-BASED ACTIVE FALLBACK"
-                        break
+            for p in sorted_candidate_ports:
+                if p < len(neighbors) and if_states[p] == 1 and masked_logits[p] > -1e8:
+                    port_selected = p
+                    selection_type = "PRIMARY TOP-1 ROUTE" if p == top1_raw else "RANK-BASED ACTIVE FALLBACK"
+                    break
 
             # Print Hop Dashboard Panel
             self._render_dashboard(

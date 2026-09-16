@@ -108,7 +108,7 @@ if __name__ == "__main__":
     parser.add_argument("--lr", type=float, default=1e-3, help="Learning rate for student optimization.")
     parser.add_argument("--temperature", type=float, default=3.0, help="Distillation soft softmax temperature T.")
     parser.add_argument("--alpha", type=float, default=0.2, help="Distillation loss weight alpha (soft vs hard).")
-    parser.add_argument("--hidden-dim", type=int, default=6, help="Student MLP hidden dimension size.")
+    parser.add_argument("--hidden-dim", type=int, default=12, help="Student MLP hidden dimension size.")
     parser.add_argument("--teacher-model", "-i", type=str, default=None, help="Input path for trained GCN Teacher model (.pt).")
     parser.add_argument("--output-model", "-o", type=str, default=None, help="Output path for distilled Student MLP model (.pt).")
     parser.add_argument("--patience", type=int, default=10, help="Number of epochs without validation accuracy improvement before early stopping (0 to disable).")
@@ -164,8 +164,12 @@ if __name__ == "__main__":
     teacher.load_state_dict(teacher_state)
     print("Teacher loaded successfully.")
 
-    print(f"Initializing Student MLP (hidden_dim={args.hidden_dim})...")
-    student = MLPRouter(in_features=22, hidden_dim=args.hidden_dim, num_ports=9).to(device)
+    # Determine student input features from dataset
+    sample_snap = train_dataset[0]
+    student_in_features = sample_snap.student_x.shape[1] if hasattr(sample_snap, 'student_x') and sample_snap.student_x.size(0) > 0 else 28
+
+    print(f"Initializing Student MLP (in_features={student_in_features}, hidden_dim={args.hidden_dim})...")
+    student = MLPRouter(in_features=student_in_features, hidden_dim=args.hidden_dim, num_ports=9).to(device)
 
     epochs = args.epochs
     temperature = args.temperature
