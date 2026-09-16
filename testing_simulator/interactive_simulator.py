@@ -9,12 +9,13 @@ import torch.nn.functional as F
 import networkx as nx
 from torch.utils.data import DataLoader
 
-# Ensure project root and ml_model directory are on pythonpath for src module imports
+# Ensure project root, satellite_simulator, and ml_model directories are on pythonpath
 script_dir = os.path.dirname(os.path.abspath(__file__))
 project_root = os.path.dirname(script_dir)
+sat_sim_dir = os.path.join(project_root, "satellite_simulator")
 ml_model_dir = os.path.join(project_root, "ml_model")
 
-for path in [project_root, ml_model_dir, script_dir]:
+for path in [sat_sim_dir, project_root, ml_model_dir, script_dir]:
     if path not in sys.path:
         sys.path.insert(0, path)
 
@@ -115,7 +116,7 @@ class InteractiveRoutingSimulator:
             with torch.no_grad():
                 _ = self.pytorch_model(dummy_in)
 
-    def run_interactive_session(self, snap_idx=0, src=None, dst=None, auto_play=False, delay=0.5):
+    def run_interactive_session(self, snap_idx=0, src=None, dst=None, auto_play=False, delay=0.5, export_html=None):
         """Runs the interactive hop-by-hop simulator loop for a selected route."""
         snap_data = self.dataset[snap_idx]
         num_nodes = snap_data.x.size(0)
@@ -329,39 +330,42 @@ class InteractiveRoutingSimulator:
             )
 
             # Check Termination Conditions
-            if curr == dst_idx:
-                avg_inf_us = total_inf_time_us / max(1, inf_hops_count)
-                avg_inf_ms = avg_inf_us / 1000.0
-                print("\n" + "*"*75)
-                print(f"🎉 SUCCESS! Destination '{idx_to_id[dst_idx]}' reached in {hop_count} hops.")
-                print(f"    Average Per-Hop Inference Latency: {avg_inf_us:.2f} μs ({avg_inf_ms:.3f} ms)")
-                try:
-                    opt_len = len(nx.shortest_path(nx_graph, src_idx, dst_idx)) - 1
-                    stretch = float(hop_count) / float(opt_len) if opt_len > 0 else 1.0
-                    print(f"    Path Stretch: {stretch:.3f}x optimal shortest path ({hop_count}/{opt_len} hops)")
-                except Exception:
-                    pass
-                print("*"*75 + "\n")
-                break
+            if curr == dst_idx or port_selected == self.max_degree or ttl_remaining <= 0 or (len(visited) > 1 and visited.count(neighbors[port_selected] if port_selected < len(neighbors) else -1) >= 2):
+                if curr == dst_idx:
+                    avg_inf_us = total_inf_time_us / max(1, inf_hops_count)
+                    avg_inf_ms = avg_inf_us / 1000.0
+                    print("\n" + "*"*75)
+                    print(f"🎉 SUCCESS! Destination '{idx_to_id[dst_idx]}' reached in {hop_count} hops.")
+                    print(f"    Average Per-Hop Inference Latency: {avg_inf_us:.2f} μs ({avg_inf_ms:.3f} ms)")
+                    try:
+                        opt_len = len(nx.shortest_path(nx_graph, src_idx, dst_idx)) - 1
+                        stretch = float(hop_count) / float(opt_len) if opt_len > 0 else 1.0
+                        print(f"    Path Stretch: {stretch:.3f}x optimal shortest path ({hop_count}/{opt_len} hops)")
+                    except Exception:
+                        pass
+                    print("*"*75 + "\n")
+                elif port_selected == self.max_degree:
+                    print("\n" + "!"*75)
+                    print(f"🛑 PACKET DROPPED at Hop {hop_count} on Node '{idx_to_id[curr]}'. No viable forwarding port available.")
+                    print("!"*75 + "\n")
+                elif ttl_remaining <= 0:
+                    print("\n" + "!"*75)
+                    print(f"⏱️ TTL EXCEEDED (Max Hops {self.max_hops} reached). Packet dropped.")
+                    print("!"*75 + "\n")
+                else:
+                    print("\n" + "!"*75)
+                    print(f"🔄 ROUTING LOOP DETECTED! Next node was visited multiple times.")
+                    print("!"*75 + "\n")
 
-            if port_selected == self.max_degree:
-                print("\n" + "!"*75)
-                print(f"🛑 PACKET DROPPED at Hop {hop_count} on Node '{idx_to_id[curr]}'. No viable forwarding port available.")
-                print("!"*75 + "\n")
-                break
-
-            if ttl_remaining <= 0:
-                print("\n" + "!"*75)
-                print(f"⏱️ TTL EXCEEDED (Max Hops {self.max_hops} reached). Packet dropped.")
-                print("!"*75 + "\n")
+                if export_html:
+                    try:
+                        opt_p = nx.shortest_path(nx_graph, src_idx, dst_idx)
+                    except Exception:
+                        opt_p = []
+                    export_route_html(snap_data, visited, opt_p, idx_to_id, export_html)
                 break
 
             next_node = neighbors[port_selected]
-            if visited.count(next_node) >= 2:
-                print("\n" + "!"*75)
-                print(f"🔄 ROUTING LOOP DETECTED! Next node '{idx_to_id[next_node]}' was visited multiple times.")
-                print("!"*75 + "\n")
-                break
 
             # Handle Controls / User Prompts
             if current_auto:
@@ -373,6 +377,12 @@ class InteractiveRoutingSimulator:
 
             if user_cmd == 'q' or user_cmd == 'quit':
                 print("Exiting interactive simulator.")
+                if export_html:
+                    try:
+                        opt_p = nx.shortest_path(nx_graph, src_idx, dst_idx)
+                    except Exception:
+                        opt_p = []
+                    export_route_html(snap_data, visited, opt_p, idx_to_id, export_html)
                 break
             elif user_cmd == 'a' or user_cmd == 'auto':
                 current_auto = True
@@ -452,6 +462,188 @@ class InteractiveRoutingSimulator:
         print("-" * 75)
 
 
+def export_route_html(snap_data, visited_indices, opt_indices, idx_to_id, output_path="interactive_route.html"):
+    """Exports interactive Plotly 3D HTML visualization comparing simulated path vs Dijkstra optimal path with Earth texture."""
+    import plotly.graph_objects as go
+
+    # Ensure output is organized inside dedicated html_visualizations directory
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    project_root = os.path.dirname(script_dir)
+    default_out_dir = os.path.join(project_root, "html_visualizations")
+    
+    if not os.path.isabs(output_path) and os.path.dirname(output_path) == "":
+        output_path = os.path.join(default_out_dir, output_path)
+
+    os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
+
+    # Try importing simulator visualization helpers
+    try:
+        try:
+            from src.visualization import generate_earth_sphere, generate_3d_spheres
+        except ImportError:
+            from satellite_simulator.src.visualization import generate_earth_sphere, generate_3d_spheres
+        x_e, y_e, z_e, texture, colorscale = generate_earth_sphere(width=1024, height=512)
+    except Exception as e:
+        print(f"Warning: Could not load 3D Earth texture ({e}). Using default sphere.")
+        x_e, y_e, z_e, texture, colorscale = None, None, None, None, None
+
+    node_positions = (snap_data.x[:, :3] * 7e6).numpy()
+    is_gs = (snap_data.x[:, 3] == 0.0).numpy() if snap_data.x.size(1) > 3 else np.array([idx_to_id[i].startswith("gs_") for i in range(len(snap_data.x))])
+
+    traces = []
+
+    # 1. Earth 3D Surface with Texture
+    if x_e is not None and texture is not None:
+        traces.append(go.Surface(
+            x=x_e, y=y_e, z=z_e,
+            surfacecolor=texture,
+            colorscale=colorscale,
+            showscale=False,
+            opacity=1.0,
+            name='Earth',
+            hoverinfo='skip',
+            lighting=dict(ambient=0.6, diffuse=0.8, roughness=0.9, specular=0.2)
+        ))
+    else:
+        # Fallback colored sphere
+        u = np.linspace(0, 2 * np.pi, 50)
+        v = np.linspace(0, np.pi, 50)
+        r_earth = 6371000.0  # meters
+        x_earth = r_earth * np.outer(np.cos(u), np.sin(v))
+        y_earth = r_earth * np.outer(np.sin(u), np.sin(v))
+        z_earth = r_earth * np.outer(np.ones(np.size(u)), np.cos(v))
+        traces.append(go.Surface(
+            x=x_earth, y=y_earth, z=z_earth,
+            colorscale=[[0, '#0d1b2a'], [0.5, '#1b263b'], [1.0, '#415a77']],
+            showscale=False, hoverinfo='none', opacity=0.85
+        ))
+
+    sat_pos = node_positions[~is_gs]
+    sat_ids = [idx_to_id[i] for i in range(len(snap_data.x)) if not is_gs[i]]
+
+    gs_pos = node_positions[is_gs]
+    gs_ids = [idx_to_id[i] for i in range(len(snap_data.x)) if is_gs[i]]
+
+    # 2. Satellites (Mesh3d Spheres or Scatter3d)
+    if len(sat_pos) > 0:
+        if generate_3d_spheres is not None:
+            sx, sy, sz, si, sj, sk, num_verts = generate_3d_spheres(sat_pos, radius=120000.0, is_satellite=True)
+            sat_text_repeated = []
+            for txt in sat_ids:
+                sat_text_repeated.extend([f"Satellite: {txt}"] * num_verts)
+            traces.append(go.Mesh3d(
+                x=sx, y=sy, z=sz, i=si, j=sj, k=sk,
+                color='#64b5f6', opacity=0.9, flatshading=True,
+                text=sat_text_repeated, hoverinfo='text',
+                name='Satellites'
+            ))
+        else:
+            traces.append(go.Scatter3d(
+                x=sat_pos[:, 0], y=sat_pos[:, 1], z=sat_pos[:, 2],
+                mode='markers',
+                marker=dict(size=4, color='#64b5f6', opacity=0.8),
+                name='Satellites', text=sat_ids, hoverinfo='text'
+            ))
+
+    # 3. Ground Stations (Mesh3d Spheres or Scatter3d)
+    if len(gs_pos) > 0:
+        if generate_3d_spheres is not None:
+            gx, gy, gz, gi, gj, gk, num_verts = generate_3d_spheres(gs_pos, radius=160000.0, is_satellite=False)
+            gs_text_repeated = []
+            for txt in gs_ids:
+                gs_text_repeated.extend([f"Ground Station: {txt}"] * num_verts)
+            traces.append(go.Mesh3d(
+                x=gx, y=gy, z=gz, i=gi, j=gj, k=gk,
+                color='#ff7043', opacity=0.95, flatshading=True,
+                text=gs_text_repeated, hoverinfo='text',
+                name='Ground Stations'
+            ))
+        else:
+            traces.append(go.Scatter3d(
+                x=gs_pos[:, 0], y=gs_pos[:, 1], z=gs_pos[:, 2],
+                mode='markers+text',
+                marker=dict(size=8, color='#ffb74d', symbol='diamond'),
+                text=gs_ids, textposition="top center", name='Ground Stations', hoverinfo='text'
+            ))
+
+    # 4. Active ISL Links
+    edges = snap_data.edge_index.t().tolist()
+    edge_x, edge_y, edge_z = [], [], []
+    for u_n, v_n in edges:
+        p1, p2 = node_positions[u_n], node_positions[v_n]
+        edge_x.extend([p1[0], p2[0], None])
+        edge_y.extend([p1[1], p2[1], None])
+        edge_z.extend([p1[2], p2[2], None])
+
+    traces.append(go.Scatter3d(
+        x=edge_x, y=edge_y, z=edge_z,
+        mode='lines',
+        line=dict(color='rgba(135, 206, 250, 0.25)', width=1),
+        name='Active ISLs',
+        hoverinfo='none'
+    ))
+
+    # 5. Dijkstra Optimal Path (Dashed Magenta Line)
+    if opt_indices and len(opt_indices) > 1:
+        opt_x = [node_positions[n][0] for n in opt_indices]
+        opt_y = [node_positions[n][1] for n in opt_indices]
+        opt_z = [node_positions[n][2] for n in opt_indices]
+        traces.append(go.Scatter3d(
+            x=opt_x, y=opt_y, z=opt_z,
+            mode='lines+markers',
+            line=dict(color='#e91e63', width=5, dash='dash'),
+            marker=dict(size=6, color='#e91e63'),
+            name=f'Optimal Path ({len(opt_indices)-1} hops)',
+            hovertext=[f"Opt Hop {i}: {idx_to_id[n]}" for i, n in enumerate(opt_indices)],
+            hoverinfo='text'
+        ))
+
+    # 6. Neural IPA Simulated Path (Bright Cyan Line)
+    if visited_indices and len(visited_indices) > 1:
+        sim_x = [node_positions[n][0] for n in visited_indices]
+        sim_y = [node_positions[n][1] for n in visited_indices]
+        sim_z = [node_positions[n][2] for n in visited_indices]
+        traces.append(go.Scatter3d(
+            x=sim_x, y=sim_y, z=sim_z,
+            mode='lines+markers',
+            line=dict(color='#00ffcc', width=7),
+            marker=dict(size=7, color='#00ffcc'),
+            name=f'Neural IPA Path ({len(visited_indices)-1} hops)',
+            hovertext=[f"Hop {i}: {idx_to_id[n]}" for i, n in enumerate(visited_indices)],
+            hoverinfo='text'
+        ))
+
+    src_name = idx_to_id[visited_indices[0]] if visited_indices else "Source"
+    dst_name = idx_to_id[visited_indices[-1]] if visited_indices else "Destination"
+
+    fig = go.Figure(data=traces)
+    max_range = 7e6 * 1.5
+    fig.update_layout(
+        title=dict(
+            text=f"IPA Neural Routing Path Visualization: {src_name} → {dst_name}",
+            x=0.5, y=0.95, font=dict(color='white', size=18)
+        ),
+        paper_bgcolor='#0b0f19',
+        plot_bgcolor='#0b0f19',
+        showlegend=True,
+        legend=dict(font=dict(color='white'), bgcolor='rgba(11, 15, 25, 0.7)', x=0.02, y=0.95),
+        scene=dict(
+            xaxis=dict(showbackground=False, showgrid=False, zeroline=False, showticklabels=False, title='', range=[-max_range, max_range]),
+            yaxis=dict(showbackground=False, showgrid=False, zeroline=False, showticklabels=False, title='', range=[-max_range, max_range]),
+            zaxis=dict(showbackground=False, showgrid=False, zeroline=False, showticklabels=False, title='', range=[-max_range, max_range]),
+            camera=dict(
+                up=dict(x=0, y=0, z=1),
+                center=dict(x=0, y=0, z=0),
+                eye=dict(x=1.2, y=1.2, z=0.8)
+            )
+        ),
+        margin=dict(r=0, l=0, b=0, t=50)
+    )
+
+    fig.write_html(output_path, include_plotlyjs='cdn', full_html=True, config={'responsive': True})
+    print(f"📊 Exported Textured 3D HTML Path Visualization to: '{os.path.abspath(output_path)}'")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Interactive Hop-by-Hop IPA Packet Routing Simulator.")
     parser.add_argument("--model-path", "-m", type=str, default=None, help="Path to Student PyTorch model checkpoint (.pt).")
@@ -463,6 +655,7 @@ if __name__ == "__main__":
     parser.add_argument("--max-hops", type=int, default=30, help="Maximum TTL/hops for packet walk.")
     parser.add_argument("--auto", action="store_true", help="Auto-play route walk to completion.")
     parser.add_argument("--delay", type=float, default=0.5, help="Delay in seconds between steps during auto-play.")
+    parser.add_argument("--export-html", "--html", type=str, nargs='?', const="interactive_route.html", default=None, help="Export 3D Plotly HTML visualization of the simulated path.")
     args = parser.parse_args()
 
     script_dir = os.path.dirname(os.path.abspath(__file__))
@@ -481,5 +674,6 @@ if __name__ == "__main__":
         src=args.src,
         dst=args.dst,
         auto_play=args.auto,
-        delay=args.delay
+        delay=args.delay,
+        export_html=args.export_html
     )
