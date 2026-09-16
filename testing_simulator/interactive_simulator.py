@@ -106,6 +106,15 @@ class InteractiveRoutingSimulator:
             self.pytorch_model.load_state_dict(state_dict)
             self.pytorch_model.eval()
 
+        # Warmup engine to initialize CUDA/PyTorch graph allocator context
+        if self.use_onnx and self.onnx_session is not None:
+            dummy_in = np.zeros((1, 36), dtype=np.float32)
+            self.onnx_session.run([self.onnx_output_name], {self.onnx_input_name: dummy_in})
+        elif self.pytorch_model is not None:
+            dummy_in = torch.zeros((1, self.pytorch_model.fc1.in_features), dtype=torch.float32, device=self.device)
+            with torch.no_grad():
+                _ = self.pytorch_model(dummy_in)
+
     def run_interactive_session(self, snap_idx=0, src=None, dst=None, auto_play=False, delay=0.5):
         """Runs the interactive hop-by-hop simulator loop for a selected route."""
         snap_data = self.dataset[snap_idx]
@@ -156,6 +165,8 @@ class InteractiveRoutingSimulator:
         ttl_remaining = self.max_hops
         hop_count = 0
         current_auto = auto_play
+        total_inf_time_us = 0.0
+        inf_hops_count = 0
 
         print("\n" + "="*75)
         print("          IPA INTERACTIVE HOP-BY-HOP ROUTING SIMULATOR")
@@ -238,7 +249,8 @@ class InteractiveRoutingSimulator:
 
             inp_tensor = torch.tensor(feat_vector_list, dtype=torch.float32).unsqueeze(0)
 
-            # 4. Model Inference
+            # 4. Model Inference & Latency Measurement
+            t_inf_start = time.perf_counter()
             if self.use_onnx:
                 inputs_np = inp_tensor.numpy().astype(np.float32)
                 raw_logits = self.onnx_session.run([self.onnx_output_name], {self.onnx_input_name: inputs_np})[0][0]
@@ -289,6 +301,10 @@ class InteractiveRoutingSimulator:
                     port_selected = p
                     selection_type = "PRIMARY TOP-1 ROUTE" if p == top1_raw else "RANK-BASED ACTIVE FALLBACK"
                     break
+            t_inf_end = time.perf_counter()
+            hop_inf_us = (t_inf_end - t_inf_start) * 1e6
+            total_inf_time_us += hop_inf_us
+            inf_hops_count += 1
 
             # Print Hop Dashboard Panel
             self._render_dashboard(
@@ -308,13 +324,17 @@ class InteractiveRoutingSimulator:
                 mask_reasons=mask_reasons,
                 port_selected=port_selected,
                 selection_type=selection_type,
-                max_degree=self.max_degree
+                max_degree=self.max_degree,
+                hop_inf_us=hop_inf_us
             )
 
             # Check Termination Conditions
             if curr == dst_idx:
+                avg_inf_us = total_inf_time_us / max(1, inf_hops_count)
+                avg_inf_ms = avg_inf_us / 1000.0
                 print("\n" + "*"*75)
                 print(f"🎉 SUCCESS! Destination '{idx_to_id[dst_idx]}' reached in {hop_count} hops.")
+                print(f"    Average Per-Hop Inference Latency: {avg_inf_us:.2f} μs ({avg_inf_ms:.3f} ms)")
                 try:
                     opt_len = len(nx.shortest_path(nx_graph, src_idx, dst_idx)) - 1
                     stretch = float(hop_count) / float(opt_len) if opt_len > 0 else 1.0
@@ -393,11 +413,13 @@ class InteractiveRoutingSimulator:
 
     def _render_dashboard(self, hop_count, ttl_remaining, curr_node_id, curr_idx, dst_node_id, dst_idx,
                           visited_history, neighbors, idx_to_id, if_states, raw_logits, masked_logits,
-                          probabilities, mask_reasons, port_selected, selection_type, max_degree):
+                          probabilities, mask_reasons, port_selected, selection_type, max_degree, hop_inf_us=0.0):
         """Renders formatted ASCII dashboard panel for the current hop."""
+        inf_ms = hop_inf_us / 1000.0
         print("-" * 75)
         print(f"HOP {hop_count:02d} | Current Node: \033[1;36m{curr_node_id}\033[0m (idx: {curr_idx}) -> Target: \033[1;33m{dst_node_id}\033[0m (idx: {dst_idx})")
-        print(f"TTL Remaining: {ttl_remaining}/{self.max_hops} | Visited Path: {' -> '.join(visited_history)}")
+        print(f"TTL Remaining: {ttl_remaining}/{self.max_hops} | Inference Latency: \033[1;35m{hop_inf_us:.2f} μs\033[0m ({inf_ms:.3f} ms)")
+        print(f"Visited Path:  {' -> '.join(visited_history)}")
         print("-" * 75)
         print(f"{'Port':<6} {'Neighbor Node':<14} {'Link Status':<12} {'Raw Logit':<11} {'Masked Prob':<12} {'Action Status'}")
         print("-" * 75)

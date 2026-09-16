@@ -1,6 +1,7 @@
 import torch
 import torch.nn as nn
 import math
+import time
 from torch.utils.data import DataLoader
 import networkx as nx
 import os
@@ -38,6 +39,10 @@ def verify_dataset_routing(model, loader, device, max_hops=30, max_degree=8):
     dropped_routes = 0
     ttl_exceeded_routes = 0
     path_stretches = []
+
+    # Inference Latency tracking
+    total_inf_time_s = 0.0
+    total_inf_hops = 0
 
     print("\nStarting IPA Path & Hop-Level Verification...")
     
@@ -159,6 +164,7 @@ def verify_dataset_routing(model, loader, device, max_hops=30, max_degree=8):
                                 cosines.append(-1.0)
                         feat_vec += cosines
 
+                    t0 = time.perf_counter()
                     inp_vec = torch.tensor(feat_vec, dtype=torch.float32).unsqueeze(0).to(device)
 
                     # Apply Split-Horizon & 4-Hop Soft Logit Penalty (-3.0) for recent visited nodes
@@ -191,6 +197,9 @@ def verify_dataset_routing(model, loader, device, max_hops=30, max_degree=8):
                         if p < len(neighbors):
                             port_pred = p
                             break
+                    t1 = time.perf_counter()
+                    total_inf_time_s += (t1 - t0)
+                    total_inf_hops += 1
 
                     if port_pred == max_degree:
                         dropped_routes += 1
@@ -227,12 +236,15 @@ def verify_dataset_routing(model, loader, device, max_hops=30, max_degree=8):
     acc = (correct_hops / total_samples * 100.0) if total_samples > 0 else 0.0
     route_success_acc = (successful_routes / max(1, total_routes) * 100.0)
     avg_stretch = (sum(path_stretches) / len(path_stretches)) if path_stretches else 1.0
+    avg_inf_us = (total_inf_time_s / max(1, total_inf_hops)) * 1e6
+    avg_inf_ms = avg_inf_us / 1000.0
 
     print("\n" + "="*60)
     print("        IPA END-TO-END PATH ROUTING REPORT")
     print("="*60)
     print(f"Total Per-Hop Decisions Evaluated: {total_samples}")
     print(f"Per-Hop Decision Accuracy:       {correct_hops} / {total_samples} ({acc:.2f}%)")
+    print(f"Average Per-Hop Inference Time:  {avg_inf_us:.2f} μs ({avg_inf_ms:.4f} ms)")
     print("-"*60)
     print("End-to-End Traffic Path Evaluation:")
     print(f"  Total Simulated Routes:         {total_routes}")
@@ -297,5 +309,11 @@ if __name__ == "__main__":
     print(f"Loaded Student MLP checkpoint (auto-detected in_features={auto_in_features}, hidden_dim={auto_hidden_dim}).")
     model = MLPRouter(in_features=auto_in_features, hidden_dim=auto_hidden_dim, num_ports=9).to(device)
     model.load_state_dict(student_state)
+    model.eval()
+
+    # Warmup model
+    dummy_in = torch.zeros((1, auto_in_features), dtype=torch.float32, device=device)
+    with torch.no_grad():
+        _ = model(dummy_in)
 
     verify_dataset_routing(model, val_loader, device)
