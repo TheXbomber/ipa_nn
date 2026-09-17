@@ -53,7 +53,8 @@ def verify_dataset_routing(model, loader, device, max_hops=30, max_degree=8):
             data = data.to(device)
             
             # --- 1. Per-Hop Accuracy vs LOCAL Ground Truth ---
-            logits = model(data.student_x)
+            in_feat = getattr(model.fc1, 'in_features', 36)
+            logits = model(data.student_x[:, :in_feat])
             preds = logits.argmax(dim=-1)
             
             correct_hops += (preds == data.y).sum().item()
@@ -259,7 +260,7 @@ def verify_dataset_routing(model, loader, device, max_hops=30, max_degree=8):
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description="Verify Hop-by-Hop and End-to-End Routing Accuracy.")
-    parser.add_argument("--model-path", "-m", type=str, default=None, help="Path to Student MLP model checkpoint (.pt).")
+    parser.add_argument("--model", "--model-path", "-m", type=str, default=None, help="Path to Student MLP model checkpoint (.pt).")
     parser.add_argument("--dir", type=str, default=None, help="Directory containing dataset files.")
     parser.add_argument("--max-hops", type=int, default=30, help="Maximum TTL/hops for simulation.")
     args = parser.parse_args()
@@ -271,7 +272,7 @@ if __name__ == "__main__":
     project_root = os.path.dirname(script_dir)
     default_ckpt_dir = os.path.join(project_root, "checkpoints")
 
-    student_checkpoint = args.model_path if args.model_path is not None else os.path.join(default_ckpt_dir, "student_router.pt")
+    student_checkpoint = args.model if args.model is not None else os.path.join(default_ckpt_dir, "student_router.pt")
     if not os.path.exists(student_checkpoint):
         # Fallback check for legacy path in ml_model directory
         legacy_student = os.path.join(script_dir, "student_router.pt")

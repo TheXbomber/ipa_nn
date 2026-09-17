@@ -19,7 +19,7 @@ except ImportError:
     from dataset import SatelliteDataset, collate_snapshots
     from student_model import MLPRouter
 
-def distill_epoch(teacher, student, loader, optimizer, temperature, alpha, device):
+def distill_epoch(teacher, student, loader, optimizer, temperature, alpha, device, student_in_features=36):
     """
     Runs one epoch of knowledge distillation training for the student MLP.
     """
@@ -40,8 +40,9 @@ def distill_epoch(teacher, student, loader, optimizer, temperature, alpha, devic
         with torch.no_grad():
             teacher_logits = teacher(data.x, data.edge_index, data.src_idx, data.dst_idx)
             
-        # 2. Student forward pass on per-hop IPA features (student_x)
-        student_logits = student(data.student_x)
+        # 2. Student forward pass on per-hop IPA features (student_x sliced to student_in_features)
+        student_x_sliced = data.student_x[:, :student_in_features]
+        student_logits = student(student_x_sliced)
         
         # 3. Compute Distillation Loss (weighted hard loss for class 8 DROP imbalance)
         soft_loss = F.kl_div(
@@ -69,7 +70,7 @@ def distill_epoch(teacher, student, loader, optimizer, temperature, alpha, devic
     return avg_loss, acc
 
 @torch.no_grad()
-def evaluate_student(teacher, student, loader, device):
+def evaluate_student(teacher, student, loader, device, student_in_features=36):
     """
     Evaluates both teacher and student models on the validation set.
     """
@@ -89,7 +90,8 @@ def evaluate_student(teacher, student, loader, device):
         teacher_preds = teacher_logits.argmax(dim=-1)
         teacher_correct += (teacher_preds == data.y).sum().item()
         
-        student_logits = student(data.student_x)
+        student_x_sliced = data.student_x[:, :student_in_features]
+        student_logits = student(student_x_sliced)
         student_preds = student_logits.argmax(dim=-1)
         student_correct += (student_preds == data.y).sum().item()
         
@@ -103,12 +105,13 @@ import argparse
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Distill Knowledge from GCN Teacher to Student MLP.")
-    parser.add_argument("--epochs", type=int, default=35, help="Number of distillation epochs.")
+    parser.add_argument("--epochs", type=int, default=120, help="Number of distillation epochs.")
     parser.add_argument("--dir", type=str, default=None, help="Directory containing dataset files.")
     parser.add_argument("--lr", type=float, default=1e-3, help="Learning rate for student optimization.")
     parser.add_argument("--temperature", type=float, default=3.0, help="Distillation soft softmax temperature T.")
     parser.add_argument("--alpha", type=float, default=0.2, help="Distillation loss weight alpha (soft vs hard).")
-    parser.add_argument("--hidden-dim", type=int, default=12, help="Student MLP hidden dimension size.")
+    parser.add_argument("--hidden-dim", type=int, default=128, help="Student MLP hidden dimension size.")
+    parser.add_argument("--in-features", type=int, default=36, choices=[22, 26, 28, 36], help="Number of per-hop input features (22=compact, 26=cartesian, 28=geodesic, 36=full).")
     parser.add_argument("--teacher-model", "-i", type=str, default=None, help="Input path for trained GCN Teacher model (.pt).")
     parser.add_argument("--output-model", "-o", type=str, default=None, help="Output path for distilled Student MLP model (.pt).")
     parser.add_argument("--patience", type=int, default=10, help="Number of epochs without validation accuracy improvement before early stopping (0 to disable).")
@@ -164,9 +167,10 @@ if __name__ == "__main__":
     teacher.load_state_dict(teacher_state)
     print("Teacher loaded successfully.")
 
-    # Determine student input features from dataset
+    # Determine student input features from dataset / args
     sample_snap = train_dataset[0]
-    student_in_features = sample_snap.student_x.shape[1] if hasattr(sample_snap, 'student_x') and sample_snap.student_x.size(0) > 0 else 28
+    avail_features = sample_snap.student_x.shape[1] if hasattr(sample_snap, 'student_x') and sample_snap.student_x.size(0) > 0 else 36
+    student_in_features = min(args.in_features, avail_features)
 
     print(f"Initializing Student MLP (in_features={student_in_features}, hidden_dim={args.hidden_dim})...")
     student = MLPRouter(in_features=student_in_features, hidden_dim=args.hidden_dim, num_ports=9).to(device)
@@ -191,14 +195,16 @@ if __name__ == "__main__":
             optimizer=optimizer,
             temperature=temperature,
             alpha=alpha,
-            device=device
+            device=device,
+            student_in_features=student_in_features
         )
         
         student_val_acc, teacher_val_acc = evaluate_student(
             teacher=teacher,
             student=student,
             loader=val_loader,
-            device=device
+            device=device,
+            student_in_features=student_in_features
         )
         
         scheduler.step(student_val_acc)

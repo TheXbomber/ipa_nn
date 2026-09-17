@@ -22,7 +22,7 @@ import argparse
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Train GCN Router Teacher Model.")
-    parser.add_argument("--epochs", type=int, default=30, help="Number of training epochs.")
+    parser.add_argument("--epochs", type=int, default=100, help="Number of training epochs.")
     parser.add_argument("--dir", type=str, default=None, help="Directory containing dataset files.")
     parser.add_argument("--lr", type=float, default=1e-3, help="Learning rate.")
     parser.add_argument("--hidden-dim", type=int, default=128, help="GCN hidden dimension size.")
