@@ -260,37 +260,21 @@ def verify_dataset_routing(model, loader, device, max_hops=30, max_degree=8):
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description="Verify Hop-by-Hop and End-to-End Routing Accuracy.")
-    parser.add_argument("--model", "--model-path", "-m", type=str, default=None, help="Path to Student MLP model checkpoint (.pt).")
-    parser.add_argument("--dir", type=str, default=None, help="Directory containing dataset files.")
+    parser.add_argument("--model", "--model-path", "-m", type=str, required=True, help="Path to Student MLP model checkpoint (.pt).")
+    parser.add_argument("--dir", "-d", type=str, required=True, help="Directory containing dataset files.")
     parser.add_argument("--max-hops", type=int, default=30, help="Maximum TTL/hops for simulation.")
     args = parser.parse_args()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"Using device: {device}")
 
-    script_dir = os.path.dirname(os.path.abspath(__file__))
-    project_root = os.path.dirname(script_dir)
-    default_ckpt_dir = os.path.join(project_root, "checkpoints")
-
-    student_checkpoint = args.model if args.model is not None else os.path.join(default_ckpt_dir, "student_router.pt")
+    student_checkpoint = args.model
     if not os.path.exists(student_checkpoint):
-        # Fallback check for legacy path in ml_model directory
-        legacy_student = os.path.join(script_dir, "student_router.pt")
-        if os.path.exists(legacy_student):
-            student_checkpoint = legacy_student
-        else:
-            print(f"Error: Student checkpoint '{student_checkpoint}' not found.")
-            print("Please train the student model first by running distill_student.py.")
-            sys.exit(1)
+        print(f"Error: Student checkpoint '{student_checkpoint}' not found.")
+        sys.exit(1)
 
-    print("Loading test dataset...")
-    if args.dir is not None:
-        data_dir = args.dir
-    else:
-        data_dir = os.path.join(os.path.dirname(script_dir), "data")
-        if not os.path.exists(data_dir):
-            data_dir = "data"
-
+    data_dir = args.dir
+    print(f"Loading test dataset from: {data_dir}")
     full_dataset = SatelliteDataset(data_dir)
 
     train_size = int(0.8 * len(full_dataset))

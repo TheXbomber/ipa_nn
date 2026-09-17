@@ -18,31 +18,10 @@ except ImportError:
     from dataset import SatelliteDataset, collate_snapshots
     from student_model import MLPRouter
 
-def test_onnx_model(onnx_path=None, pytorch_path=None, data_dir="data_fixed", max_degree=8):
-    script_dir = os.path.dirname(os.path.abspath(__file__))
-    project_root = os.path.dirname(script_dir)
-    default_onnx_dir = os.path.join(project_root, "onnx_out")
-    default_ckpt_dir = os.path.join(project_root, "checkpoints")
-
-    if onnx_path is None:
-        onnx_path = os.path.join(default_onnx_dir, "student_router_quant.onnx")
-
+def test_onnx_model(onnx_path, pytorch_path=None, data_dir="data", max_degree=8):
     if not os.path.exists(onnx_path):
-        # Fallback to unquantized model or legacy ml_model directory
-        fallback_paths = [
-            os.path.join(default_onnx_dir, "student_router.onnx"),
-            os.path.join(script_dir, "student_router_quant.onnx"),
-            os.path.join(script_dir, "student_router.onnx")
-        ]
-        found = False
-        for f_path in fallback_paths:
-            if os.path.exists(f_path):
-                onnx_path = f_path
-                found = True
-                break
-        if not found:
-            print(f"Error: ONNX model file '{onnx_path}' not found. Run export_onnx.py first.")
-            return
+        print(f"Error: ONNX model file '{onnx_path}' not found.")
+        return
 
     print("=" * 70)
     print(f"       TESTING ONNX ROUTER MODEL WITH ONNX RUNTIME")
@@ -57,18 +36,14 @@ def test_onnx_model(onnx_path=None, pytorch_path=None, data_dir="data_fixed", ma
     output_name = session.get_outputs()[0].name
     print(f"ONNX Session initialized successfully! Input: '{input_name}', Output: '{output_name}'")
 
-    # 2. Load PyTorch model checkpoint for parity comparison
-    pt_checkpoint = pytorch_path if pytorch_path is not None else os.path.join(default_ckpt_dir, "student_router.pt")
-    if not os.path.exists(pt_checkpoint):
-        legacy_pt = os.path.join(script_dir, "student_router.pt")
-        if os.path.exists(legacy_pt):
-            pt_checkpoint = legacy_pt
-
+    # 2. Load PyTorch model checkpoint for parity comparison (if provided)
     pytorch_model = None
-    if os.path.exists(pt_checkpoint):
-        state_dict = torch.load(pt_checkpoint, map_location="cpu")
-        hidden_dim = state_dict["fc1.weight"].shape[0] if "fc1.weight" in state_dict else 24
-        pytorch_model = MLPRouter(in_features=22, hidden_dim=hidden_dim, num_ports=9)
+    if pytorch_path is not None and os.path.exists(pytorch_path):
+        state_dict = torch.load(pytorch_path, map_location="cpu")
+        hidden_dim = state_dict["fc1.weight"].shape[0] if "fc1.weight" in state_dict else 128
+        in_features = state_dict["fc1.weight"].shape[1] if "fc1.weight" in state_dict else 36
+        num_ports = state_dict["fc3.weight"].shape[0] if "fc3.weight" in state_dict else 9
+        pytorch_model = MLPRouter(in_features=in_features, hidden_dim=hidden_dim, num_ports=num_ports)
         pytorch_model.load_state_dict(state_dict)
         pytorch_model.eval()
 
@@ -90,7 +65,8 @@ def test_onnx_model(onnx_path=None, pytorch_path=None, data_dir="data_fixed", ma
         if not hasattr(data, 'student_x') or data.student_x.size(0) == 0:
             continue
 
-        inputs_np = data.student_x.numpy().astype(np.float32)
+        in_feat = session.get_inputs()[0].shape[1] if isinstance(session.get_inputs()[0].shape[1], int) else data.student_x.size(1)
+        inputs_np = data.student_x[:, :in_feat].numpy().astype(np.float32)
         targets_np = data.y.numpy()
 
         # Run ONNX Runtime Inference
@@ -102,7 +78,7 @@ def test_onnx_model(onnx_path=None, pytorch_path=None, data_dir="data_fixed", ma
 
         if pytorch_model is not None:
             with torch.no_grad():
-                pt_logits = pytorch_model(data.student_x).numpy()
+                pt_logits = pytorch_model(data.student_x[:, :in_feat]).numpy()
                 pt_preds = np.argmax(pt_logits, axis=-1)
                 pytorch_onnx_matches += np.sum(onnx_preds == pt_preds)
                 abs_errors.extend(np.abs(onnx_outputs - pt_logits).flatten())
@@ -128,13 +104,8 @@ def test_onnx_model(onnx_path=None, pytorch_path=None, data_dir="data_fixed", ma
 
 def run_dummy_test(session, input_name):
     print("--- Single Packet Forwarding Demonstration ---")
-    dummy_input = np.array([[
-        1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0,
-        0.111,
-        0.900,
-        0.1, 0.2, 0.3, 1.0, 0.0, 0.1,
-        0.5, 0.6, 0.7, 1.0, 3.0, 0.2
-    ]], dtype=np.float32)
+    in_dim = session.get_inputs()[0].shape[1] if isinstance(session.get_inputs()[0].shape[1], int) else 36
+    dummy_input = np.random.randn(1, in_dim).astype(np.float32)
 
     output = session.run(None, {input_name: dummy_input})[0][0]
     predicted_port = int(np.argmax(output))
@@ -149,14 +120,9 @@ def run_dummy_test(session, input_name):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Test exported ONNX IPA router model.")
-    parser.add_argument("--onnx", "-ox", type=str, default=None, help="Path to input ONNX model file (.onnx).")
+    parser.add_argument("--onnx", "-ox", type=str, required=True, help="Path to input ONNX model file (.onnx).")
     parser.add_argument("--pytorch-model", "-m", type=str, default=None, help="Path to PyTorch Student model checkpoint (.pt) for parity check.")
-    parser.add_argument("--dir", "-d", type=str, default=None, help="Directory containing dataset files.")
+    parser.add_argument("--dir", "-d", type=str, required=True, help="Directory containing dataset files.")
     args = parser.parse_args()
 
-    script_dir = os.path.dirname(os.path.abspath(__file__))
-    project_root = os.path.dirname(script_dir)
-    
-    data_dir = args.dir if args.dir is not None else os.path.join(project_root, "data")
-
-    test_onnx_model(onnx_path=args.onnx, pytorch_path=args.pytorch_model, data_dir=data_dir)
+    test_onnx_model(onnx_path=args.onnx, pytorch_path=args.pytorch_model, data_dir=args.dir)

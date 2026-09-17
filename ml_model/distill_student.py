@@ -106,14 +106,14 @@ import argparse
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Distill Knowledge from GCN Teacher to Student MLP.")
     parser.add_argument("--epochs", type=int, default=120, help="Number of distillation epochs.")
-    parser.add_argument("--dir", type=str, default=None, help="Directory containing dataset files.")
+    parser.add_argument("--dir", "-d", type=str, required=True, help="Directory containing dataset files.")
     parser.add_argument("--lr", type=float, default=1e-3, help="Learning rate for student optimization.")
     parser.add_argument("--temperature", type=float, default=3.0, help="Distillation soft softmax temperature T.")
     parser.add_argument("--alpha", type=float, default=0.2, help="Distillation loss weight alpha (soft vs hard).")
     parser.add_argument("--hidden-dim", type=int, default=128, help="Student MLP hidden dimension size.")
     parser.add_argument("--in-features", type=int, default=36, choices=[22, 26, 28, 36], help="Number of per-hop input features (22=compact, 26=cartesian, 28=geodesic, 36=full).")
-    parser.add_argument("--teacher-model", "-i", type=str, default=None, help="Input path for trained GCN Teacher model (.pt).")
-    parser.add_argument("--output-model", "-o", type=str, default=None, help="Output path for distilled Student MLP model (.pt).")
+    parser.add_argument("--teacher-model", "-i", type=str, required=True, help="Input path for trained GCN Teacher model checkpoint (.pt).")
+    parser.add_argument("--output-model", "-o", type=str, default=None, help="Output path for distilled Student MLP model (.pt). Default: checkpoints/student_router.pt")
     parser.add_argument("--patience", type=int, default=10, help="Number of epochs without validation accuracy improvement before early stopping (0 to disable).")
     args = parser.parse_args()
 
@@ -124,27 +124,16 @@ if __name__ == "__main__":
     project_root = os.path.dirname(script_dir)
     default_ckpt_dir = os.path.join(project_root, "checkpoints")
 
-    teacher_checkpoint = args.teacher_model if args.teacher_model is not None else os.path.join(default_ckpt_dir, "gcn_router_teacher.pt")
+    teacher_checkpoint = args.teacher_model
     if not os.path.exists(teacher_checkpoint):
-        # Fallback check for legacy path in ml_model directory
-        legacy_teacher = os.path.join(script_dir, "gcn_router_teacher.pt")
-        if os.path.exists(legacy_teacher):
-            teacher_checkpoint = legacy_teacher
-        else:
-            print(f"Error: Teacher checkpoint '{teacher_checkpoint}' not found. Train the teacher model first using train_teacher.py.")
-            sys.exit(1)
+        print(f"Error: Teacher checkpoint '{teacher_checkpoint}' not found.")
+        sys.exit(1)
 
     student_ckpt_path = args.output_model if args.output_model is not None else os.path.join(default_ckpt_dir, "student_router.pt")
     os.makedirs(os.path.dirname(os.path.abspath(student_ckpt_path)), exist_ok=True)
 
-    print("Loading datasets...")
-    if args.dir is not None:
-        data_dir = args.dir
-    else:
-        data_dir = os.path.join(os.path.dirname(script_dir), "data")
-        if not os.path.exists(data_dir):
-            data_dir = "data"
-
+    data_dir = args.dir
+    print(f"Loading datasets from: {data_dir}")
     full_dataset = SatelliteDataset(data_dir)
         
     train_size = int(0.8 * len(full_dataset))

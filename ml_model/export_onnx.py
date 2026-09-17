@@ -22,9 +22,9 @@ except ImportError:
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description="Export and Quantize Student MLP Model to ONNX.")
-    parser.add_argument("--input-model", "-i", type=str, default=None, help="Input path for PyTorch Student model checkpoint (.pt).")
-    parser.add_argument("--output-onnx", "-ox", "--output-model", "-o", type=str, default=None, help="Output path for exported unquantized ONNX model (.onnx).")
-    parser.add_argument("--output-quant", "-oq", type=str, default=None, help="Output path for quantized ONNX model (.onnx).")
+    parser.add_argument("--input-model", "-i", type=str, required=True, help="Input path for PyTorch Student model checkpoint (.pt).")
+    parser.add_argument("--output-onnx", "-ox", "--output-model", "-o", type=str, default=None, help="Output path for exported unquantized ONNX model (.onnx). Default: onnx_out/student_router.onnx")
+    parser.add_argument("--output-quant", "-oq", type=str, default=None, help="Output path for quantized ONNX model (.onnx). Default: onnx_out/student_router_quant.onnx")
     args = parser.parse_args()
 
     script_dir = os.path.dirname(os.path.abspath(__file__))
@@ -32,16 +32,10 @@ if __name__ == "__main__":
     default_ckpt_dir = os.path.join(project_root, "checkpoints")
     default_onnx_dir = os.path.join(project_root, "onnx_out")
 
-    model_checkpoint = args.input_model if args.input_model is not None else os.path.join(default_ckpt_dir, "student_router.pt")
+    model_checkpoint = args.input_model
     if not os.path.exists(model_checkpoint):
-        # Fallback check for legacy path in ml_model directory
-        legacy_student = os.path.join(script_dir, "student_router.pt")
-        if os.path.exists(legacy_student):
-            model_checkpoint = legacy_student
-        else:
-            print(f"Error: Model checkpoint '{model_checkpoint}' not found.")
-            print("Please train the student model first by running distill_student.py.")
-            sys.exit(1)
+        print(f"Error: Model checkpoint '{model_checkpoint}' not found.")
+        sys.exit(1)
 
     model_state = torch.load(model_checkpoint, map_location="cpu")
     if "fc1.weight" in model_state:

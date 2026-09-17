@@ -23,10 +23,10 @@ import argparse
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Train GCN Router Teacher Model.")
     parser.add_argument("--epochs", type=int, default=100, help="Number of training epochs.")
-    parser.add_argument("--dir", type=str, default=None, help="Directory containing dataset files.")
+    parser.add_argument("--dir", "-d", type=str, required=True, help="Directory containing dataset files.")
     parser.add_argument("--lr", type=float, default=1e-3, help="Learning rate.")
     parser.add_argument("--hidden-dim", type=int, default=128, help="GCN hidden dimension size.")
-    parser.add_argument("--output-model", "-o", type=str, default=None, help="Output path for trained GCN Teacher model (.pt).")
+    parser.add_argument("--output-model", "-o", type=str, default=None, help="Output path for trained GCN Teacher model (.pt). Default: checkpoints/gcn_router_teacher.pt")
     parser.add_argument("--patience", type=int, default=10, help="Number of epochs without validation accuracy improvement before early stopping (0 to disable).")
     args = parser.parse_args()
 
@@ -39,12 +39,7 @@ if __name__ == "__main__":
     
     output_ckpt_path = args.output_model if args.output_model is not None else os.path.join(default_ckpt_dir, "gcn_router_teacher.pt")
     os.makedirs(os.path.dirname(os.path.abspath(output_ckpt_path)), exist_ok=True)
-    if args.dir is not None:
-        data_dir = args.dir
-    else:
-        data_dir = os.path.join(os.path.dirname(script_dir), "data")
-        if not os.path.exists(data_dir):
-            data_dir = "data"
+    data_dir = args.dir
 
     print(f"Loading dataset from: {data_dir}")
     full_dataset = SatelliteDataset(data_dir)

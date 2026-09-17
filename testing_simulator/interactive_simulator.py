@@ -68,42 +68,33 @@ class InteractiveRoutingSimulator:
         self.pytorch_model = None
         self.onnx_session = None
         
-        script_dir = os.path.dirname(os.path.abspath(__file__))
-        project_root = os.path.dirname(script_dir)
-        default_ckpt_dir = os.path.join(project_root, "checkpoints")
-        default_onnx_dir = os.path.join(project_root, "onnx_out")
-        
-        if onnx_path is not None or (model_path is None and not os.path.exists(os.path.join(default_ckpt_dir, "student_router.pt"))):
-            if onnx_path is None:
-                onnx_path = os.path.join(default_onnx_dir, "student_router_quant.onnx")
-            
-            if ORT_AVAILABLE and os.path.exists(onnx_path):
+        if onnx_path is None and model_path is None:
+            raise ValueError("Must specify either --model-path (-m) or --onnx (-ox) for routing model inference.")
+
+        if onnx_path is not None:
+            if not os.path.exists(onnx_path):
+                raise FileNotFoundError(f"Specified ONNX model file '{onnx_path}' not found.")
+            if ORT_AVAILABLE:
                 print(f"Initializing ONNX Runtime session for '{onnx_path}'...")
                 self.onnx_session = ort.InferenceSession(onnx_path, providers=['CPUExecutionProvider'])
                 self.onnx_input_name = self.onnx_session.get_inputs()[0].name
                 self.onnx_output_name = self.onnx_session.get_outputs()[0].name
                 self.use_onnx = True
                 print("ONNX Engine loaded successfully.")
-            elif not ORT_AVAILABLE:
+            else:
                 print("Warning: ONNX Runtime not installed. Falling back to PyTorch model.")
 
         if not self.use_onnx:
-            if model_path is None:
-                model_path = os.path.join(default_ckpt_dir, "student_router.pt")
-                if not os.path.exists(model_path):
-                    model_path = os.path.join(project_root, "ml_model", "student_router.pt")
-                if not os.path.exists(model_path):
-                    model_path = os.path.join(script_dir, "student_router.pt")
-
-            if not os.path.exists(model_path):
-                raise FileNotFoundError(f"Student model checkpoint '{model_path}' not found. Train or export model first.")
+            if model_path is None or not os.path.exists(model_path):
+                raise FileNotFoundError(f"Student model checkpoint '{model_path}' not found.")
 
             print(f"Loading PyTorch Student model from '{model_path}'...")
             state_dict = torch.load(model_path, map_location=self.device)
             hidden_dim = state_dict["fc1.weight"].shape[0] if "fc1.weight" in state_dict else 64
             in_features = state_dict["fc1.weight"].shape[1] if "fc1.weight" in state_dict else 26
-            print(f"Loaded PyTorch Model Checkpoint (auto-detected in_features={in_features}, hidden_dim={hidden_dim}).")
-            self.pytorch_model = MLPRouter(in_features=in_features, hidden_dim=hidden_dim, num_ports=9).to(self.device)
+            num_ports = state_dict["fc3.weight"].shape[0] if "fc3.weight" in state_dict else 9
+            print(f"Loaded PyTorch Model Checkpoint (auto-detected in_features={in_features}, hidden_dim={hidden_dim}, num_ports={num_ports}).")
+            self.pytorch_model = MLPRouter(in_features=in_features, hidden_dim=hidden_dim, num_ports=num_ports).to(self.device)
             self.pytorch_model.load_state_dict(state_dict)
             self.pytorch_model.eval()
 
@@ -646,9 +637,9 @@ def export_route_html(snap_data, visited_indices, opt_indices, idx_to_id, output
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Interactive Hop-by-Hop IPA Packet Routing Simulator.")
-    parser.add_argument("--model-path", "-m", type=str, default=None, help="Path to Student PyTorch model checkpoint (.pt).")
+    parser.add_argument("--model-path", "--model", "-m", type=str, default=None, help="Path to Student PyTorch model checkpoint (.pt).")
     parser.add_argument("--onnx", "-ox", type=str, default=None, help="Path to ONNX model file (.onnx).")
-    parser.add_argument("--dir", "-d", type=str, default=None, help="Directory containing dataset files.")
+    parser.add_argument("--dir", "-d", type=str, required=True, help="Directory containing dataset files.")
     parser.add_argument("--src", type=str, default=None, help="Source satellite / node ID or index.")
     parser.add_argument("--dst", type=str, default=None, help="Destination satellite / node ID or index.")
     parser.add_argument("--snap-idx", type=int, default=0, help="Snapshot index in dataset to simulate.")
@@ -658,12 +649,8 @@ if __name__ == "__main__":
     parser.add_argument("--export-html", "--html", type=str, nargs='?', const="interactive_route.html", default=None, help="Export 3D Plotly HTML visualization of the simulated path.")
     args = parser.parse_args()
 
-    script_dir = os.path.dirname(os.path.abspath(__file__))
-    project_root = os.path.dirname(script_dir)
-    data_dir = args.dir if args.dir is not None else os.path.join(project_root, "data")
-
     simulator = InteractiveRoutingSimulator(
-        dataset_dir=data_dir,
+        dataset_dir=args.dir,
         model_path=args.model_path,
         onnx_path=args.onnx,
         max_hops=args.max_hops
