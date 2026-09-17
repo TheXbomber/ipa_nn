@@ -23,7 +23,7 @@ if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description="Export and Quantize Student MLP Model to ONNX.")
     parser.add_argument("--input-model", "-i", type=str, default=None, help="Input path for PyTorch Student model checkpoint (.pt).")
-    parser.add_argument("--output-onnx", "-ox", type=str, default=None, help="Output path for exported unquantized ONNX model (.onnx).")
+    parser.add_argument("--output-onnx", "-ox", "--output-model", "-o", type=str, default=None, help="Output path for exported unquantized ONNX model (.onnx).")
     parser.add_argument("--output-quant", "-oq", type=str, default=None, help="Output path for quantized ONNX model (.onnx).")
     args = parser.parse_args()
 
@@ -46,11 +46,18 @@ if __name__ == "__main__":
     model_state = torch.load(model_checkpoint, map_location="cpu")
     if "fc1.weight" in model_state:
         auto_hidden_dim = model_state["fc1.weight"].shape[0]
+        auto_in_features = model_state["fc1.weight"].shape[1]
     else:
-        auto_hidden_dim = 16
+        auto_hidden_dim = 128
+        auto_in_features = 36
 
-    print(f"Initializing Student MLP (auto-detected hidden_dim={auto_hidden_dim})...")
-    model = MLPRouter(in_features=22, hidden_dim=auto_hidden_dim, num_ports=9)
+    if "fc3.weight" in model_state:
+        auto_num_ports = model_state["fc3.weight"].shape[0]
+    else:
+        auto_num_ports = 9
+
+    print(f"Initializing Student MLP (auto-detected in_features={auto_in_features}, hidden_dim={auto_hidden_dim}, num_ports={auto_num_ports})...")
+    model = MLPRouter(in_features=auto_in_features, hidden_dim=auto_hidden_dim, num_ports=auto_num_ports)
     model.load_state_dict(model_state)
     model.eval()
 
@@ -58,7 +65,7 @@ if __name__ == "__main__":
     total_params = sum(p.numel() for p in model.parameters())
     fixed_header_bytes = 106  # From IPA paper
     weights_8bit_bytes = total_params
-    weights_6bit_bytes = int(total_params * 6 / 8)  # If we later use 6-bit serialization, the model size shrinks to 312 bytes from 418 bytes (with default parameters)
+    weights_6bit_bytes = int(total_params * 6 / 8)  # If we later use 6-bit serialization
     
     total_header_8bit = fixed_header_bytes + weights_8bit_bytes
     total_header_6bit = fixed_header_bytes + weights_6bit_bytes
@@ -75,7 +82,7 @@ if __name__ == "__main__":
     print("="*60 + "\n")
 
     # 2. Export to ONNX format
-    dummy_input = torch.randn(1, 22, dtype=torch.float32)
+    dummy_input = torch.randn(1, auto_in_features, dtype=torch.float32)
     onnx_filename = args.output_onnx if args.output_onnx is not None else os.path.join(default_onnx_dir, "student_router.onnx")
     os.makedirs(os.path.dirname(os.path.abspath(onnx_filename)), exist_ok=True)
     
@@ -96,7 +103,12 @@ if __name__ == "__main__":
 
     # 3. Dynamic Quantization (FP32 -> INT8) => Shrinks the model to a quarter of its size
     if ORT_AVAILABLE:
-        quant_filename = args.output_quant if args.output_quant is not None else os.path.join(default_onnx_dir, "student_router_quant.onnx")
+        if args.output_quant is not None:
+            quant_filename = args.output_quant
+        else:
+            base, ext = os.path.splitext(onnx_filename)
+            quant_filename = f"{base}_quant{ext}"
+
         os.makedirs(os.path.dirname(os.path.abspath(quant_filename)), exist_ok=True)
         print(f"\nQuantizing ONNX model to {quant_filename}...")
         
@@ -117,7 +129,7 @@ if __name__ == "__main__":
         print(f"  Output Shape: {output_meta.shape}")
         
         import numpy as np
-        test_input = np.random.randn(1, 22).astype(np.float32)
+        test_input = np.random.randn(1, auto_in_features).astype(np.float32)
         outputs = session.run([output_meta.name], {input_meta.name: test_input})
         
         print(f"  Test logits: {outputs[0]}")
