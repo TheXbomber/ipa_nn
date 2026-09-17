@@ -3,6 +3,7 @@ import sys
 import math
 import argparse
 import time
+import glob
 import numpy as np
 import torch
 import torch.nn.functional as F
@@ -50,18 +51,40 @@ def softmax_np(x):
 
 
 class InteractiveRoutingSimulator:
-    def __init__(self, dataset_dir="data", model_path=None, onnx_path=None, max_hops=30, max_degree=8):
+    def __init__(self, dataset_dir, model_path=None, onnx_path=None, max_hops=30, max_degree=8, snap_idx=0):
         self.dataset_dir = dataset_dir
         self.max_hops = max_hops
         self.max_degree = max_degree
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         
-        # 1. Load Dataset
-        print(f"Loading dataset from '{os.path.abspath(dataset_dir)}'...")
-        self.dataset = SatelliteDataset(dataset_dir)
+        # 1. Resolve dataset path (fast single-file load mode for interactive simulation)
+        is_dir_mode = os.path.isdir(dataset_dir)
+        target_dataset_path = dataset_dir
+        num_avail_files = 1
+
+        if is_dir_mode:
+            topo_patterns = [
+                os.path.join(dataset_dir, "*topology*.jsonl"),
+                os.path.join(dataset_dir, "topology_*.jsonl")
+            ]
+            topo_files = []
+            for pattern in topo_patterns:
+                topo_files.extend(glob.glob(pattern))
+            topo_files = sorted(list(set(topo_files)))
+            
+            if topo_files:
+                num_avail_files = len(topo_files)
+                selected_idx = snap_idx if (isinstance(snap_idx, int) and 0 <= snap_idx < len(topo_files)) else 0
+                target_dataset_path = topo_files[selected_idx]
+
+        self.dataset = SatelliteDataset(target_dataset_path, verbose=False)
         if len(self.dataset) == 0:
-            raise FileNotFoundError(f"No snapshot dataset files found in '{dataset_dir}'. Generate dataset first.")
-        print(f"Loaded {len(self.dataset)} dataset snapshot(s).")
+            raise FileNotFoundError(f"No snapshot dataset files found in '{target_dataset_path}'. Generate dataset first.")
+
+        if is_dir_mode and num_avail_files > 1:
+            print(f"Fast-load: loaded '{os.path.basename(target_dataset_path)}' ({len(self.dataset)} snapshot(s) from {num_avail_files} available in '{dataset_dir}')")
+        else:
+            print(f"Loaded dataset file '{os.path.basename(target_dataset_path)}' ({len(self.dataset)} snapshot(s)).")
         
         # 2. Load Model (PyTorch or ONNX)
         self.use_onnx = False
@@ -653,7 +676,8 @@ if __name__ == "__main__":
         dataset_dir=args.dir,
         model_path=args.model_path,
         onnx_path=args.onnx,
-        max_hops=args.max_hops
+        max_hops=args.max_hops,
+        snap_idx=args.snap_idx
     )
 
     simulator.run_interactive_session(

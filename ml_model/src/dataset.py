@@ -192,8 +192,9 @@ def convert_simulator_data_to_pyg(snap_dict: dict, routing_dict: dict, max_degre
     )
 
 class SatelliteDataset(Dataset):
-    def __init__(self, topo_path_or_dir: str, routing_path: str = None):
+    def __init__(self, topo_path_or_dir: str, routing_path: str = None, verbose: bool = True):
         self.pyg_snapshots = []
+        self.verbose = verbose
         
         if routing_path is not None:
             self._load_file_pair(topo_path_or_dir, routing_path)
@@ -208,7 +209,7 @@ class SatelliteDataset(Dataset):
                     topo_files.extend(glob.glob(pattern))
                 topo_files = sorted(list(set(topo_files)))
                 
-                if not topo_files:
+                if not topo_files and self.verbose:
                     print(f"Warning: No topology files found in directory '{topo_path_or_dir}'")
                 
                 for t_file in topo_files:
@@ -219,9 +220,10 @@ class SatelliteDataset(Dataset):
                     r_file = os.path.join(dir_name, r_base_name)
                     
                     if os.path.exists(r_file):
-                        print(f"Loading paired dataset: {base_name} & {r_base_name}")
+                        if self.verbose:
+                            print(f"Loading paired dataset: {base_name} & {r_base_name}")
                         self._load_file_pair(t_file, r_file)
-                    else:
+                    elif self.verbose:
                         print(f"Warning: Paired routing file '{r_file}' not found for '{t_file}'")
             elif os.path.exists(topo_path_or_dir):
                 dir_name = os.path.dirname(topo_path_or_dir)
@@ -229,7 +231,8 @@ class SatelliteDataset(Dataset):
                 r_base_name = base_name.replace("topology", "routing")
                 r_file = os.path.join(dir_name, r_base_name)
                 if os.path.exists(r_file):
-                    print(f"Loading single dataset pair: {base_name} & {r_base_name}")
+                    if self.verbose:
+                        print(f"Loading single dataset pair: {base_name} & {r_base_name}")
                     self._load_file_pair(topo_path_or_dir, r_file)
                 else:
                     raise FileNotFoundError(f"Paired routing file '{r_file}' not found for '{topo_path_or_dir}'")

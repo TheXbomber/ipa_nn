@@ -48,9 +48,24 @@ def test_onnx_model(onnx_path, pytorch_path=None, data_dir="data", max_degree=8)
         pytorch_model.eval()
 
     # 3. Load Evaluation Dataset
-    dataset = SatelliteDataset(data_dir)
+    target_data_path = data_dir
+    if os.path.isdir(data_dir):
+        import glob
+        topo_patterns = [
+            os.path.join(data_dir, "*topology*.jsonl"),
+            os.path.join(data_dir, "topology_*.jsonl")
+        ]
+        topo_files = []
+        for pattern in topo_patterns:
+            topo_files.extend(glob.glob(pattern))
+        topo_files = sorted(list(set(topo_files)))
+        if topo_files:
+            target_data_path = topo_files[0]
+            print(f"⚡ Fast ONNX verification mode: Loading single snapshot file '{os.path.basename(target_data_path)}' (from {len(topo_files)} available in '{data_dir}')...")
+
+    dataset = SatelliteDataset(target_data_path)
     if len(dataset) == 0:
-        print(f"Warning: No dataset found in '{data_dir}'. Running single dummy packet test...")
+        print(f"Warning: No dataset found in '{target_data_path}'. Running single dummy packet test...")
         run_dummy_test(session, input_name)
         return
 
