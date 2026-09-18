@@ -181,11 +181,13 @@ def verify_dataset_routing(model, loader, device, max_hops=30, max_degree=8):
                         if nbr in recent_visited and idx_nbr != ingress_port:
                             logits[idx_nbr] -= 3.0  # Soft logit decay to discourage cycles
 
-                    # Mask Intermediate Ground Stations (Non-destination ground stations)
+                    # Mask Intermediate Ground Stations & Priority Direct Destination Downlink
                     for idx_nbr, nbr in enumerate(neighbors[:max_degree]):
                         is_nbr_gs = (data.x[nbr, 3].item() == 0.0) or (hasattr(data, "node_ids") and data.node_ids[nbr].startswith("gs_"))
                         if is_nbr_gs and nbr != dst:
                             logits[idx_nbr] = -float('inf')
+                        elif nbr == dst:
+                            logits[idx_nbr] += 10.0
 
                     # Rank-Based Port Selection (IPA Paper Sec III-C):
                     sorted_candidate_ports = torch.argsort(logits, descending=True).tolist()
