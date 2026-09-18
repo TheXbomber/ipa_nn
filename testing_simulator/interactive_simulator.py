@@ -231,25 +231,11 @@ class InteractiveRoutingSimulator:
             rel_vec = [dst_feat[0] - curr_feat[0], dst_feat[1] - curr_feat[1], dst_feat[2] - curr_feat[2]]
             rel_dist = (rel_vec[0]**2 + rel_vec[1]**2 + rel_vec[2]**2) ** 0.5
 
-            xc, yc, zc = curr_feat[0] * 7e6, curr_feat[1] * 7e6, curr_feat[2] * 7e6
-            xd, yd, zd = dst_feat[0] * 7e6, dst_feat[1] * 7e6, dst_feat[2] * 7e6
-            rc = max(1e-6, (xc**2 + yc**2 + zc**2)**0.5)
-            rd = max(1e-6, (xd**2 + yd**2 + zd**2)**0.5)
-            lat_c = math.asin(max(-1.0, min(1.0, zc / rc)))
-            lon_c = math.atan2(yc, xc)
-            lat_d = math.asin(max(-1.0, min(1.0, zd / rd)))
-            lon_d = math.atan2(yd, xd)
-            d_lat = lat_d - lat_c
-            d_lon = (lon_d - lon_c + math.pi) % (2 * math.pi) - math.pi
-            sph_deltas = [d_lat / math.pi, d_lon / math.pi]
-
             feat_vector_list = if_states + [ingress_norm] + curr_feat + dst_feat
-            in_feat = getattr(self.pytorch_model.fc1, 'in_features', 35) if hasattr(self, 'pytorch_model') and self.pytorch_model is not None else 35
+            in_feat = getattr(self.pytorch_model.fc1, 'in_features', 33) if hasattr(self, 'pytorch_model') and self.pytorch_model is not None else 33
             if in_feat >= 25:
                 feat_vector_list += rel_vec + [rel_dist]
-            if in_feat >= 27:
-                feat_vector_list += sph_deltas
-            if in_feat >= 35:
+            if in_feat >= 33:
                 curr_pos_m = [curr_feat[0] * 7e6, curr_feat[1] * 7e6, curr_feat[2] * 7e6]
                 dst_pos_m = [dst_feat[0] * 7e6, dst_feat[1] * 7e6, dst_feat[2] * 7e6]
                 nbr_positions_m = [[snap_data.x[nbr, 0].item() * 7e6, snap_data.x[nbr, 1].item() * 7e6, snap_data.x[nbr, 2].item() * 7e6] for nbr in neighbors[:self.max_degree]]

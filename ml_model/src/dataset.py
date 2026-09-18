@@ -119,7 +119,6 @@ def convert_simulator_data_to_pyg(snap_dict: dict, routing_dict: dict, max_degre
             # Compute relative spatial displacement vector & distance
             rel_vec = [dst_feat[0] - curr_feat[0], dst_feat[1] - curr_feat[1], dst_feat[2] - curr_feat[2]]
             rel_dist = (rel_vec[0]**2 + rel_vec[1]**2 + rel_vec[2]**2) ** 0.5
-            sph_deltas = compute_spherical_deltas(nodes_dict[curr_id]["pos"], nodes_dict[dst_id]["pos"])
 
             # Extract neighbor positions for port directional cosines
             raw_nbrs = list(nx_graph.neighbors(s_idx))
@@ -127,8 +126,8 @@ def convert_simulator_data_to_pyg(snap_dict: dict, routing_dict: dict, max_degre
             nbr_positions = [nodes_dict[nid]["pos"] for nid in nbrs_str_sorted[:max_degree]]
             port_cosines = compute_port_directional_cosines(nodes_dict[curr_id]["pos"], nbr_positions, nodes_dict[dst_id]["pos"], max_degree=max_degree)
 
-            # Combined per-hop Student input vector: 8 (interfaces) + 1 (ingress) + 6 (curr) + 6 (dst) + 3 (rel_vec) + 1 (rel_dist) + 2 (sph_deltas) + 8 (cosines) = 35
-            student_vec = if_states + [ingress_port_norm] + curr_feat + dst_feat + rel_vec + [rel_dist] + sph_deltas + port_cosines
+            # Combined per-hop Student input vector: 8 (interfaces) + 1 (ingress) + 6 (curr) + 6 (dst) + 3 (rel_vec) + 1 (rel_dist) + 8 (cosines) = 33
+            student_vec = if_states + [ingress_port_norm] + curr_feat + dst_feat + rel_vec + [rel_dist] + port_cosines
             student_features_list.append(student_vec)
 
             src_nodes.append(s_idx)
@@ -156,7 +155,6 @@ def convert_simulator_data_to_pyg(snap_dict: dict, routing_dict: dict, max_degre
 
                 rel_vec = [dst_feat[0] - curr_feat[0], dst_feat[1] - curr_feat[1], dst_feat[2] - curr_feat[2]]
                 rel_dist = (rel_vec[0]**2 + rel_vec[1]**2 + rel_vec[2]**2) ** 0.5
-                sph_deltas = compute_spherical_deltas(nodes_dict[src_id]["pos"], nodes_dict[dst_id]["pos"])
                 nbr_positions = [nodes_dict[nid]["pos"] for nid in nbrs_str_sorted[:max_degree]]
                 port_cosines = compute_port_directional_cosines(nodes_dict[src_id]["pos"], nbr_positions, nodes_dict[dst_id]["pos"], max_degree=max_degree)
 
@@ -164,14 +162,14 @@ def convert_simulator_data_to_pyg(snap_dict: dict, routing_dict: dict, max_degre
                     if nxt_idx not in nbr_map:
                         continue
 
-                    student_vec = if_states + [0.0] + curr_feat + dst_feat + rel_vec + [rel_dist] + sph_deltas + port_cosines
+                    student_vec = if_states + [0.0] + curr_feat + dst_feat + rel_vec + [rel_dist] + port_cosines
                     student_features_list.append(student_vec)
                     src_nodes.append(s_idx)
                     dst_nodes.append(d_idx)
                     target_ports.append(nbr_map[nxt_idx])
 
     if not student_features_list:
-        student_features_tensor = torch.zeros((0, 35), dtype=torch.float32)
+        student_features_tensor = torch.zeros((0, 33), dtype=torch.float32)
         src_nodes_tensor = torch.zeros((0,), dtype=torch.long)
         dst_nodes_tensor = torch.zeros((0,), dtype=torch.long)
         target_ports_tensor = torch.zeros((0,), dtype=torch.long)

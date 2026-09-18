@@ -19,7 +19,7 @@ except ImportError:
     from dataset import SatelliteDataset, collate_snapshots
     from student_model import MLPRouter
 
-def distill_epoch(teacher, student, loader, optimizer, temperature, alpha, device, student_in_features=35):
+def distill_epoch(teacher, student, loader, optimizer, temperature, alpha, device, student_in_features=33):
     """
     Runs one epoch of knowledge distillation training for the student MLP.
     """
@@ -111,7 +111,7 @@ if __name__ == "__main__":
     parser.add_argument("--temperature", type=float, default=3.0, help="Distillation soft softmax temperature T.")
     parser.add_argument("--alpha", type=float, default=0.2, help="Distillation loss weight alpha (soft vs hard).")
     parser.add_argument("--hidden-dim", type=int, default=128, help="Student MLP hidden dimension size.")
-    parser.add_argument("--in-features", type=int, default=35, choices=[21, 25, 27, 35], help="Number of per-hop input features (21=compact, 25=cartesian, 27=geodesic, 35=full).")
+    parser.add_argument("--in-features", type=int, default=33, choices=[21, 25, 33], help="Number of per-hop input features (21=compact, 25=cartesian, 33=full clean).")
     parser.add_argument("--teacher-model", "-i", type=str, required=True, help="Input path for trained GCN Teacher model checkpoint (.pt).")
     parser.add_argument("--output-model", "-o", type=str, default=None, help="Output path for distilled Student MLP model (.pt). Default: checkpoints/student_router.pt")
     parser.add_argument("--patience", type=int, default=10, help="Number of epochs without validation accuracy improvement before early stopping (0 to disable).")

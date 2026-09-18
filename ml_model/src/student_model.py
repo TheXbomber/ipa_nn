@@ -3,13 +3,13 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 class MLPRouter(nn.Module):
-    def __init__(self, in_features: int = 35, hidden_dim: int = 128, num_ports: int = 9):
+    def __init__(self, in_features: int = 33, hidden_dim: int = 128, num_ports: int = 9):
         """
         Lightweight Multi-Layer Perceptron (MLP) Student Router for Intelligent Packets (IPA).
         
         Args:
             in_features: Number of per-hop features:
-                         [8 interface states || 1 ingress || 6 curr || 6 dst || 3 rel_vec || 1 rel_dist || 2 sph_deltas || 8 port cosines] = 35.
+                         [8 interface states || 1 ingress || 6 curr || 6 dst || 3 rel_vec || 1 rel_dist || 8 port cosines] = 33.
             hidden_dim: Size of primary hidden dimension (128).
             num_ports: Number of routing ports (classes 0..7) + 1 DROP class (class 8). Default: 9.
         """
