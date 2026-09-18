@@ -19,11 +19,6 @@ except ImportError:
     from dataset import SatelliteDataset, collate_snapshots
     from student_model import MLPRouter
 
-def prepare_student_features(x_tensor, in_feat):
-    if in_feat in (21, 25, 27, 35):
-        return torch.cat([x_tensor[:, :9], x_tensor[:, 10:10 + (in_feat - 9)]], dim=1)
-    return x_tensor[:, :in_feat]
-
 def distill_epoch(teacher, student, loader, optimizer, temperature, alpha, device, student_in_features=35):
     """
     Runs one epoch of knowledge distillation training for the student MLP.
@@ -46,7 +41,7 @@ def distill_epoch(teacher, student, loader, optimizer, temperature, alpha, devic
             teacher_logits = teacher(data.x, data.edge_index, data.src_idx, data.dst_idx)
             
         # 2. Student forward pass on per-hop IPA features
-        student_x_sliced = prepare_student_features(data.student_x, student_in_features)
+        student_x_sliced = data.student_x[:, :student_in_features]
         student_logits = student(student_x_sliced)
         
         # 3. Compute Distillation Loss (weighted hard loss for class 8 DROP imbalance)
@@ -95,7 +90,7 @@ def evaluate_student(teacher, student, loader, device, student_in_features=35):
         teacher_preds = teacher_logits.argmax(dim=-1)
         teacher_correct += (teacher_preds == data.y).sum().item()
         
-        student_x_sliced = prepare_student_features(data.student_x, student_in_features)
+        student_x_sliced = data.student_x[:, :student_in_features]
         student_logits = student(student_x_sliced)
         student_preds = student_logits.argmax(dim=-1)
         student_correct += (student_preds == data.y).sum().item()
@@ -116,7 +111,7 @@ if __name__ == "__main__":
     parser.add_argument("--temperature", type=float, default=3.0, help="Distillation soft softmax temperature T.")
     parser.add_argument("--alpha", type=float, default=0.2, help="Distillation loss weight alpha (soft vs hard).")
     parser.add_argument("--hidden-dim", type=int, default=128, help="Student MLP hidden dimension size.")
-    parser.add_argument("--in-features", type=int, default=35, choices=[21, 22, 25, 26, 27, 28, 35, 36], help="Number of per-hop input features (21/22=compact, 25/26=cartesian, 27/28=geodesic, 35/36=full).")
+    parser.add_argument("--in-features", type=int, default=35, choices=[21, 25, 27, 35], help="Number of per-hop input features (21=compact, 25=cartesian, 27=geodesic, 35=full).")
     parser.add_argument("--teacher-model", "-i", type=str, required=True, help="Input path for trained GCN Teacher model checkpoint (.pt).")
     parser.add_argument("--output-model", "-o", type=str, default=None, help="Output path for distilled Student MLP model (.pt). Default: checkpoints/student_router.pt")
     parser.add_argument("--patience", type=int, default=10, help="Number of epochs without validation accuracy improvement before early stopping (0 to disable).")

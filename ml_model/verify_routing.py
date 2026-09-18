@@ -55,11 +55,7 @@ def verify_dataset_routing(model, loader, device, max_hops=30, max_degree=8):
             
             # --- 1. Per-Hop Accuracy vs LOCAL Ground Truth ---
             in_feat = getattr(model.fc1, 'in_features', 35)
-            if in_feat in (21, 25, 27, 35):
-                x_input = torch.cat([data.student_x[:, :9], data.student_x[:, 10:10 + (in_feat - 9)]], dim=1)
-            else:
-                x_input = data.student_x[:, :in_feat]
-            logits = model(x_input)
+            logits = model(data.student_x[:, :in_feat])
             preds = logits.argmax(dim=-1)
             
             correct_hops += (preds == data.y).sum().item()
@@ -125,7 +121,6 @@ def verify_dataset_routing(model, loader, device, max_hops=30, max_degree=8):
 
                     ingress_port = neighbors.index(ingress_node) if (ingress_node is not None and ingress_node in neighbors) else -1
                     ingress_norm = float(ingress_port + 1) / float(max_degree + 1)
-                    ttl_norm = float(ttl_remaining) / 30.0  # Match dataset.py max_ttl = 30
 
                     curr_feat = data.x[curr].tolist()
                     dst_feat = data.x[dst].tolist()
@@ -147,17 +142,13 @@ def verify_dataset_routing(model, loader, device, max_hops=30, max_degree=8):
                     d_lon = (lon_d - lon_c + math.pi) % (2 * math.pi) - math.pi
                     sph_deltas = [d_lat / math.pi, d_lon / math.pi]
 
+                    feat_vec = if_states + [ingress_norm] + curr_feat + dst_feat
                     in_feat = getattr(model.fc1, 'in_features', 35)
-                    if in_feat in (22, 26, 28, 36):
-                        feat_vec = if_states + [ingress_norm, ttl_norm] + curr_feat + dst_feat
-                    else:
-                        feat_vec = if_states + [ingress_norm] + curr_feat + dst_feat
-
-                    if in_feat in (25, 26, 27, 28, 35, 36):
+                    if in_feat >= 25:
                         feat_vec += rel_vec + [rel_dist]
-                    if in_feat in (27, 28, 35, 36):
+                    if in_feat >= 27:
                         feat_vec += sph_deltas
-                    if in_feat in (35, 36):
+                    if in_feat >= 35:
                         curr_pos_m = [curr_feat[0] * 7e6, curr_feat[1] * 7e6, curr_feat[2] * 7e6]
                         dst_pos_m = [dst_feat[0] * 7e6, dst_feat[1] * 7e6, dst_feat[2] * 7e6]
                         nbr_positions_m = [[data.x[nbr, 0].item() * 7e6, data.x[nbr, 1].item() * 7e6, data.x[nbr, 2].item() * 7e6] for nbr in neighbors[:max_degree]]

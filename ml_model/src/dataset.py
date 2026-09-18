@@ -112,7 +112,6 @@ def convert_simulator_data_to_pyg(snap_dict: dict, routing_dict: dict, max_degre
                 if_states = if_states + [0] * (max_degree - len(if_states))
 
             ingress_port_norm = float(rec["ingress_port"] + 1) / float(max_degree + 1)
-            norm_ttl = float(rec["ttl_remaining"]) / float(rec.get("max_ttl", 30))
 
             curr_feat = node_features_map[curr_id]
             dst_feat = node_features_map[dst_id]
@@ -128,8 +127,8 @@ def convert_simulator_data_to_pyg(snap_dict: dict, routing_dict: dict, max_degre
             nbr_positions = [nodes_dict[nid]["pos"] for nid in nbrs_str_sorted[:max_degree]]
             port_cosines = compute_port_directional_cosines(nodes_dict[curr_id]["pos"], nbr_positions, nodes_dict[dst_id]["pos"], max_degree=max_degree)
 
-            # Combined per-hop Student input vector: 8 (interfaces) + 1 (ingress) + 1 (ttl) + 6 (curr) + 6 (dst) + 3 (rel_vec) + 1 (rel_dist) + 2 (sph_deltas) + 8 (cosines) = 36
-            student_vec = if_states + [ingress_port_norm, norm_ttl] + curr_feat + dst_feat + rel_vec + [rel_dist] + sph_deltas + port_cosines
+            # Combined per-hop Student input vector: 8 (interfaces) + 1 (ingress) + 6 (curr) + 6 (dst) + 3 (rel_vec) + 1 (rel_dist) + 2 (sph_deltas) + 8 (cosines) = 35
+            student_vec = if_states + [ingress_port_norm] + curr_feat + dst_feat + rel_vec + [rel_dist] + sph_deltas + port_cosines
             student_features_list.append(student_vec)
 
             src_nodes.append(s_idx)
@@ -165,14 +164,14 @@ def convert_simulator_data_to_pyg(snap_dict: dict, routing_dict: dict, max_degre
                     if nxt_idx not in nbr_map:
                         continue
 
-                    student_vec = if_states + [0.0, 1.0] + curr_feat + dst_feat + rel_vec + [rel_dist] + sph_deltas + port_cosines
+                    student_vec = if_states + [0.0] + curr_feat + dst_feat + rel_vec + [rel_dist] + sph_deltas + port_cosines
                     student_features_list.append(student_vec)
                     src_nodes.append(s_idx)
                     dst_nodes.append(d_idx)
                     target_ports.append(nbr_map[nxt_idx])
 
     if not student_features_list:
-        student_features_tensor = torch.zeros((0, 36), dtype=torch.float32)
+        student_features_tensor = torch.zeros((0, 35), dtype=torch.float32)
         src_nodes_tensor = torch.zeros((0,), dtype=torch.long)
         dst_nodes_tensor = torch.zeros((0,), dtype=torch.long)
         target_ports_tensor = torch.zeros((0,), dtype=torch.long)

@@ -53,7 +53,7 @@ def main():
         
         state_dict = torch.load(ckpt_path, map_location=device)
         hidden_dim = state_dict['fc1.weight'].shape[0] if 'fc1.weight' in state_dict else 64
-        in_features = state_dict['fc1.weight'].shape[1] if 'fc1.weight' in state_dict else 36
+        in_features = state_dict['fc1.weight'].shape[1] if 'fc1.weight' in state_dict else 35
         num_ports = state_dict['fc3.weight'].shape[0] if 'fc3.weight' in state_dict else 9
         model = MLPRouter(in_features=in_features, hidden_dim=hidden_dim, num_ports=num_ports).to(device)
         model.load_state_dict(state_dict)
