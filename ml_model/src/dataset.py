@@ -150,18 +150,20 @@ def convert_simulator_data_to_pyg(snap_dict: dict, routing_dict: dict, max_degre
                 if dst_id not in node_id_to_idx or nxt_id not in node_id_to_idx:
                     continue
                 d_idx = node_id_to_idx[dst_id]
-                nxt_idx = node_id_to_idx[nxt_id]
 
-                if nxt_idx in nbr_map:
-                    if_states = [1] * min(len(nbrs_str_sorted), max_degree) + [0] * max(0, max_degree - len(nbrs_str_sorted))
-                    curr_feat = node_features_map[src_id]
-                    dst_feat = node_features_map[dst_id]
-                    rel_vec = [dst_feat[0] - curr_feat[0], dst_feat[1] - curr_feat[1], dst_feat[2] - curr_feat[2]]
-                    rel_dist = (rel_vec[0]**2 + rel_vec[1]**2 + rel_vec[2]**2) ** 0.5
-                    sph_deltas = compute_spherical_deltas(nodes_dict[src_id]["pos"], nodes_dict[dst_id]["pos"])
+                if_states = [1] * min(len(nbrs_str_sorted), max_degree) + [0] * max(0, max_degree - len(nbrs_str_sorted))
+                curr_feat = node_features_map[src_id]
+                dst_feat = node_features_map[dst_id]
 
-                    nbr_positions = [nodes_dict[nid]["pos"] for nid in nbrs_str_sorted[:max_degree]]
-                    port_cosines = compute_port_directional_cosines(nodes_dict[src_id]["pos"], nbr_positions, nodes_dict[dst_id]["pos"], max_degree=max_degree)
+                rel_vec = [dst_feat[0] - curr_feat[0], dst_feat[1] - curr_feat[1], dst_feat[2] - curr_feat[2]]
+                rel_dist = (rel_vec[0]**2 + rel_vec[1]**2 + rel_vec[2]**2) ** 0.5
+                sph_deltas = compute_spherical_deltas(nodes_dict[src_id]["pos"], nodes_dict[dst_id]["pos"])
+                nbr_positions = [nodes_dict[nid]["pos"] for nid in nbrs_str_sorted[:max_degree]]
+                port_cosines = compute_port_directional_cosines(nodes_dict[src_id]["pos"], nbr_positions, nodes_dict[dst_id]["pos"], max_degree=max_degree)
+
+                if nxt_idx := node_id_to_idx.get(nxt_id):
+                    if nxt_idx not in nbr_map:
+                        continue
 
                     student_vec = if_states + [0.0, 1.0] + curr_feat + dst_feat + rel_vec + [rel_dist] + sph_deltas + port_cosines
                     student_features_list.append(student_vec)

@@ -124,7 +124,8 @@ class InteractiveRoutingSimulator:
 
         # Warmup engine to initialize CUDA/PyTorch graph allocator context
         if self.use_onnx and self.onnx_session is not None:
-            dummy_in = np.zeros((1, 36), dtype=np.float32)
+            in_dim = self.onnx_session.get_inputs()[0].shape[1] if isinstance(self.onnx_session.get_inputs()[0].shape[1], int) else 35
+            dummy_in = np.zeros((1, in_dim), dtype=np.float32)
             self.onnx_session.run([self.onnx_output_name], {self.onnx_input_name: dummy_in})
         elif self.pytorch_model is not None:
             dummy_in = torch.zeros((1, self.pytorch_model.fc1.in_features), dtype=torch.float32, device=self.device)
@@ -243,13 +244,17 @@ class InteractiveRoutingSimulator:
             d_lon = (lon_d - lon_c + math.pi) % (2 * math.pi) - math.pi
             sph_deltas = [d_lat / math.pi, d_lon / math.pi]
 
-            feat_vector_list = if_states + [ingress_norm, ttl_norm] + curr_feat + dst_feat
-            in_feat = getattr(self.pytorch_model.fc1, 'in_features', 36) if hasattr(self, 'pytorch_model') and self.pytorch_model is not None else 36
-            if in_feat >= 26:
+            in_feat = getattr(self.pytorch_model.fc1, 'in_features', 35) if hasattr(self, 'pytorch_model') and self.pytorch_model is not None else 35
+            if in_feat in (22, 26, 28, 36):
+                feat_vector_list = if_states + [ingress_norm, ttl_norm] + curr_feat + dst_feat
+            else:
+                feat_vector_list = if_states + [ingress_norm] + curr_feat + dst_feat
+
+            if in_feat in (25, 26, 27, 28, 35, 36):
                 feat_vector_list += rel_vec + [rel_dist]
-            if in_feat >= 28:
+            if in_feat in (27, 28, 35, 36):
                 feat_vector_list += sph_deltas
-            if in_feat >= 36:
+            if in_feat in (35, 36):
                 curr_pos_m = [curr_feat[0] * 7e6, curr_feat[1] * 7e6, curr_feat[2] * 7e6]
                 dst_pos_m = [dst_feat[0] * 7e6, dst_feat[1] * 7e6, dst_feat[2] * 7e6]
                 nbr_positions_m = [[snap_data.x[nbr, 0].item() * 7e6, snap_data.x[nbr, 1].item() * 7e6, snap_data.x[nbr, 2].item() * 7e6] for nbr in neighbors[:self.max_degree]]
