@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+import os
+import sys
+import argparse
+import torch
+import io
+
+# Ensure project root is in sys.path
+script_dir = os.path.dirname(os.path.abspath(__file__))
+project_root = os.path.dirname(script_dir)
+if project_root not in sys.path:
+    sys.path.insert(0, project_root)
+if script_dir not in sys.path:
+    sys.path.insert(0, script_dir)
+
+try:
+    from src.student_model import MLPRouter
+    from src.dataset import SatelliteDataset, collate_snapshots
+    from verify_routing import verify_dataset_routing
+except ImportError:
+    from ml_model.src.student_model import MLPRouter
+    from ml_model.src.dataset import SatelliteDataset, collate_snapshots
+    from ml_model.verify_routing import verify_dataset_routing
+
+from torch.utils.data import DataLoader
+
+def main():
+    parser = argparse.ArgumentParser(description="Batch Evaluate Multiple Student MLP Models for Hop-by-Hop & End-to-End Routing.")
+    parser.add_argument("--dir", "-d", type=str, required=True, help="Directory containing dataset topology and routing JSONL files.")
+    parser.add_argument("--models", "-m", type=str, nargs="+", required=True, help="Space-separated paths to Student model checkpoints (.pt).")
+    parser.add_argument("--max-hops", type=int, default=30, help="Maximum TTL/hops for packet walk simulation (default: 30).")
+    args = parser.parse_args()
+
+    device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+    print(f"Loading dataset from '{args.dir}' on device {device}...", flush=True)
+    full_dataset = SatelliteDataset(topo_path_or_dir=args.dir, verbose=False)
+    train_size = int(0.8 * len(full_dataset))
+    val_size = len(full_dataset) - train_size
+    _, val_dataset = torch.utils.data.random_split(full_dataset, [train_size, val_size])
+    loader = DataLoader(val_dataset, batch_size=1, shuffle=False, collate_fn=collate_snapshots)
+
+    header_line = f"{'Model Checkpoint':<26} | {'Per-Hop Accuracy':<18} | {'Inf Time':<11} | {'Delivery Rate':<18} | {'Stretch':<9} | {'Loop Rate':<11} | {'Model Drop':<11} | {'Faulty Drop':<11} | {'TTL Exceeded':<11}"
+    border_line = "=" * len(header_line)
+
+    print("\n" + border_line, flush=True)
+    print(header_line, flush=True)
+    print(border_line, flush=True)
+
+    for ckpt_path in args.models:
+        if not os.path.exists(ckpt_path):
+            print(f"{os.path.basename(ckpt_path):<26} | FILE NOT FOUND: '{ckpt_path}'", flush=True)
+            continue
+        
+        state_dict = torch.load(ckpt_path, map_location=device)
+        hidden_dim = state_dict['fc1.weight'].shape[0] if 'fc1.weight' in state_dict else 64
+        in_features = state_dict['fc1.weight'].shape[1] if 'fc1.weight' in state_dict else 36
+        num_ports = state_dict['fc3.weight'].shape[0] if 'fc3.weight' in state_dict else 9
+        model = MLPRouter(in_features=in_features, hidden_dim=hidden_dim, num_ports=num_ports).to(device)
+        model.load_state_dict(state_dict)
+
+        # Silence stdout of verify_dataset_routing to format clean table row
+        old_stdout = sys.stdout
+        sys.stdout = io.StringIO()
+        try:
+            verify_dataset_routing(model, loader, device, max_hops=args.max_hops, max_degree=num_ports - 1)
+            out = sys.stdout.getvalue()
+        finally:
+            sys.stdout = old_stdout
+
+        def extract_metric(out_text, key):
+            lines = [line for line in out_text.splitlines() if key in line]
+            if not lines:
+                return "N/A"
+            val = lines[0].split(":", 1)[1].strip()
+            return val.replace("optimal shortest path", "").strip()
+
+        acc = extract_metric(out, 'Per-Hop Decision Accuracy:')
+        inf_time = extract_metric(out, 'Average Per-Hop Inference Time:').split('(')[0].strip()
+        deliv = extract_metric(out, 'Successful Delivery Rate:')
+        stretch = extract_metric(out, 'Average Path Stretch Factor:')
+        loop = extract_metric(out, 'Routing Loop Rate:')
+        faulty = extract_metric(out, 'Faulty Interface Drop Rate:')
+        drop = extract_metric(out, 'Explicit Model DROP Rate:')
+        ttl = extract_metric(out, 'TTL Exceeded Rate:')
+
+        model_name = os.path.basename(ckpt_path)
+        print(f"{model_name:<26} | {acc:<18} | {inf_time:<11} | {deliv:<18} | {stretch:<9} | {loop:<11} | {drop:<11} | {faulty:<11} | {ttl:<11}", flush=True)
+
+    print(border_line + "\n", flush=True)
+
+if __name__ == "__main__":
+    main()

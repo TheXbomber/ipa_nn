@@ -255,7 +255,7 @@ def verify_dataset_routing(model, loader, device, max_hops=30, max_degree=8):
     print("End-to-End Traffic Path Evaluation:")
     print(f"  Total Simulated Routes:         {total_routes}")
     print(f"  Successful Delivery Rate:       {successful_routes} / {total_routes} ({route_success_acc:.2f}%)")
-    print(f"  Average Path Stretch Factor:    {avg_stretch:.3f}x optimal shortest path")
+    print(f"  Average Path Stretch Factor:    {avg_stretch:.3f}x")
     print(f"  Routing Loop Rate:              {loop_routes} ({loop_routes/max(1,total_routes)*100:.2f}%)")
     print(f"  Faulty Interface Drop Rate:    {faulty_interface_routes} ({faulty_interface_routes/max(1,total_routes)*100:.2f}%)")
     print(f"  Explicit Model DROP Rate:       {dropped_routes} ({dropped_routes/max(1,total_routes)*100:.2f}%)")
