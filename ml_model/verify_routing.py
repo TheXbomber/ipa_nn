@@ -34,6 +34,7 @@ def verify_dataset_routing(model, loader, device, max_hops=30, max_degree=8):
     # End-to-end routing metrics
     total_routes = 0
     successful_routes = 0
+    exact_path_matches = 0
     loop_routes = 0
     faulty_interface_routes = 0
     dropped_routes = 0
@@ -217,6 +218,8 @@ def verify_dataset_routing(model, loader, device, max_hops=30, max_degree=8):
                         full_path = visited + [dst]
                         try:
                             opt_p = nx.dijkstra_path(nx_graph, src, dst, weight='weight')
+                            if full_path == opt_p:
+                                exact_path_matches += 1
                             opt_dist_m = sum(nx_graph[u][v]['weight'] for u, v in zip(opt_p[:-1], opt_p[1:]))
                             sim_dist_m = sum(nx_graph[u][v]['weight'] for u, v in zip(full_path[:-1], full_path[1:]))
                             if opt_dist_m > 0:
@@ -245,6 +248,8 @@ def verify_dataset_routing(model, loader, device, max_hops=30, max_degree=8):
     avg_inf_us = (total_inf_time_s / max(1, total_inf_hops)) * 1e6
     avg_inf_ms = avg_inf_us / 1000.0
 
+    exact_match_acc = (exact_path_matches / max(1, total_routes) * 100.0)
+
     print("\n" + "="*60)
     print("        IPA END-TO-END PATH ROUTING REPORT")
     print("="*60)
@@ -255,6 +260,7 @@ def verify_dataset_routing(model, loader, device, max_hops=30, max_degree=8):
     print("End-to-End Traffic Path Evaluation:")
     print(f"  Total Simulated Routes:         {total_routes}")
     print(f"  Successful Delivery Rate:       {successful_routes} / {total_routes} ({route_success_acc:.2f}%)")
+    print(f"  Exact Path Match Rate:          {exact_path_matches} / {total_routes} ({exact_match_acc:.2f}%)")
     print(f"  Average Path Stretch Factor:    {avg_stretch:.3f}x")
     print(f"  Routing Loop Rate:              {loop_routes} ({loop_routes/max(1,total_routes)*100:.2f}%)")
     print(f"  Faulty Interface Drop Rate:    {faulty_interface_routes} ({faulty_interface_routes/max(1,total_routes)*100:.2f}%)")
