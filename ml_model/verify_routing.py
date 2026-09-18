@@ -68,11 +68,14 @@ def verify_dataset_routing(model, loader, device, max_hops=30, max_degree=8):
             if num_nodes < 2:
                 continue
 
-            # Build NetworkX graph of topology snapshot
+            # Build NetworkX graph of topology snapshot with 3D physical edge distances (meters)
             nx_graph = nx.Graph()
             nx_graph.add_nodes_from(range(num_nodes))
-            edges = data.edge_index.t().tolist()
-            nx_graph.add_edges_from(edges)
+            coords_m = data.x[:, :3] * 7e6
+            for u, v in data.edge_index.t().tolist():
+                pu, pv = coords_m[u], coords_m[v]
+                dist_m = float(torch.norm(pu - pv).item())
+                nx_graph.add_edge(u, v, weight=dist_m)
 
             # Extract distinct (src, dst) pairs from student dataset
             src_nodes = data.src_idx.tolist()
@@ -211,11 +214,13 @@ def verify_dataset_routing(model, loader, device, max_hops=30, max_degree=8):
 
                     if next_node == dst:
                         successful_routes += 1
-                        actual_hops = len(visited)
+                        full_path = visited + [dst]
                         try:
-                            opt_hops = len(nx.shortest_path(nx_graph, src, dst)) - 1
-                            if opt_hops > 0:
-                                path_stretches.append(float(actual_hops) / float(opt_hops))
+                            opt_p = nx.dijkstra_path(nx_graph, src, dst, weight='weight')
+                            opt_dist_m = sum(nx_graph[u][v]['weight'] for u, v in zip(opt_p[:-1], opt_p[1:]))
+                            sim_dist_m = sum(nx_graph[u][v]['weight'] for u, v in zip(full_path[:-1], full_path[1:]))
+                            if opt_dist_m > 0:
+                                path_stretches.append(sim_dist_m / opt_dist_m)
                         except Exception:
                             pass
                         route_done = True

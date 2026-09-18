@@ -138,11 +138,14 @@ class InteractiveRoutingSimulator:
         id_to_idx = {nid: i for i, nid in enumerate(node_ids)}
         idx_to_id = {i: nid for i, nid in enumerate(node_ids)}
 
-        # Build NetworkX graph representation
+        # Build NetworkX graph representation with 3D physical edge distances (meters)
         nx_graph = nx.Graph()
         nx_graph.add_nodes_from(range(num_nodes))
-        edges = snap_data.edge_index.t().tolist()
-        nx_graph.add_edges_from(edges)
+        coords_m = snap_data.x[:, :3] * 7e6  # Denormalize XYZ coordinates to meters
+        for u, v in snap_data.edge_index.t().tolist():
+            pu, pv = coords_m[u], coords_m[v]
+            dist_m = float(torch.norm(pu - pv).item())
+            nx_graph.add_edge(u, v, weight=dist_m)
 
         # Identify Ground Station Nodes (type == ground_station / is_sat == 0.0 or ID starts with 'gs_')
         gs_indices = [i for i, nid in enumerate(node_ids) if nid.startswith("gs_") or (hasattr(snap_data, "x") and snap_data.x[i, 3].item() == 0.0)]
@@ -190,10 +193,13 @@ class InteractiveRoutingSimulator:
         print(f"Source Node:      {idx_to_id[src_idx]} (idx: {src_idx})")
         print(f"Destination Node: {idx_to_id[dst_idx]} (idx: {dst_idx})")
         try:
-            opt_path = nx.shortest_path(nx_graph, src_idx, dst_idx)
-            print(f"Theoretical Optimal Shortest Path: {len(opt_path)-1} hops -> {' -> '.join([idx_to_id[n] for n in opt_path])}")
+            opt_path = nx.dijkstra_path(nx_graph, src_idx, dst_idx, weight='weight')
+            opt_dist_km = sum(nx_graph[u][v]['weight'] for u, v in zip(opt_path[:-1], opt_path[1:])) / 1000.0
+            opt_latency_ms = (opt_dist_km * 1000.0 / 299792458.0) * 1000.0
+            print(f"Theoretical Optimal Path (Min Distance): {len(opt_path)-1} hops ({opt_dist_km:.1f} km, {opt_latency_ms:.2f} ms latency)")
+            print(f"  Path: {' -> '.join([idx_to_id[n] for n in opt_path])}")
         except Exception:
-            print("Theoretical Optimal Shortest Path: N/A (Graph Disconnected)")
+            print("Theoretical Optimal Path: N/A (Graph Disconnected)")
         print("="*75 + "\n")
 
         while True:
@@ -348,13 +354,28 @@ class InteractiveRoutingSimulator:
                 if curr == dst_idx:
                     avg_inf_us = total_inf_time_us / max(1, inf_hops_count)
                     avg_inf_ms = avg_inf_us / 1000.0
+                    
+                    # Compute total physical path distance and latency for Simulated Path
+                    sim_dist_m = sum(nx_graph[u][v]['weight'] for u, v in zip(visited[:-1], visited[1:]))
+                    sim_dist_km = sim_dist_m / 1000.0
+                    sim_latency_ms = (sim_dist_m / 299792458.0) * 1000.0
+
                     print("\n" + "*"*75)
                     print(f"🎉 SUCCESS! Destination '{idx_to_id[dst_idx]}' reached in {hop_count} hops.")
-                    print(f"    Average Per-Hop Inference Latency: {avg_inf_us:.2f} μs ({avg_inf_ms:.3f} ms)")
+                    print(f"    Total Path Distance:  {sim_dist_km:.1f} km ({sim_latency_ms:.2f} ms propagation delay)")
+                    print(f"    Avg Inference Speed:  {avg_inf_us:.2f} μs per hop ({avg_inf_ms:.3f} ms)")
                     try:
-                        opt_len = len(nx.shortest_path(nx_graph, src_idx, dst_idx)) - 1
-                        stretch = float(hop_count) / float(opt_len) if opt_len > 0 else 1.0
-                        print(f"    Path Stretch: {stretch:.3f}x optimal shortest path ({hop_count}/{opt_len} hops)")
+                        opt_p = nx.dijkstra_path(nx_graph, src_idx, dst_idx, weight='weight')
+                        opt_len = len(opt_p) - 1
+                        opt_dist_m = sum(nx_graph[u][v]['weight'] for u, v in zip(opt_p[:-1], opt_p[1:]))
+                        opt_dist_km = opt_dist_m / 1000.0
+                        opt_latency_ms = (opt_dist_m / 299792458.0) * 1000.0
+                        hop_stretch = float(hop_count) / float(opt_len) if opt_len > 0 else 1.0
+                        dist_stretch = sim_dist_m / opt_dist_m if opt_dist_m > 0 else 1.0
+
+                        print(f"    Optimal Shortest Path:{opt_len} hops ({opt_dist_km:.1f} km, {opt_latency_ms:.2f} ms)")
+                        print(f"    Hop Count Stretch:    {hop_stretch:.3f}x ({hop_count}/{opt_len} hops)")
+                        print(f"    Path Distance Stretch:{dist_stretch:.3f}x ({sim_dist_km:.1f} km / {opt_dist_km:.1f} km)")
                     except Exception:
                         pass
                     print("*"*75 + "\n")
@@ -373,7 +394,7 @@ class InteractiveRoutingSimulator:
 
                 if export_html:
                     try:
-                        opt_p = nx.shortest_path(nx_graph, src_idx, dst_idx)
+                        opt_p = nx.dijkstra_path(nx_graph, src_idx, dst_idx, weight='weight')
                     except Exception:
                         opt_p = []
                     export_route_html(snap_data, visited, opt_p, idx_to_id, export_html)
@@ -602,12 +623,15 @@ def export_route_html(snap_data, visited_indices, opt_indices, idx_to_id, output
         opt_x = [node_positions[n][0] for n in opt_indices]
         opt_y = [node_positions[n][1] for n in opt_indices]
         opt_z = [node_positions[n][2] for n in opt_indices]
+        opt_dist_m = sum(np.linalg.norm(node_positions[u] - node_positions[v]) for u, v in zip(opt_indices[:-1], opt_indices[1:]))
+        opt_dist_km = opt_dist_m / 1000.0
+        opt_latency_ms = (opt_dist_m / 299792458.0) * 1000.0
         traces.append(go.Scatter3d(
             x=opt_x, y=opt_y, z=opt_z,
             mode='lines+markers',
             line=dict(color='#e91e63', width=5, dash='dash'),
             marker=dict(size=6, color='#e91e63'),
-            name=f'Optimal Path ({len(opt_indices)-1} hops)',
+            name=f'Optimal Path ({len(opt_indices)-1} hops, {opt_dist_km:.1f} km, {opt_latency_ms:.2f} ms)',
             hovertext=[f"Opt Hop {i}: {idx_to_id[n]}" for i, n in enumerate(opt_indices)],
             hoverinfo='text'
         ))
@@ -617,12 +641,15 @@ def export_route_html(snap_data, visited_indices, opt_indices, idx_to_id, output
         sim_x = [node_positions[n][0] for n in visited_indices]
         sim_y = [node_positions[n][1] for n in visited_indices]
         sim_z = [node_positions[n][2] for n in visited_indices]
+        sim_dist_m = sum(np.linalg.norm(node_positions[u] - node_positions[v]) for u, v in zip(visited_indices[:-1], visited_indices[1:]))
+        sim_dist_km = sim_dist_m / 1000.0
+        sim_latency_ms = (sim_dist_m / 299792458.0) * 1000.0
         traces.append(go.Scatter3d(
             x=sim_x, y=sim_y, z=sim_z,
             mode='lines+markers',
             line=dict(color='#00ffcc', width=7),
             marker=dict(size=7, color='#00ffcc'),
-            name=f'Neural IPA Path ({len(visited_indices)-1} hops)',
+            name=f'Neural IPA Path ({len(visited_indices)-1} hops, {sim_dist_km:.1f} km, {sim_latency_ms:.2f} ms)',
             hovertext=[f"Hop {i}: {idx_to_id[n]}" for i, n in enumerate(visited_indices)],
             hoverinfo='text'
         ))
