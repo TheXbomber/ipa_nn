@@ -85,7 +85,8 @@ class InteractiveRoutingSimulator:
             print(f"Fast-load: loaded '{os.path.basename(target_dataset_path)}' ({len(self.dataset)} snapshot(s) from {num_avail_files} available in '{dataset_dir}')")
         else:
             print(f"Loaded dataset file '{os.path.basename(target_dataset_path)}' ({len(self.dataset)} snapshot(s)).")
-        
+        self.model_name = os.path.basename(model_path) if model_path else (os.path.basename(onnx_path) if onnx_path else "Student MLP")
+
         # 2. Load Model (PyTorch or ONNX)
         self.use_onnx = False
         self.pytorch_model = None
@@ -397,7 +398,7 @@ class InteractiveRoutingSimulator:
                         opt_p = nx.dijkstra_path(nx_graph, src_idx, dst_idx, weight='weight')
                     except Exception:
                         opt_p = []
-                    export_route_html(snap_data, visited, opt_p, idx_to_id, export_html)
+                    export_route_html(snap_data, visited, opt_p, idx_to_id, export_html, model_name=self.model_name, snap_idx=snap_idx)
                 break
 
             next_node = neighbors[port_selected]
@@ -414,10 +415,10 @@ class InteractiveRoutingSimulator:
                 print("Exiting interactive simulator.")
                 if export_html:
                     try:
-                        opt_p = nx.shortest_path(nx_graph, src_idx, dst_idx)
+                        opt_p = nx.dijkstra_path(nx_graph, src_idx, dst_idx, weight='weight')
                     except Exception:
                         opt_p = []
-                    export_route_html(snap_data, visited, opt_p, idx_to_id, export_html)
+                    export_route_html(snap_data, visited, opt_p, idx_to_id, export_html, model_name=self.model_name, snap_idx=snap_idx)
                 break
             elif user_cmd == 'a' or user_cmd == 'auto':
                 current_auto = True
@@ -497,7 +498,7 @@ class InteractiveRoutingSimulator:
         print("-" * 75)
 
 
-def export_route_html(snap_data, visited_indices, opt_indices, idx_to_id, output_path="interactive_route.html"):
+def export_route_html(snap_data, visited_indices, opt_indices, idx_to_id, output_path="interactive_route.html", model_name=None, snap_idx=0):
     """Exports interactive Plotly 3D HTML visualization comparing simulated path vs Dijkstra optimal path with Earth texture."""
     import plotly.graph_objects as go
 
@@ -659,10 +660,19 @@ def export_route_html(snap_data, visited_indices, opt_indices, idx_to_id, output
 
     fig = go.Figure(data=traces)
     max_range = 7e6 * 1.5
+
+    model_subtitle = f"Model: <b>{model_name}</b> | " if model_name else ""
+    title_text = (
+        f"IPA Neural Routing Path Visualization: {src_name} → {dst_name}<br>"
+        f"<span style='font-size: 13px; color: #cbd5e1; font-weight: normal;'>"
+        f"{model_subtitle}Snapshot Index: <b>{snap_idx}</b>"
+        f"</span>"
+    )
+
     fig.update_layout(
         title=dict(
-            text=f"IPA Neural Routing Path Visualization: {src_name} → {dst_name}",
-            x=0.5, y=0.95, font=dict(color='white', size=18)
+            text=title_text,
+            x=0.5, y=0.96, font=dict(color='white', size=18), xanchor='center'
         ),
         paper_bgcolor='#0b0f19',
         plot_bgcolor='#0b0f19',
