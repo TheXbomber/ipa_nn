@@ -77,7 +77,14 @@ if __name__ == "__main__":
 
     # 2. Export to ONNX format
     dummy_input = torch.randn(1, auto_in_features, dtype=torch.float32)
-    onnx_filename = args.output_onnx if args.output_onnx is not None else os.path.join(default_onnx_dir, "student_router.onnx")
+    if args.output_onnx is None:
+        onnx_filename = os.path.join(default_onnx_dir, "student_router.onnx")
+    else:
+        out_path = args.output_onnx
+        if not os.path.isabs(out_path) and os.path.dirname(out_path) == "":
+            out_path = os.path.join(default_onnx_dir, out_path)
+        onnx_filename = out_path
+
     os.makedirs(os.path.dirname(os.path.abspath(onnx_filename)), exist_ok=True)
     
     print(f"Exporting PyTorch model to {onnx_filename}...")
@@ -98,7 +105,10 @@ if __name__ == "__main__":
     # 3. Dynamic Quantization (FP32 -> INT8) => Shrinks the model to a quarter of its size
     if ORT_AVAILABLE:
         if args.output_quant is not None:
-            quant_filename = args.output_quant
+            out_q = args.output_quant
+            if not os.path.isabs(out_q) and os.path.dirname(out_q) == "":
+                out_q = os.path.join(default_onnx_dir, out_q)
+            quant_filename = out_q
         else:
             base, ext = os.path.splitext(onnx_filename)
             quant_filename = f"{base}_quant{ext}"

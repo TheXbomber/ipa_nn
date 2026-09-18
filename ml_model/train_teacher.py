@@ -37,7 +37,14 @@ if __name__ == "__main__":
     project_root = os.path.dirname(script_dir)
     default_ckpt_dir = os.path.join(project_root, "checkpoints")
     
-    output_ckpt_path = args.output_model if args.output_model is not None else os.path.join(default_ckpt_dir, "gcn_router_teacher.pt")
+    if args.output_model is None:
+        output_ckpt_path = os.path.join(default_ckpt_dir, "gcn_router_teacher.pt")
+    else:
+        out_path = args.output_model
+        if not os.path.isabs(out_path) and os.path.dirname(out_path) == "":
+            out_path = os.path.join(default_ckpt_dir, out_path)
+        output_ckpt_path = out_path
+
     os.makedirs(os.path.dirname(os.path.abspath(output_ckpt_path)), exist_ok=True)
     data_dir = args.dir
 

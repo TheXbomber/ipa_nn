@@ -129,7 +129,14 @@ if __name__ == "__main__":
         print(f"Error: Teacher checkpoint '{teacher_checkpoint}' not found.")
         sys.exit(1)
 
-    student_ckpt_path = args.output_model if args.output_model is not None else os.path.join(default_ckpt_dir, "student_router.pt")
+    if args.output_model is None:
+        student_ckpt_path = os.path.join(default_ckpt_dir, "student_router.pt")
+    else:
+        out_path = args.output_model
+        if not os.path.isabs(out_path) and os.path.dirname(out_path) == "":
+            out_path = os.path.join(default_ckpt_dir, out_path)
+        student_ckpt_path = out_path
+
     os.makedirs(os.path.dirname(os.path.abspath(student_ckpt_path)), exist_ok=True)
 
     data_dir = args.dir
