@@ -86,6 +86,7 @@ class InteractiveRoutingSimulator:
             print(f"Fast-load: loaded '{os.path.basename(target_dataset_path)}' ({len(self.dataset)} snapshot(s) from {num_avail_files} available in '{dataset_dir}')")
         else:
             print(f"Loaded dataset file '{os.path.basename(target_dataset_path)}' ({len(self.dataset)} snapshot(s)).")
+        self.dataset_name = os.path.basename(os.path.normpath(dataset_dir))
         self.model_name = os.path.basename(model_path) if model_path else (os.path.basename(onnx_path) if onnx_path else "Student MLP")
 
         # 2. Load Model (PyTorch or ONNX)
@@ -141,18 +142,38 @@ class InteractiveRoutingSimulator:
         id_to_idx = {nid: i for i, nid in enumerate(node_ids)}
         idx_to_id = {i: nid for i, nid in enumerate(node_ids)}
 
-        # Build NetworkX graph representation with 3D physical edge distances (meters)
-        nx_graph = nx.Graph()
-        nx_graph.add_nodes_from(range(num_nodes))
+        # Track Dynamic Failures
+        failed_edges_snap = getattr(snap_data, 'failed_edges', [])
+        failed_set = set(frozenset(e) for e in failed_edges_snap)
+
+        # Build full topology graph (including failed ISLs)
+        full_topo_graph = nx.Graph()
+        full_topo_graph.add_nodes_from(range(num_nodes))
         coords_m = snap_data.x[:, :3] * 7e6  # Denormalize XYZ coordinates to meters
+
         for u, v in snap_data.edge_index.t().tolist():
             pu, pv = coords_m[u], coords_m[v]
             dist_m = float(torch.norm(pu - pv).item())
-            nx_graph.add_edge(u, v, weight=dist_m)
+            full_topo_graph.add_edge(u, v, weight=dist_m)
+
+        for edge_pair in failed_set:
+            u, v = list(edge_pair)
+            if 0 <= u < num_nodes and 0 <= v < num_nodes:
+                pu, pv = coords_m[u], coords_m[v]
+                dist_m = float(torch.norm(pu - pv).item())
+                full_topo_graph.add_edge(u, v, weight=dist_m)
+
+        def get_active_graph():
+            active_g = full_topo_graph.copy()
+            for edge_pair in failed_set:
+                u, v = list(edge_pair)
+                if active_g.has_edge(u, v):
+                    active_g.remove_edge(u, v)
+            return active_g
 
         # Identify Ground Station Nodes (type == ground_station / is_sat == 0.0 or ID starts with 'gs_')
         gs_indices = [i for i, nid in enumerate(node_ids) if nid.startswith("gs_") or (hasattr(snap_data, "x") and snap_data.x[i, 3].item() == 0.0)]
-        gs_connected = [g_idx for g_idx in gs_indices if len(list(nx_graph.neighbors(g_idx))) > 0]
+        gs_connected = [g_idx for g_idx in gs_indices if len(list(full_topo_graph.neighbors(g_idx))) > 0]
 
         # Handle Source & Destination Selection (Prioritize Connected Ground Stations)
         if src is None:
@@ -176,10 +197,6 @@ class InteractiveRoutingSimulator:
         src_idx = id_to_idx.get(src, src if isinstance(src, int) else 0)
         dst_idx = id_to_idx.get(dst, dst if isinstance(dst, int) else num_nodes - 1)
 
-        # Track Dynamic Failures
-        failed_edges_snap = getattr(snap_data, 'failed_edges', [])
-        failed_set = set(frozenset(e) for e in failed_edges_snap)
-
         curr = src_idx
         visited = [curr]
         ingress_node = None
@@ -196,8 +213,9 @@ class InteractiveRoutingSimulator:
         print(f"Source Node:      {idx_to_id[src_idx]} (idx: {src_idx})")
         print(f"Destination Node: {idx_to_id[dst_idx]} (idx: {dst_idx})")
         try:
-            opt_path = nx.dijkstra_path(nx_graph, src_idx, dst_idx, weight='weight')
-            opt_dist_km = sum(nx_graph[u][v]['weight'] for u, v in zip(opt_path[:-1], opt_path[1:])) / 1000.0
+            active_g = get_active_graph()
+            opt_path = nx.dijkstra_path(active_g, src_idx, dst_idx, weight='weight')
+            opt_dist_km = sum(active_g[u][v]['weight'] for u, v in zip(opt_path[:-1], opt_path[1:])) / 1000.0
             opt_latency_ms = (opt_dist_km * 1000.0 / 299792458.0) * 1000.0
             print(f"Theoretical Optimal Path (Min Distance): {len(opt_path)-1} hops ({opt_dist_km:.1f} km, {opt_latency_ms:.2f} ms latency)")
             print(f"  Path: {' -> '.join([idx_to_id[n] for n in opt_path])}")
@@ -206,8 +224,8 @@ class InteractiveRoutingSimulator:
         print("="*75 + "\n")
 
         while True:
-            # 1. Determine Neighbors (sorted for string consistency)
-            raw_nbrs = list(nx_graph.neighbors(curr))
+            # 1. Determine Neighbors (sorted for string consistency) from full topology
+            raw_nbrs = list(full_topo_graph.neighbors(curr))
             nbrs_str_sorted = sorted([idx_to_id[nbr] for nbr in raw_nbrs])
             neighbors = [id_to_idx[nid] for nid in nbrs_str_sorted]
 
@@ -293,10 +311,11 @@ class InteractiveRoutingSimulator:
                     masked_logits[idx_nbr] += 10.0
                     mask_reasons[idx_nbr] = "[DIRECT DESTINATION DOWNLINK]"
 
-            # Mark Link Failures
+            # Mark Link Failures & Mask Logits for DOWN links
             for idx_nbr, st in enumerate(if_states[:self.max_degree]):
                 if st == 0:
-                    mask_reasons[idx_nbr] += " [LINK DOWN]"
+                    masked_logits[idx_nbr] = -float('inf')
+                    mask_reasons[idx_nbr] = "[LINK DOWN]"
 
             # Compute Softmax Probabilities on Masked Logits
             probabilities = softmax_np(masked_logits) * 100.0
@@ -347,7 +366,7 @@ class InteractiveRoutingSimulator:
                     avg_inf_ms = avg_inf_us / 1000.0
                     
                     # Compute total physical path distance and latency for Simulated Path
-                    sim_dist_m = sum(nx_graph[u][v]['weight'] for u, v in zip(visited[:-1], visited[1:]))
+                    sim_dist_m = sum(full_topo_graph[u][v]['weight'] for u, v in zip(visited[:-1], visited[1:]))
                     sim_dist_km = sim_dist_m / 1000.0
                     sim_latency_ms = (sim_dist_m / 299792458.0) * 1000.0
 
@@ -356,9 +375,10 @@ class InteractiveRoutingSimulator:
                     print(f"    Total Path Distance:  {sim_dist_km:.1f} km ({sim_latency_ms:.2f} ms propagation delay)")
                     print(f"    Avg Inference Speed:  {avg_inf_us:.2f} μs per hop ({avg_inf_ms:.3f} ms)")
                     try:
-                        opt_p = nx.dijkstra_path(nx_graph, src_idx, dst_idx, weight='weight')
+                        active_g = get_active_graph()
+                        opt_p = nx.dijkstra_path(active_g, src_idx, dst_idx, weight='weight')
                         opt_len = len(opt_p) - 1
-                        opt_dist_m = sum(nx_graph[u][v]['weight'] for u, v in zip(opt_p[:-1], opt_p[1:]))
+                        opt_dist_m = sum(active_g[u][v]['weight'] for u, v in zip(opt_p[:-1], opt_p[1:]))
                         opt_dist_km = opt_dist_m / 1000.0
                         opt_latency_ms = (opt_dist_m / 299792458.0) * 1000.0
                         hop_stretch = float(hop_count) / float(opt_len) if opt_len > 0 else 1.0
@@ -385,10 +405,11 @@ class InteractiveRoutingSimulator:
 
                 if export_html:
                     try:
-                        opt_p = nx.dijkstra_path(nx_graph, src_idx, dst_idx, weight='weight')
+                        active_g = get_active_graph()
+                        opt_p = nx.dijkstra_path(active_g, src_idx, dst_idx, weight='weight')
                     except Exception:
                         opt_p = []
-                    export_route_html(snap_data, visited, opt_p, idx_to_id, export_html, model_name=self.model_name, snap_idx=snap_idx)
+                    export_route_html(snap_data, visited, opt_p, idx_to_id, export_html, model_name=self.model_name, dataset_name=self.dataset_name, snap_idx=snap_idx, failed_edges=failed_set)
                 break
 
             next_node = neighbors[port_selected]
@@ -405,10 +426,11 @@ class InteractiveRoutingSimulator:
                 print("Exiting interactive simulator.")
                 if export_html:
                     try:
-                        opt_p = nx.dijkstra_path(nx_graph, src_idx, dst_idx, weight='weight')
+                        active_g = get_active_graph()
+                        opt_p = nx.dijkstra_path(active_g, src_idx, dst_idx, weight='weight')
                     except Exception:
                         opt_p = []
-                    export_route_html(snap_data, visited, opt_p, idx_to_id, export_html, model_name=self.model_name, snap_idx=snap_idx)
+                    export_route_html(snap_data, visited, opt_p, idx_to_id, export_html, model_name=self.model_name, dataset_name=self.dataset_name, snap_idx=snap_idx, failed_edges=failed_set)
                 break
             elif user_cmd == 'a' or user_cmd == 'auto':
                 current_auto = True
@@ -488,7 +510,7 @@ class InteractiveRoutingSimulator:
         print("-" * 75)
 
 
-def export_route_html(snap_data, visited_indices, opt_indices, idx_to_id, output_path="interactive_route.html", model_name=None, snap_idx=0):
+def export_route_html(snap_data, visited_indices, opt_indices, idx_to_id, output_path="interactive_route.html", model_name=None, dataset_name=None, snap_idx=0, failed_edges=None):
     """Exports interactive Plotly 3D HTML visualization comparing simulated path vs Dijkstra optimal path with Earth texture."""
     import plotly.graph_objects as go
 
@@ -515,6 +537,21 @@ def export_route_html(snap_data, visited_indices, opt_indices, idx_to_id, output
 
     node_positions = (snap_data.x[:, :3] * 7e6).numpy()
     is_gs = (snap_data.x[:, 3] == 0.0).numpy() if snap_data.x.size(1) > 3 else np.array([idx_to_id[i].startswith("gs_") for i in range(len(snap_data.x))])
+
+    # Extract failed edges if present
+    id_to_idx = {nid: i for i, nid in idx_to_id.items()}
+    if failed_edges is None:
+        failed_edges = getattr(snap_data, 'failed_edges', [])
+
+    failed_idx_pairs = set()
+    if failed_edges:
+        for item in failed_edges:
+            if isinstance(item, (set, frozenset, list, tuple)) and len(item) == 2:
+                u, v = list(item)
+                u_idx = id_to_idx.get(u, u) if isinstance(u, str) else u
+                v_idx = id_to_idx.get(v, v) if isinstance(v, str) else v
+                if isinstance(u_idx, int) and isinstance(v_idx, int):
+                    failed_idx_pairs.add(frozenset({u_idx, v_idx}))
 
     traces = []
 
@@ -596,6 +633,8 @@ def export_route_html(snap_data, visited_indices, opt_indices, idx_to_id, output
     edges = snap_data.edge_index.t().tolist()
     edge_x, edge_y, edge_z = [], [], []
     for u_n, v_n in edges:
+        if frozenset({u_n, v_n}) in failed_idx_pairs:
+            continue
         p1, p2 = node_positions[u_n], node_positions[v_n]
         edge_x.extend([p1[0], p2[0], None])
         edge_y.extend([p1[1], p2[1], None])
@@ -609,7 +648,36 @@ def export_route_html(snap_data, visited_indices, opt_indices, idx_to_id, output
         hoverinfo='none'
     ))
 
-    # 5. Dijkstra Optimal Path (Dashed Magenta Line)
+    # 4b. Failed / Broken ISL Links (Red lines with hover details - high frequency dashes)
+    if failed_idx_pairs:
+        failed_x, failed_y, failed_z = [], [], []
+        failed_hover_text = []
+        num_dashes = 25  # Dense high-frequency dashes per broken link
+        for pair in failed_idx_pairs:
+            u_n, v_n = list(pair)
+            if 0 <= u_n < len(node_positions) and 0 <= v_n < len(node_positions):
+                p1, p2 = node_positions[u_n], node_positions[v_n]
+                label = f"BROKEN LINK: {idx_to_id[u_n]} <-> {idx_to_id[v_n]}"
+                for k in range(num_dashes):
+                    t0 = k / num_dashes
+                    t1 = (k + 0.55) / num_dashes
+                    sub1 = p1 + t0 * (p2 - p1)
+                    sub2 = p1 + t1 * (p2 - p1)
+                    failed_x.extend([sub1[0], sub2[0], None])
+                    failed_y.extend([sub1[1], sub2[1], None])
+                    failed_z.extend([sub1[2], sub2[2], None])
+                    failed_hover_text.extend([label, label, None])
+
+        traces.append(go.Scatter3d(
+            x=failed_x, y=failed_y, z=failed_z,
+            mode='lines',
+            line=dict(color='#ff1744', width=4),
+            name=f'Failed Links ({len(failed_idx_pairs)})',
+            hovertext=failed_hover_text,
+            hoverinfo='text'
+        ))
+
+    # 5. Dijkstra Optimal Path (Solid Gold/Yellow Line)
     if opt_indices and len(opt_indices) > 1:
         opt_x = [node_positions[n][0] for n in opt_indices]
         opt_y = [node_positions[n][1] for n in opt_indices]
@@ -620,8 +688,8 @@ def export_route_html(snap_data, visited_indices, opt_indices, idx_to_id, output
         traces.append(go.Scatter3d(
             x=opt_x, y=opt_y, z=opt_z,
             mode='lines+markers',
-            line=dict(color='#e91e63', width=5, dash='dash'),
-            marker=dict(size=6, color='#e91e63'),
+            line=dict(color='#ffd600', width=5),
+            marker=dict(size=6, color='#ffd600'),
             name=f'Optimal Path ({len(opt_indices)-1} hops, {opt_dist_km:.1f} km, {opt_latency_ms:.2f} ms)',
             hovertext=[f"Opt Hop {i}: {idx_to_id[n]}" for i, n in enumerate(opt_indices)],
             hoverinfo='text'
@@ -651,11 +719,12 @@ def export_route_html(snap_data, visited_indices, opt_indices, idx_to_id, output
     fig = go.Figure(data=traces)
     max_range = 7e6 * 1.5
 
+    dataset_subtitle = f"Dataset: <b>{dataset_name}</b> | " if dataset_name else ""
     model_subtitle = f"Model: <b>{model_name}</b> | " if model_name else ""
     title_text = (
         f"IPA Neural Routing Path Visualization: {src_name} → {dst_name}<br>"
         f"<span style='font-size: 13px; color: #cbd5e1; font-weight: normal;'>"
-        f"{model_subtitle}Snapshot Index: <b>{snap_idx}</b>"
+        f"{dataset_subtitle}{model_subtitle}Snapshot Index: <b>{snap_idx}</b>"
         f"</span>"
     )
 

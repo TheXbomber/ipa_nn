@@ -179,6 +179,15 @@ def convert_simulator_data_to_pyg(snap_dict: dict, routing_dict: dict, max_degre
         dst_nodes_tensor = torch.tensor(dst_nodes, dtype=torch.long)
         target_ports_tensor = torch.tensor(target_ports, dtype=torch.long)
 
+    failed_edges_raw = snap_dict.get("failed_edges", [])
+    failed_edges_indices = []
+    for e in failed_edges_raw:
+        if isinstance(e, (list, tuple, set, frozenset)) and len(e) == 2:
+            u_raw, v_raw = list(e)
+            u_idx = node_id_to_idx.get(u_raw, u_raw) if isinstance(u_raw, str) else u_raw
+            v_idx = node_id_to_idx.get(v_raw, v_raw) if isinstance(v_raw, str) else v_raw
+            failed_edges_indices.append([u_idx, v_idx])
+
     return Data(
         x=x,
         edge_index=edge_index,
@@ -187,7 +196,8 @@ def convert_simulator_data_to_pyg(snap_dict: dict, routing_dict: dict, max_degre
         student_x=student_features_tensor,
         y=target_ports_tensor,
         timestep=snap_dict.get("timestep", 0.0),
-        node_ids=list(node_id_to_idx.keys())
+        node_ids=list(node_id_to_idx.keys()),
+        failed_edges=failed_edges_indices
     )
 
 class SatelliteDataset(Dataset):
