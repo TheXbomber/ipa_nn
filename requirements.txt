@@ -1,19 +1,22 @@
-iniconfig==2.3.0
-narwhals==2.23.0
-networkx==3.6.1
-numpy==2.5.1
-packaging==26.2
-pandas==3.0.3
-plotly==6.8.0
-pluggy==1.6.0
-Pygments==2.20.0
-pytest==9.1.1
-python-dateutil==2.9.0.post0
-six==1.17.0
-Pillow
-torch
-torch-geometric
-networkx
-onnx
-onnxruntime
-onnxscript
+# Core Machine Learning & Graph Neural Networks
+torch>=2.0.0
+torch-geometric>=2.5.0
+
+# Graph Theory, Geometry & Data Processing
+networkx>=3.0
+numpy>=1.24.0
+pandas>=2.0.0
+
+# ONNX Export & Inference Runtime
+onnx>=1.15.0
+onnxruntime>=1.17.0
+onnxscript>=0.1.0
+
+# Visualization & Graphics
+plotly>=5.0.0
+pillow>=10.0.0
+
+# Utilities & Progress Tracking
+tqdm>=4.65.0
+requests>=2.31.0
+pytest>=8.0.0
