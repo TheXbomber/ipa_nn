@@ -5,22 +5,24 @@ import argparse
 import torch
 import io
 
-# Ensure project root is in sys.path
+# Ensure project root, ml_model, src, and testing directories are on pythonpath
 script_dir = os.path.dirname(os.path.abspath(__file__))
-project_root = os.path.dirname(script_dir)
-if project_root not in sys.path:
-    sys.path.insert(0, project_root)
-if script_dir not in sys.path:
-    sys.path.insert(0, script_dir)
+ml_model_dir = os.path.dirname(script_dir)
+project_root = os.path.dirname(ml_model_dir)
+src_dir = os.path.join(ml_model_dir, "src")
+
+for p in [project_root, ml_model_dir, src_dir, script_dir]:
+    if p not in sys.path:
+        sys.path.insert(0, p)
 
 try:
     from src.student_model import MLPRouter
     from src.dataset import SatelliteDataset, collate_snapshots
     from verify_routing import verify_dataset_routing
 except ImportError:
-    from ml_model.src.student_model import MLPRouter
-    from ml_model.src.dataset import SatelliteDataset, collate_snapshots
-    from ml_model.verify_routing import verify_dataset_routing
+    from student_model import MLPRouter
+    from dataset import SatelliteDataset, collate_snapshots
+    from verify_routing import verify_dataset_routing
 
 from torch.utils.data import DataLoader
 

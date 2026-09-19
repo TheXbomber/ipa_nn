@@ -10,13 +10,14 @@ import torch.nn.functional as F
 import networkx as nx
 from torch.utils.data import DataLoader
 
-# Ensure project root, satellite_simulator, and ml_model directories are on pythonpath
+# Ensure project root, satellite_simulator, ml_model, and src directories are on pythonpath
 script_dir = os.path.dirname(os.path.abspath(__file__))
 project_root = os.path.dirname(script_dir)
 sat_sim_dir = os.path.join(project_root, "satellite_simulator")
 ml_model_dir = os.path.join(project_root, "ml_model")
+src_dir = os.path.join(ml_model_dir, "src")
 
-for path in [sat_sim_dir, project_root, ml_model_dir, script_dir]:
+for path in [sat_sim_dir, project_root, ml_model_dir, src_dir, script_dir]:
     if path not in sys.path:
         sys.path.insert(0, path)
 

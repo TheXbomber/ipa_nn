@@ -6,10 +6,15 @@ import onnxruntime as ort
 from torch.utils.data import DataLoader
 import sys
 
-# Ensure ml_model directory is on pythonpath for src module imports
+# Ensure project root, ml_model, src, and testing directories are on pythonpath
 script_dir = os.path.dirname(os.path.abspath(__file__))
-if script_dir not in sys.path:
-    sys.path.insert(0, script_dir)
+ml_model_dir = os.path.dirname(script_dir)
+project_root = os.path.dirname(ml_model_dir)
+src_dir = os.path.join(ml_model_dir, "src")
+
+for p in [project_root, ml_model_dir, src_dir, script_dir]:
+    if p not in sys.path:
+        sys.path.insert(0, p)
 
 try:
     from src.dataset import SatelliteDataset, collate_snapshots
