@@ -24,13 +24,16 @@ for path in [sat_sim_dir, project_root, ml_model_dir, src_dir, script_dir]:
 try:
     from ml_model.src.dataset import SatelliteDataset, collate_snapshots
     from ml_model.src.student_model import MLPRouter
+    from ml_model.src.model import GCNRouter
 except ImportError:
     try:
         from src.dataset import SatelliteDataset, collate_snapshots
         from src.student_model import MLPRouter
+        from src.model import GCNRouter
     except ImportError:
         from dataset import SatelliteDataset, collate_snapshots
         from student_model import MLPRouter
+        from model import GCNRouter
 
 try:
     import onnxruntime as ort
@@ -110,17 +113,28 @@ class InteractiveRoutingSimulator:
             else:
                 print("Warning: ONNX Runtime not installed. Falling back to PyTorch model.")
 
+        self.is_gcn = False
         if not self.use_onnx:
             if model_path is None or not os.path.exists(model_path):
-                raise FileNotFoundError(f"Student model checkpoint '{model_path}' not found.")
+                raise FileNotFoundError(f"Model checkpoint '{model_path}' not found.")
 
-            print(f"Loading PyTorch Student model from '{model_path}'...")
+            print(f"Loading PyTorch model from '{model_path}'...")
             state_dict = torch.load(model_path, map_location=self.device)
-            hidden_dim = state_dict["fc1.weight"].shape[0] if "fc1.weight" in state_dict else 64
-            in_features = state_dict["fc1.weight"].shape[1] if "fc1.weight" in state_dict else 33
-            num_ports = state_dict["fc3.weight"].shape[0] if "fc3.weight" in state_dict else 9
-            print(f"Loaded PyTorch Model Checkpoint (auto-detected in_features={in_features}, hidden_dim={hidden_dim}, num_ports={num_ports}).")
-            self.pytorch_model = MLPRouter(in_features=in_features, hidden_dim=hidden_dim, num_ports=num_ports).to(self.device)
+            self.is_gcn = ('conv1.lin.weight' in state_dict) or ('conv1.weight' in state_dict)
+            if self.is_gcn:
+                conv_weight = state_dict['conv1.lin.weight'] if 'conv1.lin.weight' in state_dict else state_dict['conv1.weight']
+                in_features = conv_weight.shape[1]
+                hidden_dim = conv_weight.shape[0]
+                num_ports = state_dict['classifier.3.weight'].shape[0] if 'classifier.3.weight' in state_dict else 9
+                print(f"Loaded PyTorch Teacher GCN Checkpoint (auto-detected in_features={in_features}, hidden_dim={hidden_dim}, num_ports={num_ports}).")
+                self.pytorch_model = GCNRouter(in_features=in_features, hidden_dim=hidden_dim, num_ports=num_ports).to(self.device)
+            else:
+                hidden_dim = state_dict["fc1.weight"].shape[0] if "fc1.weight" in state_dict else 64
+                in_features = state_dict["fc1.weight"].shape[1] if "fc1.weight" in state_dict else 33
+                num_ports = state_dict["fc3.weight"].shape[0] if "fc3.weight" in state_dict else 9
+                print(f"Loaded PyTorch Student MLP Checkpoint (auto-detected in_features={in_features}, hidden_dim={hidden_dim}, num_ports={num_ports}).")
+                self.pytorch_model = MLPRouter(in_features=in_features, hidden_dim=hidden_dim, num_ports=num_ports).to(self.device)
+
             self.pytorch_model.load_state_dict(state_dict)
             self.pytorch_model.eval()
 
@@ -130,9 +144,18 @@ class InteractiveRoutingSimulator:
             dummy_in = np.zeros((1, in_dim), dtype=np.float32)
             self.onnx_session.run([self.onnx_output_name], {self.onnx_input_name: dummy_in})
         elif self.pytorch_model is not None:
-            dummy_in = torch.zeros((1, self.pytorch_model.fc1.in_features), dtype=torch.float32, device=self.device)
-            with torch.no_grad():
-                _ = self.pytorch_model(dummy_in)[0].cpu().numpy()
+            if self.is_gcn:
+                sample_snap = self.dataset[0]
+                dummy_src = torch.tensor([0], device=self.device)
+                dummy_dst = torch.tensor([1], device=self.device)
+                with torch.no_grad():
+                    _ = self.pytorch_model(sample_snap.x.to(self.device), sample_snap.edge_index.to(self.device), dummy_src, dummy_dst)[0].cpu().numpy()
+            else:
+                fc1_module = getattr(self.pytorch_model, 'fc1', None)
+                in_feat = getattr(fc1_module, 'in_features', 33) if fc1_module is not None else 33
+                dummy_in = torch.zeros((1, in_feat), dtype=torch.float32, device=self.device)
+                with torch.no_grad():
+                    _ = self.pytorch_model(dummy_in)[0].cpu().numpy()
             if torch.cuda.is_available():
                 torch.cuda.synchronize()
 
@@ -253,7 +276,8 @@ class InteractiveRoutingSimulator:
             rel_dist = (rel_vec[0]**2 + rel_vec[1]**2 + rel_vec[2]**2) ** 0.5
 
             feat_vector_list = if_states + [ingress_norm] + curr_feat + dst_feat
-            in_feat = getattr(self.pytorch_model.fc1, 'in_features', 33) if hasattr(self, 'pytorch_model') and self.pytorch_model is not None else 33
+            fc1_mod = getattr(self.pytorch_model, 'fc1', None)
+            in_feat = getattr(fc1_mod, 'in_features', 33) if fc1_mod is not None else 33
             if in_feat >= 25:
                 feat_vector_list += rel_vec + [rel_dist]
             if in_feat >= 33:
@@ -285,6 +309,11 @@ class InteractiveRoutingSimulator:
             if self.use_onnx:
                 inputs_np = inp_tensor.numpy().astype(np.float32)
                 raw_logits = self.onnx_session.run([self.onnx_output_name], {self.onnx_input_name: inputs_np})[0][0]
+            elif self.is_gcn:
+                curr_t = torch.tensor([curr], dtype=torch.long, device=self.device)
+                dst_t = torch.tensor([dst_idx], dtype=torch.long, device=self.device)
+                with torch.no_grad():
+                    raw_logits = self.pytorch_model(snap_data.x.to(self.device), snap_data.edge_index.to(self.device), curr_t, dst_t)[0].cpu().numpy()
             else:
                 with torch.no_grad():
                     raw_logits = self.pytorch_model(inp_tensor.to(self.device))[0].cpu().numpy()
