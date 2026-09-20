@@ -75,7 +75,7 @@ def distill_epoch(teacher, student, loader, optimizer, temperature, alpha, devic
     return avg_loss, acc
 
 @torch.no_grad()
-def evaluate_student(teacher, student, loader, device, student_in_features=35):
+def evaluate_student(teacher, student, loader, device, student_in_features=33):
     """
     Evaluates both teacher and student models on the validation set.
     """
@@ -168,7 +168,7 @@ if __name__ == "__main__":
 
     # Determine student input features from dataset / args
     sample_snap = train_dataset[0]
-    avail_features = sample_snap.student_x.shape[1] if hasattr(sample_snap, 'student_x') and sample_snap.student_x.size(0) > 0 else 36
+    avail_features = sample_snap.student_x.shape[1] if hasattr(sample_snap, 'student_x') and sample_snap.student_x.size(0) > 0 else 33
     student_in_features = min(args.in_features, avail_features)
 
     print(f"Initializing Student MLP (in_features={student_in_features}, hidden_dim={args.hidden_dim})...")

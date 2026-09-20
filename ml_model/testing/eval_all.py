@@ -17,19 +17,21 @@ for p in [project_root, ml_model_dir, src_dir, script_dir]:
 
 try:
     from src.student_model import MLPRouter
+    from src.model import GCNRouter
     from src.dataset import SatelliteDataset, collate_snapshots
     from verify_routing import verify_dataset_routing
 except ImportError:
     from student_model import MLPRouter
+    from model import GCNRouter
     from dataset import SatelliteDataset, collate_snapshots
     from verify_routing import verify_dataset_routing
 
 from torch.utils.data import DataLoader
 
 def main():
-    parser = argparse.ArgumentParser(description="Batch Evaluate Multiple Student MLP Models for Hop-by-Hop & End-to-End Routing.")
+    parser = argparse.ArgumentParser(description="Batch Evaluate Multiple Student MLP & Teacher GCN Models for Hop-by-Hop & End-to-End Routing.")
     parser.add_argument("--dir", "-d", type=str, required=True, help="Directory containing dataset topology and routing JSONL files.")
-    parser.add_argument("--models", "-m", type=str, nargs="+", required=True, help="Space-separated paths to Student model checkpoints (.pt).")
+    parser.add_argument("--models", "-m", type=str, nargs="+", required=True, help="Space-separated paths to Student/Teacher model checkpoints (.pt).")
     parser.add_argument("--max-hops", type=int, default=30, help="Maximum TTL/hops for packet walk simulation (default: 30).")
     args = parser.parse_args()
 
@@ -54,10 +56,19 @@ def main():
             continue
         
         state_dict = torch.load(ckpt_path, map_location=device)
-        hidden_dim = state_dict['fc1.weight'].shape[0] if 'fc1.weight' in state_dict else 64
-        in_features = state_dict['fc1.weight'].shape[1] if 'fc1.weight' in state_dict else 33
-        num_ports = state_dict['fc3.weight'].shape[0] if 'fc3.weight' in state_dict else 9
-        model = MLPRouter(in_features=in_features, hidden_dim=hidden_dim, num_ports=num_ports).to(device)
+        is_gcn = ('conv1.lin.weight' in state_dict) or ('conv1.weight' in state_dict)
+        if is_gcn:
+            conv_weight = state_dict['conv1.lin.weight'] if 'conv1.lin.weight' in state_dict else state_dict['conv1.weight']
+            in_features = conv_weight.shape[1]
+            hidden_dim = conv_weight.shape[0]
+            num_ports = state_dict['classifier.3.weight'].shape[0] if 'classifier.3.weight' in state_dict else 9
+            model = GCNRouter(in_features=in_features, hidden_dim=hidden_dim, num_ports=num_ports).to(device)
+        else:
+            hidden_dim = state_dict['fc1.weight'].shape[0] if 'fc1.weight' in state_dict else 64
+            in_features = state_dict['fc1.weight'].shape[1] if 'fc1.weight' in state_dict else 33
+            num_ports = state_dict['fc3.weight'].shape[0] if 'fc3.weight' in state_dict else 9
+            model = MLPRouter(in_features=in_features, hidden_dim=hidden_dim, num_ports=num_ports).to(device)
+
         model.load_state_dict(state_dict)
 
         # Silence stdout of verify_dataset_routing to format clean table row

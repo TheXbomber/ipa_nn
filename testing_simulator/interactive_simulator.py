@@ -117,7 +117,7 @@ class InteractiveRoutingSimulator:
             print(f"Loading PyTorch Student model from '{model_path}'...")
             state_dict = torch.load(model_path, map_location=self.device)
             hidden_dim = state_dict["fc1.weight"].shape[0] if "fc1.weight" in state_dict else 64
-            in_features = state_dict["fc1.weight"].shape[1] if "fc1.weight" in state_dict else 26
+            in_features = state_dict["fc1.weight"].shape[1] if "fc1.weight" in state_dict else 33
             num_ports = state_dict["fc3.weight"].shape[0] if "fc3.weight" in state_dict else 9
             print(f"Loaded PyTorch Model Checkpoint (auto-detected in_features={in_features}, hidden_dim={hidden_dim}, num_ports={num_ports}).")
             self.pytorch_model = MLPRouter(in_features=in_features, hidden_dim=hidden_dim, num_ports=num_ports).to(self.device)
@@ -126,13 +126,15 @@ class InteractiveRoutingSimulator:
 
         # Warmup engine to initialize CUDA/PyTorch graph allocator context
         if self.use_onnx and self.onnx_session is not None:
-            in_dim = self.onnx_session.get_inputs()[0].shape[1] if isinstance(self.onnx_session.get_inputs()[0].shape[1], int) else 35
+            in_dim = self.onnx_session.get_inputs()[0].shape[1] if isinstance(self.onnx_session.get_inputs()[0].shape[1], int) else 33
             dummy_in = np.zeros((1, in_dim), dtype=np.float32)
             self.onnx_session.run([self.onnx_output_name], {self.onnx_input_name: dummy_in})
         elif self.pytorch_model is not None:
             dummy_in = torch.zeros((1, self.pytorch_model.fc1.in_features), dtype=torch.float32, device=self.device)
             with torch.no_grad():
-                _ = self.pytorch_model(dummy_in)
+                _ = self.pytorch_model(dummy_in)[0].cpu().numpy()
+            if torch.cuda.is_available():
+                torch.cuda.synchronize()
 
     def run_interactive_session(self, snap_idx=0, src=None, dst=None, auto_play=False, delay=0.5, export_html=None):
         """Runs the interactive hop-by-hop simulator loop for a selected route."""
@@ -277,6 +279,8 @@ class InteractiveRoutingSimulator:
             inp_tensor = torch.tensor(feat_vector_list, dtype=torch.float32).unsqueeze(0)
 
             # 4. Model Inference & Latency Measurement
+            if not self.use_onnx and self.device.type == 'cuda':
+                torch.cuda.synchronize()
             t_inf_start = time.perf_counter()
             if self.use_onnx:
                 inputs_np = inp_tensor.numpy().astype(np.float32)
@@ -284,6 +288,9 @@ class InteractiveRoutingSimulator:
             else:
                 with torch.no_grad():
                     raw_logits = self.pytorch_model(inp_tensor.to(self.device))[0].cpu().numpy()
+            if not self.use_onnx and self.device.type == 'cuda':
+                torch.cuda.synchronize()
+            t_inf_end = time.perf_counter()
 
             # 5. Apply Data Plane Masking
             masked_logits = raw_logits.copy()
@@ -332,7 +339,6 @@ class InteractiveRoutingSimulator:
                     port_selected = p
                     selection_type = "PRIMARY TOP-1 ROUTE" if p == top1_raw else "RANK-BASED ACTIVE FALLBACK"
                     break
-            t_inf_end = time.perf_counter()
             hop_inf_us = (t_inf_end - t_inf_start) * 1e6
             total_inf_time_us += hop_inf_us
             inf_hops_count += 1

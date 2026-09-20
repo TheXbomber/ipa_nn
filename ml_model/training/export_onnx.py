@@ -46,7 +46,7 @@ if __name__ == "__main__":
         auto_in_features = model_state["fc1.weight"].shape[1]
     else:
         auto_hidden_dim = 128
-        auto_in_features = 36
+        auto_in_features = 33
 
     if "fc3.weight" in model_state:
         auto_num_ports = model_state["fc3.weight"].shape[0]

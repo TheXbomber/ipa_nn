@@ -46,7 +46,7 @@ def test_onnx_model(onnx_path, pytorch_path=None, data_dir="data", max_degree=8)
     if pytorch_path is not None and os.path.exists(pytorch_path):
         state_dict = torch.load(pytorch_path, map_location="cpu")
         hidden_dim = state_dict["fc1.weight"].shape[0] if "fc1.weight" in state_dict else 128
-        in_features = state_dict["fc1.weight"].shape[1] if "fc1.weight" in state_dict else 36
+        in_features = state_dict["fc1.weight"].shape[1] if "fc1.weight" in state_dict else 33
         num_ports = state_dict["fc3.weight"].shape[0] if "fc3.weight" in state_dict else 9
         pytorch_model = MLPRouter(in_features=in_features, hidden_dim=hidden_dim, num_ports=num_ports)
         pytorch_model.load_state_dict(state_dict)
@@ -124,7 +124,7 @@ def test_onnx_model(onnx_path, pytorch_path=None, data_dir="data", max_degree=8)
 
 def run_dummy_test(session, input_name):
     print("--- Single Packet Forwarding Demonstration ---")
-    in_dim = session.get_inputs()[0].shape[1] if isinstance(session.get_inputs()[0].shape[1], int) else 36
+    in_dim = session.get_inputs()[0].shape[1] if isinstance(session.get_inputs()[0].shape[1], int) else 33
     dummy_input = np.random.randn(1, in_dim).astype(np.float32)
 
     output = session.run(None, {input_name: dummy_input})[0][0]

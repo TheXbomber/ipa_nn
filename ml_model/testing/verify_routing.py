@@ -19,9 +19,11 @@ for p in [project_root, ml_model_dir, src_dir, script_dir]:
 
 try:
     from src.student_model import MLPRouter
+    from src.model import GCNRouter
     from src.dataset import SatelliteDataset, collate_snapshots
 except ImportError:
     from student_model import MLPRouter
+    from model import GCNRouter
     from dataset import SatelliteDataset, collate_snapshots
 
 def verify_dataset_routing(model, loader, device, max_hops=30, max_degree=8):
@@ -30,6 +32,7 @@ def verify_dataset_routing(model, loader, device, max_hops=30, max_degree=8):
     walks across the network graph matching Section V (Fig 3 & Fig 4) of Polverini et al.
     """
     model.eval()
+    is_gcn = hasattr(model, 'conv1') or isinstance(model, GCNRouter)
     
     total_samples = 0
     correct_hops = 0
@@ -59,8 +62,12 @@ def verify_dataset_routing(model, loader, device, max_hops=30, max_degree=8):
             data = data.to(device)
             
             # --- 1. Per-Hop Accuracy vs LOCAL Ground Truth ---
-            in_feat = getattr(model.fc1, 'in_features', 35)
-            logits = model(data.student_x[:, :in_feat])
+            if is_gcn:
+                logits = model(data.x, data.edge_index, data.src_idx, data.dst_idx)
+            else:
+                fc1_module = getattr(model, 'fc1', None)
+                in_feat = getattr(fc1_module, 'in_features', 33) if fc1_module is not None else 33
+                logits = model(data.student_x[:, :in_feat])
             preds = logits.argmax(dim=-1)
             
             correct_hops += (preds == data.y).sum().item()
@@ -135,7 +142,8 @@ def verify_dataset_routing(model, loader, device, max_hops=30, max_degree=8):
                     rel_dist = (rel_vec[0]**2 + rel_vec[1]**2 + rel_vec[2]**2) ** 0.5
 
                     feat_vec = if_states + [ingress_norm] + curr_feat + dst_feat
-                    in_feat = getattr(model.fc1, 'in_features', 33)
+                    fc1_module = getattr(model, 'fc1', None)
+                    in_feat = getattr(fc1_module, 'in_features', 33) if fc1_module is not None else 33
                     if in_feat >= 25:
                         feat_vec += rel_vec + [rel_dist]
                     if in_feat >= 33:
@@ -159,10 +167,13 @@ def verify_dataset_routing(model, loader, device, max_hops=30, max_degree=8):
                         feat_vec += cosines
 
                     t0 = time.perf_counter()
-                    inp_vec = torch.tensor(feat_vec, dtype=torch.float32).unsqueeze(0).to(device)
-
-                    # Apply Split-Horizon & 4-Hop Soft Logit Penalty (-3.0) for recent visited nodes
-                    logits = model(inp_vec)[0].clone()
+                    if is_gcn:
+                        curr_t = torch.tensor([curr], dtype=torch.long, device=device)
+                        dst_t = torch.tensor([dst], dtype=torch.long, device=device)
+                        logits = model(data.x, data.edge_index, curr_t, dst_t)[0].clone()
+                    else:
+                        inp_vec = torch.tensor(feat_vec, dtype=torch.float32).unsqueeze(0).to(device)
+                        logits = model(inp_vec)[0].clone()
                     if ingress_port >= 0 and ingress_port < max_degree:
                         logits[ingress_port] = -float('inf')
 
@@ -284,23 +295,24 @@ if __name__ == "__main__":
     _, val_dataset = torch.utils.data.random_split(full_dataset, [train_size, val_size])
     val_loader = DataLoader(val_dataset, batch_size=1, shuffle=False, collate_fn=collate_snapshots)
 
-    # Auto-detect Student MLP hidden_dim & in_features from checkpoint
+    # Auto-detect GCNRouter or Student MLP hidden_dim & in_features from checkpoint
     student_state = torch.load(student_checkpoint, map_location=device)
-    if "fc1.weight" in student_state:
-        auto_in_features = student_state["fc1.weight"].shape[1]
-        auto_hidden_dim = student_state["fc1.weight"].shape[0]
+    is_gcn = ('conv1.lin.weight' in student_state) or ('conv1.weight' in student_state)
+    if is_gcn:
+        conv_weight = student_state['conv1.lin.weight'] if 'conv1.lin.weight' in student_state else student_state['conv1.weight']
+        auto_in_features = conv_weight.shape[1]
+        auto_hidden_dim = conv_weight.shape[0]
+        num_ports = student_state['classifier.3.weight'].shape[0] if 'classifier.3.weight' in student_state else 9
+        model = GCNRouter(in_features=auto_in_features, hidden_dim=auto_hidden_dim, num_ports=num_ports).to(device)
+        print(f"Loaded Teacher GCN checkpoint (auto-detected in_features={auto_in_features}, hidden_dim={auto_hidden_dim}).")
     else:
-        auto_in_features = 26
-        auto_hidden_dim = 64
+        auto_in_features = student_state["fc1.weight"].shape[1] if "fc1.weight" in student_state else 33
+        auto_hidden_dim = student_state["fc1.weight"].shape[0] if "fc1.weight" in student_state else 64
+        num_ports = student_state['fc3.weight'].shape[0] if 'fc3.weight' in student_state else 9
+        model = MLPRouter(in_features=auto_in_features, hidden_dim=auto_hidden_dim, num_ports=num_ports).to(device)
+        print(f"Loaded Student MLP checkpoint (auto-detected in_features={auto_in_features}, hidden_dim={auto_hidden_dim}).")
 
-    print(f"Loaded Student MLP checkpoint (auto-detected in_features={auto_in_features}, hidden_dim={auto_hidden_dim}).")
-    model = MLPRouter(in_features=auto_in_features, hidden_dim=auto_hidden_dim, num_ports=9).to(device)
     model.load_state_dict(student_state)
     model.eval()
-
-    # Warmup model
-    dummy_in = torch.zeros((1, auto_in_features), dtype=torch.float32, device=device)
-    with torch.no_grad():
-        _ = model(dummy_in)
 
     verify_dataset_routing(model, val_loader, device)
