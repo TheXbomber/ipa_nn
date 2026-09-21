@@ -4,7 +4,7 @@ import torch.nn.functional as F
 from torch_geometric.nn import GCNConv
 
 class GCNRouter(nn.Module):
-    def __init__(self, in_features: int = 6, hidden_dim: int = 64, num_ports: int = 9):
+    def __init__(self, in_features: int = 33, hidden_dim: int = 128, num_ports: int = 9):
         """
         GCN Router for Satellite Constellations.
         
@@ -37,17 +37,17 @@ class GCNRouter(nn.Module):
         Returns:
             logits: [B, num_ports] Unnormalized probabilities for each outgoing ISL port.
         """
-        # Step 1: Compute topology-aware node embeddings across the constellation
+        # Compute topology-aware node embeddings across the constellation
         h = F.relu(self.conv1(x, edge_index))
         h = F.relu(self.conv2(h, edge_index))  # [N, hidden_dim]
 
-        # Step 2: Extract embeddings for specific (source, destination) pairs
+        # Extract embeddings for specific (source, destination) pairs
         h_src = h[src_idx]  # [B, hidden_dim]
         h_dst = h[dst_idx]  # [B, hidden_dim]
 
-        # Step 3: Concatenate state representations
+        # Concatenate state representations
         pair_representation = torch.cat([h_src, h_dst], dim=-1)  # [B, hidden_dim * 2]
 
-        # Step 4: Classify optimal outgoing ISL port
+        # Classify optimal outgoing ISL port
         logits = self.classifier(pair_representation)
         return logits

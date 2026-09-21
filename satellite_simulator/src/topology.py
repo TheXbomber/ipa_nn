@@ -42,9 +42,9 @@ class NetworkTopology:
     Constructs and manages the time-varying network graph of satellites and ground stations.
     """
     def __init__(self, constellation: WalkerDeltaConstellation, ground_stations: list[GroundStation] = None,
-                 max_isl_distance: float = 5000000.0,  # 5000 km
+                 max_isl_distance: float = 4500000.0,  # 4500 km
                  min_elevation_deg: float = 10.0,
-                 inter_plane_strategy: str = 'grid',   # 'grid', 'closest', or 'none'
+                 inter_plane_strategy: str = 'closest',   # 'grid', 'closest', or 'none'
                  gsl_strategy: str = 'closest',         # 'closest' or 'all_visible'
                  atmosphere_margin_m: float = 80000.0): # 80 km atmospheric margin
         """

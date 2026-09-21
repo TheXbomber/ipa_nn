@@ -131,7 +131,7 @@ def create_3d_visualization(G: nx.Graph, highlight_path: list[str] = None, title
     """
     fig = go.Figure()
     
-    # 1. Add Earth surface
+    # --- Add Earth surface ---
     ex, ey, ez, tex, colorscale = generate_earth_sphere()
     # Deep blue/gray ocean color scale for a premium dark mode look if texture is not found
     if tex is not None:
@@ -156,9 +156,8 @@ def create_3d_visualization(G: nx.Graph, highlight_path: list[str] = None, title
             lighting=dict(ambient=0.6, diffuse=0.8, roughness=0.9, specular=0.2)
         ))
     
-    # 2. Plot orbits
-    # We can reconstruct orbits from the satellite locations grouped by plane.
-    # To keep it clean, we can trace a circle for each plane.
+    # --- Plot orbits ---
+    # We can reconstruct orbits from the satellite locations grouped by plane. We trace a circle for each plane.
     planes = {}
     for node, data in G.nodes(data=True):
         if data.get('type') == 'satellite':
@@ -169,21 +168,14 @@ def create_3d_visualization(G: nx.Graph, highlight_path: list[str] = None, title
             planes[plane].append(pos)
             
     # For each plane, draw the orbit ring
-    # Rather than just joining points (which might not be ordered), we can use the average radius
-    # and fit a circle, or simply sort satellites in the plane by their angular positions.
-    # Sorting by phase angle (angle in the orbital plane) is standard.
+    # We can sort by phase angle
     for plane_idx, sat_positions in planes.items():
         if len(sat_positions) >= 2:
             # Reconstruct the plane's normal vector to draw a smooth circle
-            # For circular orbits, the positions lie on a plane. We can use the mean position
-            # of the satellites to get the center (which is 0) and the normal vector.
-            # An easy way is: sort satellites in the plane by their angle relative to the first satellite.
             positions_arr = np.array(sat_positions)
             center = np.mean(positions_arr, axis=0) # should be close to 0
             
-            # Project onto the orbit plane using SVD or just sorting by angle in the plane
-            # Let's project satellites onto a local 2D coordinate system in the orbit plane.
-            # Two orthogonal vectors in the plane:
+            # Project onto the orbit plane
             v0 = positions_arr[0] / np.linalg.norm(positions_arr[0])
             normal = np.cross(positions_arr[0], positions_arr[1])
             normal = normal / np.linalg.norm(normal)
@@ -213,9 +205,7 @@ def create_3d_visualization(G: nx.Graph, highlight_path: list[str] = None, title
                 hoverinfo='skip'
             ))
 
-    # 3. Plot Links (Edges)
-    # We will plot intra-plane ISLs, inter-plane ISLs, and GSLs as lines.
-    # Group edges by type to draw them in batches (for performance)
+    # --- Plot Links (Edges) ---
     edge_traces = {
         'intra_isl': {'x': [], 'y': [], 'z': []},
         'inter_isl': {'x': [], 'y': [], 'z': []},
@@ -287,12 +277,12 @@ def create_3d_visualization(G: nx.Graph, highlight_path: list[str] = None, title
             y=highlight_trace['y'],
             z=highlight_trace['z'],
             mode='lines',
-            line=dict(color='#00ffcc', width=5), # Glowing neon green
+            line=dict(color='#00ffcc', width=5), # Neon green
             name='Active Route Path',
             hoverinfo='skip'
         ))
 
-    # 4. Plot nodes (Satellites & Ground Stations)
+    # --- Plot nodes (Satellites & Ground Stations) ---
     sat_positions = []
     sat_text = []
     gs_positions = []
@@ -384,7 +374,7 @@ def create_3d_visualization(G: nx.Graph, highlight_path: list[str] = None, title
             name='Route Node'
         ))
 
-    # 5. Set Layout
+    # --- Set Layout ---
     # Set scene range slightly larger than orbit altitude
     max_range = EARTH_RADIUS * 1.5
     

@@ -10,7 +10,6 @@ import torch.nn.functional as F
 import networkx as nx
 from torch.utils.data import DataLoader
 
-# Ensure project root, satellite_simulator, ml_model, and src directories are on pythonpath
 script_dir = os.path.dirname(os.path.abspath(__file__))
 project_root = os.path.dirname(script_dir)
 sat_sim_dir = os.path.join(project_root, "satellite_simulator")
@@ -61,7 +60,7 @@ class InteractiveRoutingSimulator:
         self.max_degree = max_degree
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         
-        # 1. Resolve dataset path (fast single-file load mode for interactive simulation)
+        # Resolve dataset path (single-file load mode for interactive simulator)
         is_dir_mode = os.path.isdir(dataset_dir)
         target_dataset_path = dataset_dir
         num_avail_files = 1
@@ -92,7 +91,7 @@ class InteractiveRoutingSimulator:
         self.dataset_name = os.path.basename(os.path.normpath(dataset_dir))
         self.model_name = os.path.basename(model_path) if model_path else (os.path.basename(onnx_path) if onnx_path else "Student MLP")
 
-        # 2. Load Model (PyTorch or ONNX)
+        # Load Model (PyTorch or ONNX)
         self.use_onnx = False
         self.pytorch_model = None
         self.onnx_session = None
@@ -138,7 +137,7 @@ class InteractiveRoutingSimulator:
             self.pytorch_model.load_state_dict(state_dict)
             self.pytorch_model.eval()
 
-        # Warmup engine to initialize CUDA/PyTorch graph allocator context
+        # Stuff to initialize CUDA/PyTorch graph allocator context
         if self.use_onnx and self.onnx_session is not None:
             in_dim = self.onnx_session.get_inputs()[0].shape[1] if isinstance(self.onnx_session.get_inputs()[0].shape[1], int) else 33
             dummy_in = np.zeros((1, in_dim), dtype=np.float32)
@@ -171,7 +170,7 @@ class InteractiveRoutingSimulator:
         failed_edges_snap = getattr(snap_data, 'failed_edges', [])
         failed_set = set(frozenset(e) for e in failed_edges_snap)
 
-        # Build full topology graph (including failed ISLs)
+        # Build full topology graph (including failed links)
         full_topo_graph = nx.Graph()
         full_topo_graph.add_nodes_from(range(num_nodes))
         coords_m = snap_data.x[:, :3] * 7e6  # Denormalize XYZ coordinates to meters
@@ -196,7 +195,7 @@ class InteractiveRoutingSimulator:
                     active_g.remove_edge(u, v)
             return active_g
 
-        # Identify Ground Station Nodes (type == ground_station / is_sat == 0.0 or ID starts with 'gs_')
+        # Identify Ground Station Nodes (type == ground_station and is_sat == 0.0 or ID starts with 'gs_')
         gs_indices = [i for i, nid in enumerate(node_ids) if nid.startswith("gs_") or (hasattr(snap_data, "x") and snap_data.x[i, 3].item() == 0.0)]
         gs_connected = [g_idx for g_idx in gs_indices if len(list(full_topo_graph.neighbors(g_idx))) > 0]
 
@@ -249,12 +248,12 @@ class InteractiveRoutingSimulator:
         print("="*75 + "\n")
 
         while True:
-            # 1. Determine Neighbors (sorted for string consistency) from full topology
+            # Determine Neighbors from full topology
             raw_nbrs = list(full_topo_graph.neighbors(curr))
             nbrs_str_sorted = sorted([idx_to_id[nbr] for nbr in raw_nbrs])
             neighbors = [id_to_idx[nid] for nid in nbrs_str_sorted]
 
-            # 2. Extract Interface States
+            # Extract Interface States
             if_states = []
             for nbr in neighbors[:self.max_degree]:
                 if frozenset({curr, nbr}) in failed_set:
@@ -264,7 +263,7 @@ class InteractiveRoutingSimulator:
             if len(if_states) < self.max_degree:
                 if_states += [0] * (self.max_degree - len(if_states))
 
-            # 3. Compute Ingress Port and Normalized Features
+            # Compute Ingress Port and Normalized Features
             ingress_port = neighbors.index(ingress_node) if (ingress_node is not None and ingress_node in neighbors) else -1
             ingress_norm = float(ingress_port + 1) / float(self.max_degree + 1)
 
@@ -302,7 +301,7 @@ class InteractiveRoutingSimulator:
 
             inp_tensor = torch.tensor(feat_vector_list, dtype=torch.float32).unsqueeze(0)
 
-            # 4. Model Inference & Latency Measurement
+            # Model Inference & Latency Measurement
             if not self.use_onnx and self.device.type == 'cuda':
                 torch.cuda.synchronize()
             t_inf_start = time.perf_counter()
@@ -321,7 +320,7 @@ class InteractiveRoutingSimulator:
                 torch.cuda.synchronize()
             t_inf_end = time.perf_counter()
 
-            # 5. Apply Data Plane Masking
+            # Apply Data Plane Masking
             masked_logits = raw_logits.copy()
             mask_reasons = [""] * 9
 
@@ -549,7 +548,6 @@ def export_route_html(snap_data, visited_indices, opt_indices, idx_to_id, output
     """Exports interactive Plotly 3D HTML visualization comparing simulated path vs Dijkstra optimal path with Earth texture."""
     import plotly.graph_objects as go
 
-    # Ensure output is organized inside dedicated html_visualizations directory
     script_dir = os.path.dirname(os.path.abspath(__file__))
     project_root = os.path.dirname(script_dir)
     default_out_dir = os.path.join(project_root, "html_visualizations")
@@ -559,7 +557,6 @@ def export_route_html(snap_data, visited_indices, opt_indices, idx_to_id, output
 
     os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
 
-    # Try importing simulator visualization helpers
     try:
         try:
             from src.visualization import generate_earth_sphere, generate_3d_spheres
@@ -590,7 +587,7 @@ def export_route_html(snap_data, visited_indices, opt_indices, idx_to_id, output
 
     traces = []
 
-    # 1. Earth 3D Surface with Texture
+    # Earth 3D Surface with Texture
     if x_e is not None and texture is not None:
         traces.append(go.Surface(
             x=x_e, y=y_e, z=z_e,
@@ -622,7 +619,7 @@ def export_route_html(snap_data, visited_indices, opt_indices, idx_to_id, output
     gs_pos = node_positions[is_gs]
     gs_ids = [idx_to_id[i] for i in range(len(snap_data.x)) if is_gs[i]]
 
-    # 2. Satellites (Mesh3d Spheres or Scatter3d)
+    # Satellites
     if len(sat_pos) > 0:
         if generate_3d_spheres is not None:
             sx, sy, sz, si, sj, sk, num_verts = generate_3d_spheres(sat_pos, radius=120000.0, is_satellite=True)
@@ -643,7 +640,7 @@ def export_route_html(snap_data, visited_indices, opt_indices, idx_to_id, output
                 name='Satellites', text=sat_ids, hoverinfo='text'
             ))
 
-    # 3. Ground Stations (Mesh3d Spheres or Scatter3d)
+    # Ground Stations
     if len(gs_pos) > 0:
         if generate_3d_spheres is not None:
             gx, gy, gz, gi, gj, gk, num_verts = generate_3d_spheres(gs_pos, radius=160000.0, is_satellite=False)
@@ -664,7 +661,7 @@ def export_route_html(snap_data, visited_indices, opt_indices, idx_to_id, output
                 text=gs_ids, textposition="top center", name='Ground Stations', hoverinfo='text'
             ))
 
-    # 4. Active ISL Links
+    # Active ISL Links
     edges = snap_data.edge_index.t().tolist()
     edge_x, edge_y, edge_z = [], [], []
     for u_n, v_n in edges:
@@ -683,11 +680,11 @@ def export_route_html(snap_data, visited_indices, opt_indices, idx_to_id, output
         hoverinfo='none'
     ))
 
-    # 4b. Failed / Broken ISL Links (Red lines with hover details - high frequency dashes)
+    # Failed / Broken ISL Links (Red lines with hover details)
     if failed_idx_pairs:
         failed_x, failed_y, failed_z = [], [], []
         failed_hover_text = []
-        num_dashes = 25  # Dense high-frequency dashes per broken link
+        num_dashes = 25     # Frequency of dashes
         for pair in failed_idx_pairs:
             u_n, v_n = list(pair)
             if 0 <= u_n < len(node_positions) and 0 <= v_n < len(node_positions):
@@ -712,7 +709,7 @@ def export_route_html(snap_data, visited_indices, opt_indices, idx_to_id, output
             hoverinfo='text'
         ))
 
-    # 5. Dijkstra Optimal Path (Solid Gold/Yellow Line)
+    # Dijkstra Optimal Path (Solid Yellow Line)
     if opt_indices and len(opt_indices) > 1:
         opt_x = [node_positions[n][0] for n in opt_indices]
         opt_y = [node_positions[n][1] for n in opt_indices]
@@ -730,7 +727,7 @@ def export_route_html(snap_data, visited_indices, opt_indices, idx_to_id, output
             hoverinfo='text'
         ))
 
-    # 6. Neural IPA Simulated Path (Bright Cyan Line)
+    # Neural IPA Simulated Path (Green (cyan) Line)
     if visited_indices and len(visited_indices) > 1:
         sim_x = [node_positions[n][0] for n in visited_indices]
         sim_y = [node_positions[n][1] for n in visited_indices]
@@ -791,13 +788,13 @@ def export_route_html(snap_data, visited_indices, opt_indices, idx_to_id, output
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Interactive Hop-by-Hop IPA Packet Routing Simulator.")
-    parser.add_argument("--model-path", "--model", "-m", type=str, default=None, help="Path to Student PyTorch model checkpoint (.pt).")
+    parser.add_argument("--model-path", "--model", "-m", type=str, required=True, default=None, help="Path to Student PyTorch model checkpoint (.pt).")
     parser.add_argument("--onnx", "-ox", type=str, default=None, help="Path to ONNX model file (.onnx).")
     parser.add_argument("--dir", "-d", type=str, required=True, help="Directory containing dataset files.")
-    parser.add_argument("--src", type=str, default=None, help="Source satellite / node ID or index.")
-    parser.add_argument("--dst", type=str, default=None, help="Destination satellite / node ID or index.")
-    parser.add_argument("--snap-idx", type=int, default=0, help="Snapshot index in dataset to simulate.")
-    parser.add_argument("--max-hops", type=int, default=30, help="Maximum TTL/hops for packet walk.")
+    parser.add_argument("--src", "-s", type=str, default=None, help="Source satellite / node ID or index.")
+    parser.add_argument("--dst", "-d", type=str, default=None, help="Destination satellite / node ID or index.")
+    parser.add_argument("--snap-idx", "-t",  type=int, default=0, help="Snapshot index in dataset to simulate.")
+    parser.add_argument("--max-hops", "--ttl", type=int, default=30, help="Maximum TTL/hops for packet walk.")
     parser.add_argument("--auto", action="store_true", help="Auto-play route walk to completion.")
     parser.add_argument("--delay", type=float, default=0.5, help="Delay in seconds between steps during auto-play.")
     parser.add_argument("--export-html", "--html", type=str, nargs='?', const="interactive_route.html", default=None, help="Export 3D Plotly HTML visualization of the simulated path.")

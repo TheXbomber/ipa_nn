@@ -1,11 +1,9 @@
 import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader
-
 import os
 import sys
 
-# Ensure project root, ml_model, and src directories are on pythonpath
 script_dir = os.path.dirname(os.path.abspath(__file__))
 ml_model_dir = os.path.dirname(script_dir)
 project_root = os.path.dirname(ml_model_dir)
@@ -27,12 +25,12 @@ import argparse
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Train GCN Router Teacher Model.")
-    parser.add_argument("--epochs", type=int, default=100, help="Number of training epochs.")
+    parser.add_argument("--epochs", "-e", type=int, default=100, help="Number of training epochs (default: 100).")
     parser.add_argument("--dir", "-d", type=str, required=True, help="Directory containing dataset files.")
-    parser.add_argument("--lr", type=float, default=1e-3, help="Learning rate.")
-    parser.add_argument("--hidden-dim", type=int, default=128, help="GCN hidden dimension size.")
+    parser.add_argument("--lr", type=float, default=1e-3, help="Learning rate (default: 1e-3).")
+    parser.add_argument("--hidden-dim", type=int, default=128, help="GCN hidden dimension size (default: 128).")
     parser.add_argument("--output-model", "-o", type=str, default=None, help="Output path for trained GCN Teacher model (.pt). Default: checkpoints/gcn_router_teacher.pt")
-    parser.add_argument("--patience", type=int, default=10, help="Number of epochs without validation accuracy improvement before early stopping (0 to disable).")
+    parser.add_argument("--patience", "-p", type=int, default=10, help="Number of epochs without validation accuracy improvement before early stopping (0 to disable, default: 10).")
     args = parser.parse_args()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")

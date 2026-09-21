@@ -1,11 +1,9 @@
-#!/usr/bin/env python3
 import os
 import sys
 import argparse
 import torch
 import io
 
-# Ensure project root, ml_model, src, and testing directories are on pythonpath
 script_dir = os.path.dirname(os.path.abspath(__file__))
 ml_model_dir = os.path.dirname(script_dir)
 project_root = os.path.dirname(ml_model_dir)
@@ -32,7 +30,7 @@ def main():
     parser = argparse.ArgumentParser(description="Batch Evaluate Multiple Student MLP & Teacher GCN Models for Hop-by-Hop & End-to-End Routing.")
     parser.add_argument("--dir", "-d", type=str, required=True, help="Directory containing dataset topology and routing JSONL files.")
     parser.add_argument("--models", "-m", type=str, nargs="+", required=True, help="Space-separated paths to Student/Teacher model checkpoints (.pt).")
-    parser.add_argument("--max-hops", type=int, default=30, help="Maximum TTL/hops for packet walk simulation (default: 30).")
+    parser.add_argument("--max-hops", "--ttl", type=int, default=30, help="Maximum TTL/hops for packet walk simulation (default: 30).")
     args = parser.parse_args()
 
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')

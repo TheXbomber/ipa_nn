@@ -2,7 +2,6 @@ import torch
 import os
 import sys
 
-# Ensure project root, ml_model, and src directories are on pythonpath
 script_dir = os.path.dirname(os.path.abspath(__file__))
 ml_model_dir = os.path.dirname(script_dir)
 project_root = os.path.dirname(ml_model_dir)
@@ -28,7 +27,7 @@ if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description="Export and Quantize Student MLP Model to ONNX.")
     parser.add_argument("--input-model", "-i", type=str, required=True, help="Input path for PyTorch Student model checkpoint (.pt).")
-    parser.add_argument("--output-onnx", "-ox", "--output-model", "-o", type=str, default=None, help="Output path for exported unquantized ONNX model (.onnx). Default: onnx_out/student_router.onnx")
+    parser.add_argument("--output-onnx", "-ox", type=str, default=None, help="Output path for exported unquantized ONNX model (.onnx). Default: onnx_out/student_router.onnx")
     parser.add_argument("--output-quant", "-oq", type=str, default=None, help="Output path for quantized ONNX model (.onnx). Default: onnx_out/student_router_quant.onnx")
     args = parser.parse_args()
 
@@ -78,7 +77,7 @@ if __name__ == "__main__":
     print(f"Total IPA Header Size (6-bit):      {total_header_6bit} bytes ({total_header_6bit/1500*100:.1f}% of 1500B MTU)")
     print("="*60 + "\n")
 
-    # 2. Export to ONNX format
+    # Export to ONNX format
     dummy_input = torch.randn(1, auto_in_features, dtype=torch.float32)
     if args.output_onnx is None:
         onnx_filename = os.path.join(default_onnx_dir, "student_router.onnx")
@@ -105,7 +104,7 @@ if __name__ == "__main__":
     )
     print("ONNX export complete.")
 
-    # 3. Dynamic Quantization (FP32 -> INT8) => Shrinks the model to a quarter of its size
+    # Dynamic Quantization (FP32 -> INT8) => Shrinks the model to a quarter of its size
     if ORT_AVAILABLE:
         if args.output_quant is not None:
             out_q = args.output_quant

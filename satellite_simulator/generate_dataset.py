@@ -10,7 +10,7 @@ from src import (
 
 def load_ground_stations_from_json(json_path: str) -> list[GroundStation]:
     """
-    Loads ground stations from a JSON file containing an array of objects with id, lat, lon.
+    Loads ground stations from a JSON file containing an array of objects with id, lat, lon (if we don't generate them randomly).
     """
     import json
     with open(json_path, "r") as f:
@@ -26,7 +26,7 @@ def load_ground_stations_from_json(json_path: str) -> list[GroundStation]:
 
 def generate_random_ground_stations(num_stations: int) -> list[GroundStation]:
     """
-    Generates a list of GroundStation objects distributed uniformly on the Earth's surface.
+    Generates a list of GroundStation objects distributed uniformly on the Earth's surface (if we don't load them from the JSON file).
     """
     stations = []
     for idx in range(num_stations):
@@ -43,7 +43,7 @@ def generate_random_ground_stations(num_stations: int) -> list[GroundStation]:
 
 def get_random_walker_config():
     """
-    Generates a random valid Walker Delta constellation configuration.
+    Generates a random valid Walker Delta constellation configuration (if we don't use the fixed one).
     """
     # Realistic options for Low Earth Orbit constellations
     planes_options = [4, 5, 6, 8, 10]
@@ -65,17 +65,17 @@ def get_random_walker_config():
 
 def main():
     parser = argparse.ArgumentParser(description="Batch Satellite Constellation Simulator for ML Dataset Generation.")
-    parser.add_argument("--runs", type=int, default=5, help="Number of simulation runs to generate.")
-    parser.add_argument("--dir", type=str, default="data", help="Output directory for training datasets.")
-    parser.add_argument("--duration", type=float, default=600.0, help="Simulation duration per run in seconds.")
-    parser.add_argument("--step", type=float, default=60.0, help="Time step in seconds.")
-    parser.add_argument("--stations", type=int, default=6, help="Number of ground stations to generate per run.")
+    parser.add_argument("--runs", type=int, default=5, help="Number of simulation runs to generate (default: 5).")
+    parser.add_argument("--dir", "-d", type=str, required=True, help="Output directory for training datasets.")
+    parser.add_argument("--duration", type=float, default=600.0, help="Simulation duration per run in seconds (default: 600.0s).")
+    parser.add_argument("--step", type=float, default=60.0, help="Time step in seconds (default: 60.0s).")
+    parser.add_argument("--stations", type=int, default=6, help="Number of ground stations to generate per run (default: 6).")
     parser.add_argument("--stations-file", type=str, default=None, help="Path to JSON file specifying custom ground stations.")
-    parser.add_argument("--max-failures", type=int, default=6, help="Maximum number of simultaneous link failures K.")
+    parser.add_argument("--max-failures", "-k", type=int, default=6, help="Maximum number of simultaneous link failures K (default: 6).")
     parser.add_argument("--max-isl", type=float, default=4500000.0, help="Maximum ISL distance in meters (default: 4500000.0 = 4500km).")
-    parser.add_argument("--inter-plane-strategy", type=str, default="closest", choices=["grid", "closest", "none"], help="Strategy for inter-plane ISLs ('grid', 'closest', or 'none').")
-    parser.add_argument("--seed", type=int, default=42, help="Random seed for reproducibility.")
-    parser.add_argument("--fixed-constellation", action="store_true", default=True, help="Use consistent constellation geometry across runs.")
+    parser.add_argument("--inter-plane-strategy", type=str, default="closest", choices=["grid", "closest", "none"], help="Strategy for inter-plane ISLs ('grid', 'closest', or 'none', default: 'closest').")
+    parser.add_argument("--seed", type=int, default=42, help="Random seed for reproducibility (default: 42).")
+    parser.add_argument("--fixed-constellation", action="store_true", default=True, help="Use fixed constellation geometry (100/10/1 53deg 550km) across runs (default: True).")
     
     args = parser.parse_args()
     

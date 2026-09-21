@@ -6,7 +6,6 @@ import onnxruntime as ort
 from torch.utils.data import DataLoader
 import sys
 
-# Ensure project root, ml_model, src, and testing directories are on pythonpath
 script_dir = os.path.dirname(os.path.abspath(__file__))
 ml_model_dir = os.path.dirname(script_dir)
 project_root = os.path.dirname(ml_model_dir)
@@ -35,13 +34,13 @@ def test_onnx_model(onnx_path, pytorch_path=None, data_dir="data", max_degree=8)
     print(f"Dataset Directory: {os.path.abspath(data_dir)}")
     print("=" * 70)
 
-    # 1. Initialize ONNX Runtime Session
+    # Initialize ONNX Runtime Session
     session = ort.InferenceSession(onnx_path, providers=['CPUExecutionProvider'])
     input_name = session.get_inputs()[0].name
     output_name = session.get_outputs()[0].name
     print(f"ONNX Session initialized successfully! Input: '{input_name}', Output: '{output_name}'")
 
-    # 2. Load PyTorch model checkpoint for parity comparison (if provided)
+    # Load PyTorch model checkpoint for parity comparison (if provided)
     pytorch_model = None
     if pytorch_path is not None and os.path.exists(pytorch_path):
         state_dict = torch.load(pytorch_path, map_location="cpu")
@@ -52,7 +51,7 @@ def test_onnx_model(onnx_path, pytorch_path=None, data_dir="data", max_degree=8)
         pytorch_model.load_state_dict(state_dict)
         pytorch_model.eval()
 
-    # 3. Load Evaluation Dataset
+    # Load Evaluation Dataset
     target_data_path = data_dir
     if os.path.isdir(data_dir):
         import glob
@@ -119,7 +118,7 @@ def test_onnx_model(onnx_path, pytorch_path=None, data_dir="data", max_degree=8)
 
     print("=" * 70 + "\n")
 
-    # 4. Demonstrate single dummy packet execution
+    # Demonstrate single dummy packet execution
     run_dummy_test(session, input_name)
 
 def run_dummy_test(session, input_name):
@@ -140,7 +139,7 @@ def run_dummy_test(session, input_name):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Test exported ONNX IPA router model.")
-    parser.add_argument("--onnx", "-ox", type=str, required=True, help="Path to input ONNX model file (.onnx).")
+    parser.add_argument("--onnx-model", "-ox", type=str, required=True, help="Path to input ONNX model file (.onnx).")
     parser.add_argument("--pytorch-model", "-m", type=str, default=None, help="Path to PyTorch Student model checkpoint (.pt) for parity check.")
     parser.add_argument("--dir", "-d", type=str, required=True, help="Directory containing dataset files.")
     args = parser.parse_args()

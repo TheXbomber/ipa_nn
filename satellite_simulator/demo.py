@@ -11,14 +11,13 @@ from src import (
 
 def main(T=100, P=5, F=2, inc=53.0, alt=550.0, gs_1="London", gs_2="Tokyo"):
     print("=" * 60)
-
+    
     # Define Walker Delta constellation:
     # T satellites
     # P planes
     # F phasing
     # inc degree of inclination
     # alt km of altitude.
-    
     print(f"Initializing Walker Delta Constellation: {inc:g}° {T}/{P}/{F} at {alt} km altitude...")
     constellation = WalkerDeltaConstellation(T=T, P=P, F=F, i_deg=inc, h_km=alt)
     print(f"Total satellites generated: {len(constellation.satellites)}")
@@ -66,7 +65,7 @@ def main(T=100, P=5, F=2, inc=53.0, alt=550.0, gs_1="London", gs_2="Tokyo"):
     }))
     
     # Export dataset for AI training
-    output_dir = './dataset'
+    output_dir = './demo_data'
     print(f"\nExporting dataset to directory '{output_dir}'...")
     simulator.export_dataset(sim_results, output_dir)
     print(f" - Created {os.path.join(output_dir, 'topology_dataset.jsonl')}")

@@ -5,7 +5,6 @@ from torch.utils.data import DataLoader
 import os
 import sys
 
-# Ensure project root, ml_model, and src directories are on pythonpath
 script_dir = os.path.dirname(os.path.abspath(__file__))
 ml_model_dir = os.path.dirname(script_dir)
 project_root = os.path.dirname(ml_model_dir)
@@ -41,15 +40,15 @@ def distill_epoch(teacher, student, loader, optimizer, temperature, alpha, devic
         data = data.to(device)
         optimizer.zero_grad()
         
-        # 1. Get teacher soft predictions
+        # Get teacher soft predictions
         with torch.no_grad():
             teacher_logits = teacher(data.x, data.edge_index, data.src_idx, data.dst_idx)
             
-        # 2. Student forward pass on per-hop IPA features
+        # Student forward pass on per-hop IPA features
         student_x_sliced = data.student_x[:, :student_in_features]
         student_logits = student(student_x_sliced)
         
-        # 3. Compute Distillation Loss (weighted hard loss for class 8 DROP imbalance)
+        # Compute Distillation Loss (weighted hard loss for class 8 DROP imbalance)
         soft_loss = F.kl_div(
             F.log_softmax(student_logits / temperature, dim=-1),
             F.softmax(teacher_logits / temperature, dim=-1),
@@ -58,7 +57,7 @@ def distill_epoch(teacher, student, loader, optimizer, temperature, alpha, devic
         
         hard_loss = F.cross_entropy(student_logits, data.y)
 
-        # We combine the two loss functions so that the model can learn to use backup ports
+        # Combine the two loss functions so that the model can learn to use backup ports
         # when the optimal port is not available (by learning from the teacher's soft predictions)
         loss = alpha * soft_loss + (1 - alpha) * hard_loss
 
@@ -110,16 +109,16 @@ import argparse
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Distill Knowledge from GCN Teacher to Student MLP.")
-    parser.add_argument("--epochs", type=int, default=120, help="Number of distillation epochs.")
+    parser.add_argument("--epochs", "-e", type=int, default=120, help="Number of distillation epochs (default: 120).")
     parser.add_argument("--dir", "-d", type=str, required=True, help="Directory containing dataset files.")
-    parser.add_argument("--lr", type=float, default=1e-3, help="Learning rate for student optimization.")
-    parser.add_argument("--temperature", type=float, default=3.0, help="Distillation soft softmax temperature T.")
-    parser.add_argument("--alpha", type=float, default=0.2, help="Distillation loss weight alpha (soft vs hard).")
-    parser.add_argument("--hidden-dim", type=int, default=128, help="Student MLP hidden dimension size.")
-    parser.add_argument("--in-features", type=int, default=33, choices=[21, 25, 33], help="Number of per-hop input features (21=compact, 25=cartesian, 33=full clean).")
+    parser.add_argument("--lr", type=float, default=1e-3, help="Learning rate for student optimization (default: 1e-3).")
+    parser.add_argument("--temperature", "-t", type=float, default=3.0, help="Distillation soft softmax temperature T (default: 3.0).")
+    parser.add_argument("--alpha", "-a", type=float, default=0.2, help="Distillation loss weight alpha (soft vs hard) (default: 0.2).")
+    parser.add_argument("--hidden-dim", type=int, default=64, help="Student MLP hidden dimension size (default: 64).")
+    parser.add_argument("--in-features", type=int, default=33, choices=[21, 25, 33], help="Number of per-hop input features (21=compact, 25=cartesian, 33=full clean, default: 33).")
     parser.add_argument("--teacher-model", "-i", type=str, required=True, help="Input path for trained GCN Teacher model checkpoint (.pt).")
     parser.add_argument("--output-model", "-o", type=str, default=None, help="Output path for distilled Student MLP model (.pt). Default: checkpoints/student_router.pt")
-    parser.add_argument("--patience", type=int, default=10, help="Number of epochs without validation accuracy improvement before early stopping (0 to disable).")
+    parser.add_argument("--patience", "-p", type=int, default=10, help="Number of epochs without validation accuracy improvement before early stopping (0 to disable, default: 10).")
     args = parser.parse_args()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")

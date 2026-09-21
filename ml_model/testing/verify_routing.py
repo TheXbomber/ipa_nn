@@ -7,7 +7,6 @@ import networkx as nx
 import os
 import sys
 
-# Ensure project root, ml_model, src, and testing directories are on pythonpath
 script_dir = os.path.dirname(os.path.abspath(__file__))
 ml_model_dir = os.path.dirname(script_dir)
 project_root = os.path.dirname(ml_model_dir)
@@ -61,7 +60,7 @@ def verify_dataset_routing(model, loader, device, max_hops=30, max_degree=8):
                 continue
             data = data.to(device)
             
-            # --- 1. Per-Hop Accuracy vs LOCAL Ground Truth ---
+            # --- Per-Hop Accuracy vs LOCAL Ground Truth ---
             if is_gcn:
                 logits = model(data.x, data.edge_index, data.src_idx, data.dst_idx)
             else:
@@ -75,7 +74,7 @@ def verify_dataset_routing(model, loader, device, max_hops=30, max_degree=8):
             drop_predictions += (preds == max_degree).sum().item()
             forward_predictions += (preds < max_degree).sum().item()
 
-            # --- 2. End-to-End IPA Packet Walk Simulation ---
+            # --- End-to-End IPA Packet Walk Simulation ---
             # Reconstruct node features map
             num_nodes = data.x.size(0)
             if num_nodes < 2:
@@ -125,9 +124,9 @@ def verify_dataset_routing(model, loader, device, max_hops=30, max_degree=8):
                     if_states = []
                     for nbr in neighbors[:max_degree]:
                         if frozenset({curr, nbr}) in failed_set_snap:
-                            if_states.append(0)  # Broken link!
+                            if_states.append(0)  # Broken link
                         else:
-                            if_states.append(1)  # Active link!
+                            if_states.append(1)  # Active link
                     if len(if_states) < max_degree:
                         if_states += [0] * (max_degree - len(if_states))
 
@@ -190,7 +189,7 @@ def verify_dataset_routing(model, loader, device, max_hops=30, max_degree=8):
                         elif nbr == dst:
                             logits[idx_nbr] += 10.0
 
-                    # Rank-Based Port Selection (IPA Paper Sec III-C):
+                    # Rank-Based Port Selection:
                     sorted_candidate_ports = torch.argsort(logits, descending=True).tolist()
                     top1_pred = logits.argmax(dim=-1).item()
                     if top1_pred == max_degree:
@@ -275,7 +274,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Verify Hop-by-Hop and End-to-End Routing Accuracy.")
     parser.add_argument("--model", "--model-path", "-m", type=str, required=True, help="Path to Student MLP model checkpoint (.pt).")
     parser.add_argument("--dir", "-d", type=str, required=True, help="Directory containing dataset files.")
-    parser.add_argument("--max-hops", type=int, default=30, help="Maximum TTL/hops for simulation.")
+    parser.add_argument("--max-hops", "--ttl", type=int, default=30, help="Maximum TTL/hops for simulation (default: 30).")
     args = parser.parse_args()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")

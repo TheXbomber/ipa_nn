@@ -58,11 +58,11 @@ def convert_simulator_data_to_pyg(snap_dict: dict, routing_dict: dict, max_degre
     edges_list = snap_dict["edges"]
     local_records = routing_dict.get("local_hop_records", [])
 
-    # 1. Map string node IDs ("sat_0_0", "gs_1") to integer indices 0..N-1
+    # Map string node IDs ("sat_0_0", "gs_1") to integer indices 0..N-1
     node_id_to_idx = {node_id: i for i, node_id in enumerate(nodes_dict.keys())}
     idx_to_node_id = {i: node_id for i, node_id in enumerate(nodes_dict.keys())}
 
-    # 2. Construct Normalized Node Feature Matrix X [N, 6]
+    # Construct Normalized Node Feature Matrix X [N, 6]
     node_features_map = {}
     features = []
     for node_id, attrs in nodes_dict.items():
@@ -76,7 +76,7 @@ def convert_simulator_data_to_pyg(snap_dict: dict, routing_dict: dict, max_degre
         
     x = torch.tensor(features, dtype=torch.float32)
 
-    # 3. Construct edge_index COO tensor & NetworkX graph (excluding failed links)
+    # Construct edge_index COO tensor & NetworkX graph (excluding failed links)
     failed_edges_set = set(frozenset(node_id_to_idx.get(n, n) for n in e) for e in snap_dict.get("failed_edges", []))
     nx_graph = nx.Graph()
     nx_graph.add_nodes_from(node_id_to_idx.values())
@@ -92,7 +92,7 @@ def convert_simulator_data_to_pyg(snap_dict: dict, routing_dict: dict, max_degre
 
     edge_index = torch.tensor([coo_src, coo_dst], dtype=torch.long)
 
-    # 4. Process Hop-by-Hop LOCAL Rerouting Records for ML Training
+    # Process Hop-by-Hop LOCAL Rerouting Records for ML Training
     src_nodes, dst_nodes, target_ports = [], [], []
     student_features_list = []
 

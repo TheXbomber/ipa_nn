@@ -130,7 +130,7 @@ class RoutingSolver:
         ttl_remaining = max_ttl
 
         while curr != target and ttl_remaining > 0:
-            # 1. Determine local neighbors in baseline topology (sorted for deterministic port indexing)
+            # Determine local neighbors in baseline topology
             neighbors = sorted(list(G.neighbors(curr)))
             
             # Map ingress node to ingress port index (-1 if source)
@@ -146,13 +146,13 @@ class RoutingSolver:
                 else:
                     interface_states.append(1)
 
-            # 2. Build reduced graph excluding all failures encountered by packet so far
+            # Build reduced graph excluding all failures encountered by packet so far
             G_reduced = G.copy()
             for u, v in [list(e) for e in encountered_failures]:
                 if G_reduced.has_edge(u, v):
                     G_reduced.remove_edge(u, v)
 
-            # 3. Compute shortest path on G_reduced from curr to target
+            # Compute shortest path on G_reduced from curr to target
             next_node = None
             action = "DROP"
             next_port = len(neighbors) # Port index equal to degree means DROP
