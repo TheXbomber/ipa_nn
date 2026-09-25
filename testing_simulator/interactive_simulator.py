@@ -336,15 +336,12 @@ class InteractiveRoutingSimulator:
                     masked_logits[idx_nbr] -= 10.0 * v_count
                     mask_reasons[idx_nbr] = f"[SOFT DECAY: VISITED ({v_count}x)]"
 
-            # Mask Intermediate Ground Stations & Boost Direct Destination Downlink
+            # Mask Intermediate Ground Stations
             for idx_nbr, nbr in enumerate(neighbors[:self.max_degree]):
                 is_nbr_gs = (snap_data.x[nbr, 3].item() == 0.0) or idx_to_id[nbr].startswith("gs_")
                 if is_nbr_gs and nbr != dst_idx:
                     masked_logits[idx_nbr] = -float('inf')
                     mask_reasons[idx_nbr] = "[MASKED: INTERMEDIATE GROUND STATION]"
-                elif nbr == dst_idx:
-                    masked_logits[idx_nbr] += 10.0
-                    mask_reasons[idx_nbr] = "[DIRECT DESTINATION DOWNLINK]"
 
             # Mark Link Failures & Mask Logits for DOWN links
             for idx_nbr, st in enumerate(if_states[:self.max_degree]):
