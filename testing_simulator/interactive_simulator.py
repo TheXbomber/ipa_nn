@@ -160,7 +160,7 @@ class InteractiveRoutingSimulator:
                 torch.cuda.synchronize()
 
     def _build_match_action_table(self, full_graph, num_nodes, id_to_idx, idx_to_id):
-        """Builds static Dijkstra Match-Action Routing Tables for all satellite nodes targeting any destination."""
+        """Builds static Dijkstra Match-Action Routing Tables for all satellite nodes targeting Ground Station destinations."""
         g = nx.Graph()
         g.add_nodes_from(range(num_nodes))
         for u, v, d in full_graph.edges(data=True):
@@ -174,6 +174,10 @@ class InteractiveRoutingSimulator:
             try:
                 paths = nx.single_source_dijkstra_path(g, source_node, weight='weight')
                 for dst_node, path in paths.items():
+                    # Match-Action tables in satellite networks only store entries for Ground Station destinations
+                    if idx_to_id[dst_node].startswith("sat_"):
+                        continue
+
                     if dst_node not in table:
                         table[dst_node] = {}
                     if len(path) > 1:
@@ -203,6 +207,12 @@ class InteractiveRoutingSimulator:
                 continue
             d_id = idx_to_id[d]
             is_gs = not d_id.startswith("sat_")
+            is_active_target = (d == dst_idx)
+            
+            # Show only Ground Stations (and active target if non-GS)
+            if not is_gs and not is_active_target:
+                continue
+
             node_type = "GroundStation" if is_gs else "Satellite"
             
             t_port = match_action_table.get(d, {}).get(curr, self.max_degree)
@@ -219,10 +229,9 @@ class InteractiveRoutingSimulator:
                 port_str = "N/A"
                 st_str = "N/A"
 
-            is_active_target = (d == dst_idx)
             entries.append((is_gs, is_active_target, d_id, d, node_type, port_str, next_hop, st_str))
 
-        # Sort entries: Active Target first, then GroundStations, then Satellites
+        # Sort entries: Active Target first, then GroundStations
         entries.sort(key=lambda x: (not x[1], not x[0], x[2]))
 
         for is_gs, is_target, d_id, d_idx, n_type, port_str, next_hop, st_str in entries:
@@ -231,7 +240,7 @@ class InteractiveRoutingSimulator:
             print(f"{dest_formatted} {n_type:<15} {port_str:<13} {next_hop:<16} {st_str}{target_flag}")
         
         print("-" * 85)
-        print(f"Total entries: {len(entries)}")
+        print(f"Displaying {len(entries)} Ground Station destination entry/entries (out of {num_nodes-1} total network nodes).")
         print("=" * 85)
         input("\nPress Enter to return to simulator step-through...")
 
@@ -437,6 +446,8 @@ class InteractiveRoutingSimulator:
             sorted_candidate_ports = np.argsort(-masked_logits)
             top1_raw = int(np.argmax(raw_logits))
 
+            table_port = match_action_table.get(dst_idx, {}).get(curr, self.max_degree)
+
             # Mode-aware port selection logic
             use_model = False
             if current_mode in ["full_ipa", "always_model"]:
@@ -444,7 +455,6 @@ class InteractiveRoutingSimulator:
             elif current_mode in ["strict_pif", "sticky_model"] and sticky_model_active:
                 use_model = True
             else:
-                table_port = match_action_table.get(dst_idx, {}).get(curr, self.max_degree)
                 if table_port >= self.max_degree or if_states[table_port] == 0 or table_port == ingress_port:
                     use_model = True
                     if current_mode in ["strict_pif", "sticky_model"]:
@@ -468,7 +478,6 @@ class InteractiveRoutingSimulator:
                 total_inf_time_us += hop_inf_us
                 inf_hops_count += 1
             else:
-                table_port = match_action_table.get(dst_idx, {}).get(curr, self.max_degree)
                 port_selected = table_port
                 selection_type = "MATCH-ACTION TABLE ROUTE"
                 hop_inf_us = 0.0
@@ -548,7 +557,7 @@ class InteractiveRoutingSimulator:
                         opt_p = nx.dijkstra_path(active_g, src_idx, dst_idx, weight='weight')
                     except Exception:
                         opt_p = []
-                    export_route_html(snap_data, visited, opt_p, idx_to_id, export_html, model_name=self.model_name, dataset_name=self.dataset_name, snap_idx=snap_idx, failed_edges=failed_set)
+                    export_route_html(snap_data, visited, opt_p, idx_to_id, export_html, model_name=self.model_name, dataset_name=self.dataset_name, snap_idx=snap_idx, failed_edges=failed_set, routing_mode=current_mode)
                 break
 
             next_node = neighbors[port_selected]
@@ -569,7 +578,7 @@ class InteractiveRoutingSimulator:
                         opt_p = nx.dijkstra_path(active_g, src_idx, dst_idx, weight='weight')
                     except Exception:
                         opt_p = []
-                    export_route_html(snap_data, visited, opt_p, idx_to_id, export_html, model_name=self.model_name, dataset_name=self.dataset_name, snap_idx=snap_idx, failed_edges=failed_set)
+                    export_route_html(snap_data, visited, opt_p, idx_to_id, export_html, model_name=self.model_name, dataset_name=self.dataset_name, snap_idx=snap_idx, failed_edges=failed_set, routing_mode=current_mode)
                 break
             elif user_cmd == 'a' or user_cmd == 'auto':
                 current_auto = True
@@ -580,6 +589,7 @@ class InteractiveRoutingSimulator:
                 print("\nRaw 22-Element Input Feature Vector:")
                 print(np.array(feat_vector_list).round(4))
                 input("\nPress Enter to continue...")
+                continue
             elif user_cmd == 'm' or user_cmd == 'mode':
                 print(f"\nCurrent Routing Mode: {current_mode} (strict active: {sticky_model_active})")
                 print("  1: loose_pif (Table-first forwarding; fallback to NN model on link failure, return to table when UP)")
@@ -643,7 +653,7 @@ class InteractiveRoutingSimulator:
         if table_port is not None:
             if table_port < len(neighbors):
                 nbr_name = idx_to_id[neighbors[table_port]]
-                st = "\033[1;32mUP\033[0m" if if_states[table_port] == 1 else "\033[1;31mDOWN\033[0m"
+                st = "\033[1;32mUP\033[1;34m" if if_states[table_port] == 1 else "\033[1;31mDOWN\033[1;34m"
                 tbl_info = f"Port {table_port} ({nbr_name}) [{st}]"
             elif table_port == max_degree:
                 tbl_info = "Port 8 (EXPLICIT DROP)"
@@ -691,7 +701,75 @@ class InteractiveRoutingSimulator:
         print("-" * 75)
 
 
-def export_route_html(snap_data, visited_indices, opt_indices, idx_to_id, output_path="interactive_route.html", model_name=None, dataset_name=None, snap_idx=0, failed_edges=None):
+def build_3d_arrowheads(positions, indices, color, name_prefix, idx_to_id):
+    """Builds small, solid, filled 3D pyramid arrowheads pointing along hop direction vectors."""
+    import plotly.graph_objects as go
+    mesh_x, mesh_y, mesh_z = [], [], []
+    mesh_i, mesh_j, mesh_k = [], [], []
+    hover_texts = []
+    
+    vert_count = 0
+    for hop_idx in range(len(indices) - 1):
+        u_n, v_n = indices[hop_idx], indices[hop_idx+1]
+        p1, p2 = positions[u_n], positions[v_n]
+        vec = p2 - p1
+        L = float(np.linalg.norm(vec))
+        if L < 1e-3:
+            continue
+        
+        e1 = vec / L
+        r = (p1 + p2) / max(1e-6, float(np.linalg.norm(p1 + p2)))
+        e2 = np.cross(e1, r)
+        e2_norm = float(np.linalg.norm(e2))
+        if e2_norm < 1e-6:
+            e2 = np.array([0.0, 0.0, 1.0])
+        else:
+            e2 = e2 / e2_norm
+        e3 = np.cross(e1, e2)
+        e3 = e3 / max(1e-6, float(np.linalg.norm(e3)))
+            
+        # Solid 3D pyramid arrowhead (65% along segment)
+        tip = p1 + 0.65 * vec
+        w_len = min(0.22 * L, 320000.0)
+        w_width = min(0.10 * L, 140000.0)
+        base = tip - w_len * e1
+        
+        v0 = tip
+        v1 = base + w_width * e2
+        v2 = base - w_width * e2
+        v3 = base + 0.6 * w_width * e3
+        
+        # Add 4 vertices for this 3D pyramid
+        mesh_x.extend([v0[0], v1[0], v2[0], v3[0]])
+        mesh_y.extend([v0[1], v1[1], v2[1], v3[1]])
+        mesh_z.extend([v0[2], v1[2], v2[2], v3[2]])
+        
+        # 4 Triangular faces forming solid 3D pyramid
+        mesh_i.extend([vert_count,     vert_count,     vert_count,     vert_count + 1])
+        mesh_j.extend([vert_count + 1, vert_count + 2, vert_count + 3, vert_count + 3])
+        mesh_k.extend([vert_count + 2, vert_count + 3, vert_count + 1, vert_count + 2])
+        
+        lbl = f"{name_prefix} Direction: Hop {hop_idx} ({idx_to_id[u_n]}) → Hop {hop_idx+1} ({idx_to_id[v_n]})"
+        hover_texts.extend([lbl, lbl, lbl, lbl])
+        
+        vert_count += 4
+
+    if not mesh_x:
+        return None
+
+    return go.Mesh3d(
+        x=mesh_x, y=mesh_y, z=mesh_z,
+        i=mesh_i, j=mesh_j, k=mesh_k,
+        color=color,
+        opacity=1.0,
+        flatshading=True,
+        name=f'{name_prefix} Direction Arrows',
+        text=hover_texts,
+        hoverinfo='text'
+    )
+
+
+def export_route_html(snap_data, visited_indices, opt_indices, idx_to_id, output_path="interactive_route.html", model_name=None, dataset_name=None, snap_idx=0, failed_edges=None, routing_mode=None):
     """Exports interactive Plotly 3D HTML visualization comparing simulated path vs Dijkstra optimal path with Earth texture."""
     import plotly.graph_objects as go
 
@@ -874,6 +952,11 @@ def export_route_html(snap_data, visited_indices, opt_indices, idx_to_id, output
             hoverinfo='text'
         ))
 
+        # Directional Arrow Wings for Optimal Path
+        opt_arrow_trace = build_3d_arrowheads(node_positions, opt_indices, '#ffd600', 'Optimal Path', idx_to_id)
+        if opt_arrow_trace:
+            traces.append(opt_arrow_trace)
+
     # Neural IPA Simulated Path (Green (cyan) Line)
     if visited_indices and len(visited_indices) > 1:
         sim_x = [node_positions[n][0] for n in visited_indices]
@@ -882,15 +965,21 @@ def export_route_html(snap_data, visited_indices, opt_indices, idx_to_id, output
         sim_dist_m = sum(np.linalg.norm(node_positions[u] - node_positions[v]) for u, v in zip(visited_indices[:-1], visited_indices[1:]))
         sim_dist_km = sim_dist_m / 1000.0
         sim_latency_ms = (sim_dist_m / 299792458.0) * 1000.0
+        sim_label = f"Simulated Path ({routing_mode})" if routing_mode else "Neural IPA Path"
         traces.append(go.Scatter3d(
             x=sim_x, y=sim_y, z=sim_z,
             mode='lines+markers',
             line=dict(color='#00ffcc', width=7),
             marker=dict(size=7, color='#00ffcc'),
-            name=f'Neural IPA Path ({len(visited_indices)-1} hops, {sim_dist_km:.1f} km, {sim_latency_ms:.2f} ms)',
+            name=f'{sim_label} ({len(visited_indices)-1} hops, {sim_dist_km:.1f} km, {sim_latency_ms:.2f} ms)',
             hovertext=[f"Hop {i}: {idx_to_id[n]}" for i, n in enumerate(visited_indices)],
             hoverinfo='text'
         ))
+
+        # Directional Arrow Wings for Simulated Path
+        sim_arrow_trace = build_3d_arrowheads(node_positions, visited_indices, '#00ffcc', 'Simulated Path', idx_to_id)
+        if sim_arrow_trace:
+            traces.append(sim_arrow_trace)
 
     src_name = idx_to_id[visited_indices[0]] if visited_indices else "Source"
     dst_name = idx_to_id[visited_indices[-1]] if visited_indices else "Destination"
@@ -900,10 +989,11 @@ def export_route_html(snap_data, visited_indices, opt_indices, idx_to_id, output
 
     dataset_subtitle = f"Dataset: <b>{dataset_name}</b> | " if dataset_name else ""
     model_subtitle = f"Model: <b>{model_name}</b> | " if model_name else ""
+    mode_subtitle = f"Routing Mode: <b>{routing_mode}</b> | " if routing_mode else ""
     title_text = (
         f"IPA Neural Routing Path Visualization: {src_name} → {dst_name}<br>"
         f"<span style='font-size: 13px; color: #cbd5e1; font-weight: normal;'>"
-        f"{dataset_subtitle}{model_subtitle}Snapshot Index: <b>{snap_idx}</b>"
+        f"{dataset_subtitle}{model_subtitle}{mode_subtitle}Snapshot Index: <b>{snap_idx}</b>"
         f"</span>"
     )
 
