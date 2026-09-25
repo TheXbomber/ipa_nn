@@ -188,6 +188,53 @@ class InteractiveRoutingSimulator:
                 pass
         return table
 
+    def _print_routing_table(self, curr, num_nodes, match_action_table, idx_to_id, neighbors, if_states, dst_idx):
+        """Prints formatted Match-Action routing table for the current satellite node."""
+        curr_id = idx_to_id[curr]
+        print("\n" + "=" * 85)
+        print(f" MATCH-ACTION ROUTING TABLE FOR NODE: \033[1;36m{curr_id}\033[0m (idx: {curr})")
+        print("=" * 85)
+        print(f"{'Destination':<18} {'Type':<15} {'Egress Port':<13} {'Next Hop Node':<16} {'Link Status'}")
+        print("-" * 85)
+
+        entries = []
+        for d in range(num_nodes):
+            if d == curr:
+                continue
+            d_id = idx_to_id[d]
+            is_gs = not d_id.startswith("sat_")
+            node_type = "GroundStation" if is_gs else "Satellite"
+            
+            t_port = match_action_table.get(d, {}).get(curr, self.max_degree)
+            if t_port < len(neighbors):
+                next_hop = idx_to_id[neighbors[t_port]]
+                port_str = f"Port {t_port}"
+                st_str = "\033[1;32mUP\033[0m" if if_states[t_port] == 1 else "\033[1;31mDOWN\033[0m"
+            elif t_port == self.max_degree:
+                next_hop = "EXPLICIT DROP"
+                port_str = "Port 8 (Drop)"
+                st_str = "N/A"
+            else:
+                next_hop = "NO ROUTE"
+                port_str = "N/A"
+                st_str = "N/A"
+
+            is_active_target = (d == dst_idx)
+            entries.append((is_gs, is_active_target, d_id, d, node_type, port_str, next_hop, st_str))
+
+        # Sort entries: Active Target first, then GroundStations, then Satellites
+        entries.sort(key=lambda x: (not x[1], not x[0], x[2]))
+
+        for is_gs, is_target, d_id, d_idx, n_type, port_str, next_hop, st_str in entries:
+            target_flag = " \033[1;33m<-- ACTIVE TARGET\033[0m" if is_target else ""
+            dest_formatted = f"\033[1;33m{d_id:<18}\033[0m" if is_target else f"{d_id:<18}"
+            print(f"{dest_formatted} {n_type:<15} {port_str:<13} {next_hop:<16} {st_str}{target_flag}")
+        
+        print("-" * 85)
+        print(f"Total entries: {len(entries)}")
+        print("=" * 85)
+        input("\nPress Enter to return to simulator step-through...")
+
     def run_interactive_session(self, snap_idx=0, src=None, dst=None, auto_play=False, delay=0.5, export_html=None):
         """Runs the interactive hop-by-hop simulator loop for a selected route."""
         snap_data = self.dataset[snap_idx]
@@ -447,7 +494,8 @@ class InteractiveRoutingSimulator:
                 max_degree=self.max_degree,
                 hop_inf_us=hop_inf_us,
                 routing_mode=current_mode,
-                sticky_model_active=sticky_model_active
+                sticky_model_active=sticky_model_active,
+                table_port=table_port
             )
 
             # Check Termination Conditions
@@ -510,7 +558,7 @@ class InteractiveRoutingSimulator:
                 time.sleep(delay)
                 user_cmd = ""
             else:
-                prompt_msg = "\n[Commands: Enter (step) | a (auto) | f (fail port) | m (change mode) | v (input vector) | r (reset) | q (quit)] > "
+                prompt_msg = "\n[Commands: Enter (step) | a (auto) | t (routing table) | f (fail port) | m (change mode) | v (input vector) | r (reset) | q (quit)] > "
                 user_cmd = input(prompt_msg).strip().lower()
 
             if user_cmd == 'q' or user_cmd == 'quit':
@@ -525,6 +573,9 @@ class InteractiveRoutingSimulator:
                 break
             elif user_cmd == 'a' or user_cmd == 'auto':
                 current_auto = True
+            elif user_cmd == 't' or user_cmd == 'table':
+                self._print_routing_table(curr, num_nodes, match_action_table, idx_to_id, neighbors, if_states, dst_idx)
+                continue
             elif user_cmd == 'v' or user_cmd == 'vector':
                 print("\nRaw 22-Element Input Feature Vector:")
                 print(np.array(feat_vector_list).round(4))
@@ -583,13 +634,24 @@ class InteractiveRoutingSimulator:
     def _render_dashboard(self, hop_count, ttl_remaining, curr_node_id, curr_idx, dst_node_id, dst_idx,
                           visited_history, neighbors, idx_to_id, if_states, raw_logits, masked_logits,
                           probabilities, mask_reasons, port_selected, selection_type, max_degree, hop_inf_us=0.0,
-                          routing_mode="loose_pif", sticky_model_active=False):
+                          routing_mode="loose_pif", sticky_model_active=False, table_port=None):
         """Renders formatted ASCII dashboard panel for the current hop."""
         inf_ms = hop_inf_us / 1000.0
         mode_str = f"{routing_mode} (strict active)" if (routing_mode in ["strict_pif", "sticky_model"] and sticky_model_active) else routing_mode
+        
+        tbl_info = "N/A"
+        if table_port is not None:
+            if table_port < len(neighbors):
+                nbr_name = idx_to_id[neighbors[table_port]]
+                st = "\033[1;32mUP\033[0m" if if_states[table_port] == 1 else "\033[1;31mDOWN\033[0m"
+                tbl_info = f"Port {table_port} ({nbr_name}) [{st}]"
+            elif table_port == max_degree:
+                tbl_info = "Port 8 (EXPLICIT DROP)"
+
         print("-" * 75)
         print(f"HOP {hop_count:02d} | Current Node: \033[1;36m{curr_node_id}\033[0m (idx: {curr_idx}) -> Target: \033[1;33m{dst_node_id}\033[0m (idx: {dst_idx})")
-        print(f"Mode: \033[1;34m{mode_str}\033[0m | TTL Remaining: {ttl_remaining}/{self.max_hops} | Latency: \033[1;35m{hop_inf_us:.2f} μs\033[0m ({inf_ms:.3f} ms)")
+        print(f"Mode: \033[1;34m{mode_str}\033[0m | Table Route Target: \033[1;34m{tbl_info}\033[0m")
+        print(f"TTL Remaining: {ttl_remaining}/{self.max_hops} | Latency: \033[1;35m{hop_inf_us:.2f} μs\033[0m ({inf_ms:.3f} ms)")
         print(f"Visited Path:  {' -> '.join(visited_history)}")
         print("-" * 75)
         print(f"{'Port':<6} {'Neighbor Node':<14} {'Link Status':<12} {'Raw Logit':<11} {'Masked Prob':<12} {'Action Status'}")
@@ -609,6 +671,9 @@ class InteractiveRoutingSimulator:
                 elif mask_reasons[p]:
                     status_tag = f"\033[1;31m{mask_reasons[p]}\033[0m"
 
+                if table_port is not None and p == table_port and p != port_selected:
+                    status_tag += " \033[1;34m[TABLE TARGET]\033[0m"
+
                 print(f"Port {p:<1}  {nbr_id:<14} {st_str:<21} {raw_l:<11} {prob_s:<12} {status_tag}")
             else:
                 raw_l = f"{raw_logits[p]:+.3f}"
@@ -620,6 +685,8 @@ class InteractiveRoutingSimulator:
         drop_raw = f"{raw_logits[max_degree]:+.3f}"
         drop_prob = f"{probabilities[max_degree]:5.1f}%"
         drop_tag = "\033[1;31m[SELECTED: EXPLICIT DROP]\033[0m" if port_selected == max_degree else ""
+        if table_port == max_degree and port_selected != max_degree:
+            drop_tag += " \033[1;34m[TABLE TARGET]\033[0m"
         print(f"Port 8  {'EXPLICIT DROP':<14} {'N/A':<21} {drop_raw:<11} {drop_prob:<12} {drop_tag}")
         print("-" * 75)
 
