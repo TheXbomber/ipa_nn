@@ -25,14 +25,14 @@ except ImportError:
     from model import GCNRouter
     from dataset import SatelliteDataset, collate_snapshots
 
-def verify_dataset_routing(model, loader, device, max_hops=30, max_degree=8, routing_mode="return_table"):
+def verify_dataset_routing(model, loader, device, max_hops=30, max_degree=8, routing_mode="loose_pif"):
     """
     Evaluates both dataset hop accuracy and simulates true end-to-end hop-by-hop IPA packet
     walks across the network graph matching Section V (Fig 3 & Fig 4) of Polverini et al.
     Supports 3 routing modes:
-      - 'return_table': Use static Dijkstra table. On link failure, fall back to model, then return to table on next hop if UP.
-      - 'sticky_model': Use static Dijkstra table. On link failure, fall back to model and stick to model for remaining hops.
-      - 'always_model': Always use model for all hops.
+      - 'loose_pif': Use static Dijkstra table. On link failure, fall back to model, then return to table on next hop if UP.
+      - 'strict_pif': Use static Dijkstra table. On link failure, fall back to model and stick to model for remaining hops.
+      - 'full_ipa': Always use model for all hops.
     """
     model.eval()
     is_gcn = hasattr(model, 'conv1') or isinstance(model, GCNRouter)
@@ -177,15 +177,15 @@ def verify_dataset_routing(model, loader, device, max_hops=30, max_degree=8, rou
                     )
 
                     use_model = False
-                    if routing_mode in ['always_model', 'model_only']:
+                    if routing_mode in ['full_ipa', 'always_model', 'model_only']:
                         use_model = True
-                    elif routing_mode in ['sticky_model', 'table_fallback_sticky']:
+                    elif routing_mode in ['strict_pif', 'sticky_model', 'table_fallback_sticky']:
                         if model_active_sticky:
                             use_model = True
                         elif not table_port_valid:
                             use_model = True
                             model_active_sticky = True
-                    elif routing_mode in ['return_table', 'table_fallback_return']:
+                    elif routing_mode in ['loose_pif', 'return_table', 'table_fallback_return']:
                         if not table_port_valid:
                             use_model = True
 
@@ -328,7 +328,7 @@ if __name__ == "__main__":
     parser.add_argument("--model", "--model-path", "-m", type=str, required=True, help="Path to Student MLP model checkpoint (.pt).")
     parser.add_argument("--dir", "--dataset-dir", "-d", type=str, default="data", help="Path to dataset directory.")
     parser.add_argument("--max-hops", "--ttl", type=int, default=30, help="Maximum TTL/hops for packet walk.")
-    parser.add_argument("--routing-mode", "--mode", type=str, default="return_table", choices=["return_table", "sticky_model", "always_model"], help="Routing mode: 'return_table' (table-first, return to table after failure), 'sticky_model' (table-first, stick to model after failure), 'always_model' (always use model).")
+    parser.add_argument("--routing-mode", "--mode", type=str, default="loose_pif", choices=["loose_pif", "strict_pif", "full_ipa"], help="Routing mode: 'loose_pif' (table-first, return to table after failure), 'strict_pif' (table-first, stick to model after failure), 'full_ipa' (always use model).")
     args = parser.parse_args()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")

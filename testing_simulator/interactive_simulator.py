@@ -54,7 +54,7 @@ def softmax_np(x):
 
 
 class InteractiveRoutingSimulator:
-    def __init__(self, dataset_dir, model_path=None, onnx_path=None, max_hops=30, max_degree=8, snap_idx=0, routing_mode="return_table"):
+    def __init__(self, dataset_dir, model_path=None, onnx_path=None, max_hops=30, max_degree=8, snap_idx=0, routing_mode="loose_pif"):
         self.dataset_dir = dataset_dir
         self.max_hops = max_hops
         self.max_degree = max_degree
@@ -392,15 +392,15 @@ class InteractiveRoutingSimulator:
 
             # Mode-aware port selection logic
             use_model = False
-            if current_mode == "always_model":
+            if current_mode in ["full_ipa", "always_model"]:
                 use_model = True
-            elif current_mode == "sticky_model" and sticky_model_active:
+            elif current_mode in ["strict_pif", "sticky_model"] and sticky_model_active:
                 use_model = True
             else:
                 table_port = match_action_table.get(dst_idx, {}).get(curr, self.max_degree)
                 if table_port >= self.max_degree or if_states[table_port] == 0 or table_port == ingress_port:
                     use_model = True
-                    if current_mode == "sticky_model":
+                    if current_mode in ["strict_pif", "sticky_model"]:
                         sticky_model_active = True
 
             hop_inf_us = (t_inf_end - t_inf_start) * 1e6
@@ -411,9 +411,9 @@ class InteractiveRoutingSimulator:
                 for p in sorted_candidate_ports:
                     if p < len(neighbors) and if_states[p] == 1 and masked_logits[p] > -1e8:
                         port_selected = p
-                        if current_mode == "sticky_model" and sticky_model_active:
-                            selection_type = "STICKY MODEL ROUTE"
-                        elif current_mode != "always_model":
+                        if current_mode in ["strict_pif", "sticky_model"] and sticky_model_active:
+                            selection_type = "STRICT PIF ROUTE"
+                        elif current_mode not in ["full_ipa", "always_model"]:
                             selection_type = "TABLE LINK FAILURE -> FALLBACK TO MODEL"
                         else:
                             selection_type = "PRIMARY TOP-1 ROUTE" if p == top1_raw else "RANK-BASED ACTIVE FALLBACK"
@@ -530,23 +530,23 @@ class InteractiveRoutingSimulator:
                 print(np.array(feat_vector_list).round(4))
                 input("\nPress Enter to continue...")
             elif user_cmd == 'm' or user_cmd == 'mode':
-                print(f"\nCurrent Routing Mode: {current_mode} (sticky active: {sticky_model_active})")
-                print("  1: return_table (Table-first forwarding; fallback to NN model on link failure, return to table when UP)")
-                print("  2: sticky_model (Table-first forwarding; fallback to NN model on link failure and STAY on NN model)")
-                print("  3: always_model (Always use NN model inference for all hops)")
+                print(f"\nCurrent Routing Mode: {current_mode} (strict active: {sticky_model_active})")
+                print("  1: loose_pif (Table-first forwarding; fallback to NN model on link failure, return to table when UP)")
+                print("  2: strict_pif (Table-first forwarding; fallback to NN model on link failure and STAY on NN model)")
+                print("  3: full_ipa (Always use NN model inference for all hops)")
                 mode_choice = input("Select mode (1/2/3): ").strip()
                 if mode_choice == '1':
-                    current_mode = "return_table"
+                    current_mode = "loose_pif"
                     sticky_model_active = False
-                    print("-> Switched to mode: return_table")
+                    print("-> Switched to mode: loose_pif")
                 elif mode_choice == '2':
-                    current_mode = "sticky_model"
+                    current_mode = "strict_pif"
                     sticky_model_active = False
-                    print("-> Switched to mode: sticky_model")
+                    print("-> Switched to mode: strict_pif")
                 elif mode_choice == '3':
-                    current_mode = "always_model"
+                    current_mode = "full_ipa"
                     sticky_model_active = False
-                    print("-> Switched to mode: always_model")
+                    print("-> Switched to mode: full_ipa")
                 continue
             elif user_cmd == 'r' or user_cmd == 'reset':
                 curr = src_idx
@@ -583,10 +583,10 @@ class InteractiveRoutingSimulator:
     def _render_dashboard(self, hop_count, ttl_remaining, curr_node_id, curr_idx, dst_node_id, dst_idx,
                           visited_history, neighbors, idx_to_id, if_states, raw_logits, masked_logits,
                           probabilities, mask_reasons, port_selected, selection_type, max_degree, hop_inf_us=0.0,
-                          routing_mode="return_table", sticky_model_active=False):
+                          routing_mode="loose_pif", sticky_model_active=False):
         """Renders formatted ASCII dashboard panel for the current hop."""
         inf_ms = hop_inf_us / 1000.0
-        mode_str = f"{routing_mode} (sticky active)" if (routing_mode == "sticky_model" and sticky_model_active) else routing_mode
+        mode_str = f"{routing_mode} (strict active)" if (routing_mode in ["strict_pif", "sticky_model"] and sticky_model_active) else routing_mode
         print("-" * 75)
         print(f"HOP {hop_count:02d} | Current Node: \033[1;36m{curr_node_id}\033[0m (idx: {curr_idx}) -> Target: \033[1;33m{dst_node_id}\033[0m (idx: {dst_idx})")
         print(f"Mode: \033[1;34m{mode_str}\033[0m | TTL Remaining: {ttl_remaining}/{self.max_hops} | Latency: \033[1;35m{hop_inf_us:.2f} μs\033[0m ({inf_ms:.3f} ms)")
@@ -604,7 +604,8 @@ class InteractiveRoutingSimulator:
                 
                 status_tag = ""
                 if p == port_selected:
-                    status_tag = f"\033[1;32m[SELECTED: {selection_type}]\033[0m"
+                    color = "\033[1;34m" if selection_type == "MATCH-ACTION TABLE ROUTE" else "\033[1;32m"
+                    status_tag = f"{color}[SELECTED: {selection_type}]\033[0m"
                 elif mask_reasons[p]:
                     status_tag = f"\033[1;31m{mask_reasons[p]}\033[0m"
 
@@ -874,7 +875,7 @@ if __name__ == "__main__":
     parser.add_argument("--dst", type=str, default=None, help="Destination satellite / node ID or index.")
     parser.add_argument("--snap-idx", "-t",  type=int, default=0, help="Snapshot index in dataset to simulate.")
     parser.add_argument("--max-hops", "--ttl", type=int, default=30, help="Maximum TTL/hops for packet walk.")
-    parser.add_argument("--routing-mode", "--mode", type=str, choices=["return_table", "sticky_model", "always_model"], default="return_table", help="Routing mode: 'return_table' (default), 'sticky_model', or 'always_model'.")
+    parser.add_argument("--routing-mode", "--mode", type=str, choices=["loose_pif", "strict_pif", "full_ipa"], default="loose_pif", help="Routing mode: 'loose_pif' (default, Proactive to IPA Fallback), 'strict_pif' (sticky fallback to NN model), or 'full_ipa' (always use NN model).")
     parser.add_argument("--auto", action="store_true", help="Auto-play route walk to completion.")
     parser.add_argument("--delay", type=float, default=0.5, help="Delay in seconds between steps during auto-play.")
     parser.add_argument("--export-html", "--html", type=str, nargs='?', const="interactive_route.html", default=None, help="Export 3D Plotly HTML visualization of the simulated path.")
