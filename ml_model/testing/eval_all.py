@@ -31,6 +31,7 @@ def main():
     parser.add_argument("--dir", "-d", type=str, required=True, help="Directory containing dataset topology and routing JSONL files.")
     parser.add_argument("--models", "-m", type=str, nargs="+", required=True, help="Space-separated paths to Student/Teacher model checkpoints (.pt).")
     parser.add_argument("--max-hops", "--ttl", type=int, default=30, help="Maximum TTL/hops for packet walk simulation (default: 30).")
+    parser.add_argument("--routing-mode", "--mode", type=str, default="return_table", choices=["return_table", "sticky_model", "always_model"], help="Routing mode: 'return_table' (table-first, return to table after failure), 'sticky_model' (table-first, stick to model after failure), 'always_model' (always use model).")
     args = parser.parse_args()
 
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
@@ -73,7 +74,7 @@ def main():
         old_stdout = sys.stdout
         sys.stdout = io.StringIO()
         try:
-            verify_dataset_routing(model, loader, device, max_hops=args.max_hops, max_degree=num_ports - 1)
+            verify_dataset_routing(model, loader, device, max_hops=args.max_hops, max_degree=num_ports - 1, routing_mode=args.routing_mode)
             out = sys.stdout.getvalue()
         finally:
             sys.stdout = old_stdout

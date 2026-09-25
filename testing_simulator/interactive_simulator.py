@@ -54,12 +54,13 @@ def softmax_np(x):
 
 
 class InteractiveRoutingSimulator:
-    def __init__(self, dataset_dir, model_path=None, onnx_path=None, max_hops=30, max_degree=8, snap_idx=0):
+    def __init__(self, dataset_dir, model_path=None, onnx_path=None, max_hops=30, max_degree=8, snap_idx=0, routing_mode="return_table"):
         self.dataset_dir = dataset_dir
         self.max_hops = max_hops
         self.max_degree = max_degree
+        self.routing_mode = routing_mode
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        
+
         # Resolve dataset path (single-file load mode for interactive simulator)
         is_dir_mode = os.path.isdir(dataset_dir)
         target_dataset_path = dataset_dir
@@ -158,6 +159,35 @@ class InteractiveRoutingSimulator:
             if torch.cuda.is_available():
                 torch.cuda.synchronize()
 
+    def _build_match_action_table(self, full_graph, num_nodes, id_to_idx, idx_to_id):
+        """Builds static Dijkstra Match-Action Routing Tables for all satellite nodes targeting any destination."""
+        g = nx.Graph()
+        g.add_nodes_from(range(num_nodes))
+        for u, v, d in full_graph.edges(data=True):
+            g.add_edge(u, v, weight=d.get('weight', 1.0))
+        
+        table = {}
+        for source_node in range(num_nodes):
+            raw_nbrs = list(full_graph.neighbors(source_node))
+            nbrs_str_sorted = sorted([idx_to_id[nbr] for nbr in raw_nbrs])
+            neighbors_src = [id_to_idx[nid] for nid in nbrs_str_sorted]
+            try:
+                paths = nx.single_source_dijkstra_path(g, source_node, weight='weight')
+                for dst_node, path in paths.items():
+                    if dst_node not in table:
+                        table[dst_node] = {}
+                    if len(path) > 1:
+                        next_n = path[1]
+                        if next_n in neighbors_src[:self.max_degree]:
+                            table[dst_node][source_node] = neighbors_src.index(next_n)
+                        else:
+                            table[dst_node][source_node] = self.max_degree
+                    else:
+                        table[dst_node][source_node] = self.max_degree
+            except Exception:
+                pass
+        return table
+
     def run_interactive_session(self, snap_idx=0, src=None, dst=None, auto_play=False, delay=0.5, export_html=None):
         """Runs the interactive hop-by-hop simulator loop for a selected route."""
         snap_data = self.dataset[snap_idx]
@@ -221,6 +251,10 @@ class InteractiveRoutingSimulator:
         src_idx = id_to_idx.get(src, src if isinstance(src, int) else 0)
         dst_idx = id_to_idx.get(dst, dst if isinstance(dst, int) else num_nodes - 1)
 
+        match_action_table = self._build_match_action_table(full_topo_graph, num_nodes, id_to_idx, idx_to_id)
+        sticky_model_active = False
+        current_mode = self.routing_mode
+
         curr = src_idx
         visited = [curr]
         ingress_node = None
@@ -233,7 +267,7 @@ class InteractiveRoutingSimulator:
         print("\n" + "="*75)
         print("          IPA INTERACTIVE HOP-BY-HOP ROUTING SIMULATOR")
         print("="*75)
-        print(f"Snapshot Index: {snap_idx} | Total Satellites: {num_nodes}")
+        print(f"Snapshot Index: {snap_idx} | Total Satellites: {num_nodes} | Mode: {current_mode}")
         print(f"Source Node:      {idx_to_id[src_idx]} (idx: {src_idx})")
         print(f"Destination Node: {idx_to_id[dst_idx]} (idx: {dst_idx})")
         try:
@@ -352,21 +386,45 @@ class InteractiveRoutingSimulator:
             # Compute Softmax Probabilities on Masked Logits
             probabilities = softmax_np(masked_logits) * 100.0
 
-            # Rank Ports for Action Selection
+            # Rank Ports for Model Action Selection
             sorted_candidate_ports = np.argsort(-masked_logits)
             top1_raw = int(np.argmax(raw_logits))
 
-            port_selected = self.max_degree
-            selection_type = "EXPLICIT DROP"
+            # Mode-aware port selection logic
+            use_model = False
+            if current_mode == "always_model":
+                use_model = True
+            elif current_mode == "sticky_model" and sticky_model_active:
+                use_model = True
+            else:
+                table_port = match_action_table.get(dst_idx, {}).get(curr, self.max_degree)
+                if table_port >= self.max_degree or if_states[table_port] == 0 or table_port == ingress_port:
+                    use_model = True
+                    if current_mode == "sticky_model":
+                        sticky_model_active = True
 
-            for p in sorted_candidate_ports:
-                if p < len(neighbors) and if_states[p] == 1 and masked_logits[p] > -1e8:
-                    port_selected = p
-                    selection_type = "PRIMARY TOP-1 ROUTE" if p == top1_raw else "RANK-BASED ACTIVE FALLBACK"
-                    break
             hop_inf_us = (t_inf_end - t_inf_start) * 1e6
-            total_inf_time_us += hop_inf_us
-            inf_hops_count += 1
+
+            if use_model:
+                port_selected = self.max_degree
+                selection_type = "EXPLICIT DROP"
+                for p in sorted_candidate_ports:
+                    if p < len(neighbors) and if_states[p] == 1 and masked_logits[p] > -1e8:
+                        port_selected = p
+                        if current_mode == "sticky_model" and sticky_model_active:
+                            selection_type = "STICKY MODEL ROUTE"
+                        elif current_mode != "always_model":
+                            selection_type = "TABLE LINK FAILURE -> FALLBACK TO MODEL"
+                        else:
+                            selection_type = "PRIMARY TOP-1 ROUTE" if p == top1_raw else "RANK-BASED ACTIVE FALLBACK"
+                        break
+                total_inf_time_us += hop_inf_us
+                inf_hops_count += 1
+            else:
+                table_port = match_action_table.get(dst_idx, {}).get(curr, self.max_degree)
+                port_selected = table_port
+                selection_type = "MATCH-ACTION TABLE ROUTE"
+                hop_inf_us = 0.0
 
             # Print Hop Dashboard Panel
             self._render_dashboard(
@@ -387,7 +445,9 @@ class InteractiveRoutingSimulator:
                 port_selected=port_selected,
                 selection_type=selection_type,
                 max_degree=self.max_degree,
-                hop_inf_us=hop_inf_us
+                hop_inf_us=hop_inf_us,
+                routing_mode=current_mode,
+                sticky_model_active=sticky_model_active
             )
 
             # Check Termination Conditions
@@ -450,7 +510,7 @@ class InteractiveRoutingSimulator:
                 time.sleep(delay)
                 user_cmd = ""
             else:
-                prompt_msg = "\n[Commands: Enter (step) | a (auto) | f (fail port) | v (input vector) | r (reset) | q (quit)] > "
+                prompt_msg = "\n[Commands: Enter (step) | a (auto) | f (fail port) | m (change mode) | v (input vector) | r (reset) | q (quit)] > "
                 user_cmd = input(prompt_msg).strip().lower()
 
             if user_cmd == 'q' or user_cmd == 'quit':
@@ -469,6 +529,25 @@ class InteractiveRoutingSimulator:
                 print("\nRaw 22-Element Input Feature Vector:")
                 print(np.array(feat_vector_list).round(4))
                 input("\nPress Enter to continue...")
+            elif user_cmd == 'm' or user_cmd == 'mode':
+                print(f"\nCurrent Routing Mode: {current_mode} (sticky active: {sticky_model_active})")
+                print("  1: return_table (Table-first forwarding; fallback to NN model on link failure, return to table when UP)")
+                print("  2: sticky_model (Table-first forwarding; fallback to NN model on link failure and STAY on NN model)")
+                print("  3: always_model (Always use NN model inference for all hops)")
+                mode_choice = input("Select mode (1/2/3): ").strip()
+                if mode_choice == '1':
+                    current_mode = "return_table"
+                    sticky_model_active = False
+                    print("-> Switched to mode: return_table")
+                elif mode_choice == '2':
+                    current_mode = "sticky_model"
+                    sticky_model_active = False
+                    print("-> Switched to mode: sticky_model")
+                elif mode_choice == '3':
+                    current_mode = "always_model"
+                    sticky_model_active = False
+                    print("-> Switched to mode: always_model")
+                continue
             elif user_cmd == 'r' or user_cmd == 'reset':
                 curr = src_idx
                 visited = [curr]
@@ -476,6 +555,7 @@ class InteractiveRoutingSimulator:
                 ttl_remaining = self.max_hops
                 hop_count = 0
                 current_auto = False
+                sticky_model_active = False
                 print(f"\nReset packet walk to source '{idx_to_id[src_idx]}'.")
                 continue
             elif user_cmd == 'f' or user_cmd == 'fail':
@@ -502,12 +582,14 @@ class InteractiveRoutingSimulator:
 
     def _render_dashboard(self, hop_count, ttl_remaining, curr_node_id, curr_idx, dst_node_id, dst_idx,
                           visited_history, neighbors, idx_to_id, if_states, raw_logits, masked_logits,
-                          probabilities, mask_reasons, port_selected, selection_type, max_degree, hop_inf_us=0.0):
+                          probabilities, mask_reasons, port_selected, selection_type, max_degree, hop_inf_us=0.0,
+                          routing_mode="return_table", sticky_model_active=False):
         """Renders formatted ASCII dashboard panel for the current hop."""
         inf_ms = hop_inf_us / 1000.0
+        mode_str = f"{routing_mode} (sticky active)" if (routing_mode == "sticky_model" and sticky_model_active) else routing_mode
         print("-" * 75)
         print(f"HOP {hop_count:02d} | Current Node: \033[1;36m{curr_node_id}\033[0m (idx: {curr_idx}) -> Target: \033[1;33m{dst_node_id}\033[0m (idx: {dst_idx})")
-        print(f"TTL Remaining: {ttl_remaining}/{self.max_hops} | Inference Latency: \033[1;35m{hop_inf_us:.2f} μs\033[0m ({inf_ms:.3f} ms)")
+        print(f"Mode: \033[1;34m{mode_str}\033[0m | TTL Remaining: {ttl_remaining}/{self.max_hops} | Latency: \033[1;35m{hop_inf_us:.2f} μs\033[0m ({inf_ms:.3f} ms)")
         print(f"Visited Path:  {' -> '.join(visited_history)}")
         print("-" * 75)
         print(f"{'Port':<6} {'Neighbor Node':<14} {'Link Status':<12} {'Raw Logit':<11} {'Masked Prob':<12} {'Action Status'}")
@@ -792,6 +874,7 @@ if __name__ == "__main__":
     parser.add_argument("--dst", type=str, default=None, help="Destination satellite / node ID or index.")
     parser.add_argument("--snap-idx", "-t",  type=int, default=0, help="Snapshot index in dataset to simulate.")
     parser.add_argument("--max-hops", "--ttl", type=int, default=30, help="Maximum TTL/hops for packet walk.")
+    parser.add_argument("--routing-mode", "--mode", type=str, choices=["return_table", "sticky_model", "always_model"], default="return_table", help="Routing mode: 'return_table' (default), 'sticky_model', or 'always_model'.")
     parser.add_argument("--auto", action="store_true", help="Auto-play route walk to completion.")
     parser.add_argument("--delay", type=float, default=0.5, help="Delay in seconds between steps during auto-play.")
     parser.add_argument("--export-html", "--html", type=str, nargs='?', const="interactive_route.html", default=None, help="Export 3D Plotly HTML visualization of the simulated path.")
@@ -802,7 +885,8 @@ if __name__ == "__main__":
         model_path=args.model_path,
         onnx_path=args.onnx,
         max_hops=args.max_hops,
-        snap_idx=args.snap_idx
+        snap_idx=args.snap_idx,
+        routing_mode=args.routing_mode
     )
 
     simulator.run_interactive_session(

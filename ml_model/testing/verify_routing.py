@@ -25,10 +25,14 @@ except ImportError:
     from model import GCNRouter
     from dataset import SatelliteDataset, collate_snapshots
 
-def verify_dataset_routing(model, loader, device, max_hops=30, max_degree=8):
+def verify_dataset_routing(model, loader, device, max_hops=30, max_degree=8, routing_mode="return_table"):
     """
     Evaluates both dataset hop accuracy and simulates true end-to-end hop-by-hop IPA packet
     walks across the network graph matching Section V (Fig 3 & Fig 4) of Polverini et al.
+    Supports 3 routing modes:
+      - 'return_table': Use static Dijkstra table. On link failure, fall back to model, then return to table on next hop if UP.
+      - 'sticky_model': Use static Dijkstra table. On link failure, fall back to model and stick to model for remaining hops.
+      - 'always_model': Always use model for all hops.
     """
     model.eval()
     is_gcn = hasattr(model, 'conv1') or isinstance(model, GCNRouter)
@@ -52,7 +56,7 @@ def verify_dataset_routing(model, loader, device, max_hops=30, max_degree=8):
     total_inf_time_s = 0.0
     total_inf_hops = 0
 
-    print("\nStarting IPA Path & Hop-Level Verification...")
+    print(f"\nStarting IPA Path & Hop-Level Verification (Routing Mode: '{routing_mode}')...")
     
     with torch.no_grad():
         for snap_idx, data in enumerate(loader):
@@ -89,6 +93,37 @@ def verify_dataset_routing(model, loader, device, max_hops=30, max_degree=8):
                 dist_m = float(torch.norm(pu - pv).item())
                 nx_graph.add_edge(u, v, weight=dist_m)
 
+            # Build Dijkstra Match-Action Routing Table for all satellite nodes targeting any destination
+            table_all = {}
+            node_ids = getattr(data, 'node_ids', None)
+            has_node_ids = (node_ids is not None and len(node_ids) == num_nodes)
+            if has_node_ids:
+                idx_to_id = {i: nid for i, nid in enumerate(node_ids)}
+
+            for source_node in range(num_nodes):
+                if has_node_ids:
+                    raw_nbrs = list(nx_graph.neighbors(source_node))
+                    nbrs_str_sorted = sorted([idx_to_id[nbr] for nbr in raw_nbrs])
+                    neighbors_src = [node_ids.index(nid) for nid in nbrs_str_sorted]
+                else:
+                    neighbors_src = sorted(list(nx_graph.neighbors(source_node)))
+
+                try:
+                    paths = nx.single_source_dijkstra_path(nx_graph, source_node, weight='weight')
+                    for target_node, path in paths.items():
+                        if target_node not in table_all:
+                            table_all[target_node] = {}
+                        if len(path) > 1:
+                            next_n = path[1]
+                            if next_n in neighbors_src[:max_degree]:
+                                table_all[target_node][source_node] = neighbors_src.index(next_n)
+                            else:
+                                table_all[target_node][source_node] = max_degree
+                        else:
+                            table_all[target_node][source_node] = max_degree
+                except Exception:
+                    pass
+
             # Extract distinct (src, dst) pairs from student dataset
             src_nodes = data.src_idx.tolist()
             dst_nodes = data.dst_idx.tolist()
@@ -101,6 +136,7 @@ def verify_dataset_routing(model, loader, device, max_hops=30, max_degree=8):
                 ingress_node = None
                 ttl_remaining = max_hops
                 route_done = False
+                model_active_sticky = False
 
                 while not route_done and ttl_remaining > 0:
                     node_ids = getattr(data, 'node_ids', None)
@@ -117,7 +153,6 @@ def verify_dataset_routing(model, loader, device, max_hops=30, max_degree=8):
                         break
 
                     # Construct per-hop input vector on Visited Node curr
-                    # Extract real link failure status for current node's interfaces
                     failed_edges_snap = getattr(data, 'failed_edges', [])
                     failed_set_snap = set(frozenset(e) for e in failed_edges_snap)
 
@@ -133,77 +168,97 @@ def verify_dataset_routing(model, loader, device, max_hops=30, max_degree=8):
                     ingress_port = neighbors.index(ingress_node) if (ingress_node is not None and ingress_node in neighbors) else -1
                     ingress_norm = float(ingress_port + 1) / float(max_degree + 1)
 
-                    curr_feat = data.x[curr].tolist()
-                    dst_feat = data.x[dst].tolist()
+                    # Lookup Match-Action Table Port
+                    table_port = table_all.get(dst, {}).get(curr, max_degree)
+                    table_port_valid = (
+                        table_port < len(neighbors) and
+                        if_states[table_port] == 1 and
+                        table_port != ingress_port
+                    )
 
-                    # Compute relative spatial displacement vector, distance, & geodesic deltas
-                    rel_vec = [dst_feat[0] - curr_feat[0], dst_feat[1] - curr_feat[1], dst_feat[2] - curr_feat[2]]
-                    rel_dist = (rel_vec[0]**2 + rel_vec[1]**2 + rel_vec[2]**2) ** 0.5
+                    use_model = False
+                    if routing_mode in ['always_model', 'model_only']:
+                        use_model = True
+                    elif routing_mode in ['sticky_model', 'table_fallback_sticky']:
+                        if model_active_sticky:
+                            use_model = True
+                        elif not table_port_valid:
+                            use_model = True
+                            model_active_sticky = True
+                    elif routing_mode in ['return_table', 'table_fallback_return']:
+                        if not table_port_valid:
+                            use_model = True
 
-                    feat_vec = if_states + [ingress_norm] + curr_feat + dst_feat
-                    fc1_module = getattr(model, 'fc1', None)
-                    in_feat = getattr(fc1_module, 'in_features', 33) if fc1_module is not None else 33
-                    if in_feat >= 25:
-                        feat_vec += rel_vec + [rel_dist]
-                    if in_feat >= 33:
-                        curr_pos_m = [curr_feat[0] * 7e6, curr_feat[1] * 7e6, curr_feat[2] * 7e6]
-                        dst_pos_m = [dst_feat[0] * 7e6, dst_feat[1] * 7e6, dst_feat[2] * 7e6]
-                        nbr_positions_m = [[data.x[nbr, 0].item() * 7e6, data.x[nbr, 1].item() * 7e6, data.x[nbr, 2].item() * 7e6] for nbr in neighbors[:max_degree]]
-                        
-                        dx, dy, dz = dst_pos_m[0] - curr_pos_m[0], dst_pos_m[1] - curr_pos_m[1], dst_pos_m[2] - curr_pos_m[2]
-                        d_norm = (dx**2 + dy**2 + dz**2)**0.5 + 1e-6
-                        ux_d, uy_d, uz_d = dx / d_norm, dy / d_norm, dz / d_norm
-                        
-                        cosines = []
-                        for p in range(max_degree):
-                            if p < len(nbr_positions_m):
-                                xn, yn, zn = nbr_positions_m[p][0], nbr_positions_m[p][1], nbr_positions_m[p][2]
-                                vx, vy, vz = xn - curr_pos_m[0], yn - curr_pos_m[1], zn - curr_pos_m[2]
-                                v_norm = (vx**2 + vy**2 + vz**2)**0.5 + 1e-6
-                                cosines.append(float((vx * ux_d + vy * uy_d + vz * uz_d) / v_norm))
-                            else:
-                                cosines.append(-1.0)
-                        feat_vec += cosines
-
-                    t0 = time.perf_counter()
-                    if is_gcn:
-                        curr_t = torch.tensor([curr], dtype=torch.long, device=device)
-                        dst_t = torch.tensor([dst], dtype=torch.long, device=device)
-                        logits = model(data.x, data.edge_index, curr_t, dst_t)[0].clone()
+                    if not use_model:
+                        port_pred = table_port
                     else:
-                        inp_vec = torch.tensor(feat_vec, dtype=torch.float32).unsqueeze(0).to(device)
-                        logits = model(inp_vec)[0].clone()
-                    if ingress_port >= 0 and ingress_port < max_degree:
-                        logits[ingress_port] = -float('inf')
+                        curr_feat = data.x[curr].tolist()
+                        dst_feat = data.x[dst].tolist()
 
-                    recent_visited = set(visited[-4:]) if len(visited) >= 4 else set(visited)
-                    for idx_nbr, nbr in enumerate(neighbors[:max_degree]):
-                        if nbr in recent_visited and idx_nbr != ingress_port:
-                            logits[idx_nbr] -= 3.0  # Soft logit decay to discourage cycles
+                        rel_vec = [dst_feat[0] - curr_feat[0], dst_feat[1] - curr_feat[1], dst_feat[2] - curr_feat[2]]
+                        rel_dist = (rel_vec[0]**2 + rel_vec[1]**2 + rel_vec[2]**2) ** 0.5
 
-                    # Mask Intermediate Ground Stations
-                    for idx_nbr, nbr in enumerate(neighbors[:max_degree]):
-                        is_nbr_gs = (data.x[nbr, 3].item() == 0.0) or (hasattr(data, "node_ids") and data.node_ids[nbr].startswith("gs_"))
-                        if is_nbr_gs and nbr != dst:
-                            logits[idx_nbr] = -float('inf')
+                        feat_vec = if_states + [ingress_norm] + curr_feat + dst_feat
+                        fc1_module = getattr(model, 'fc1', None)
+                        in_feat = getattr(fc1_module, 'in_features', 33) if fc1_module is not None else 33
+                        if in_feat >= 25:
+                            feat_vec += rel_vec + [rel_dist]
+                        if in_feat >= 33:
+                            curr_pos_m = [curr_feat[0] * 7e6, curr_feat[1] * 7e6, curr_feat[2] * 7e6]
+                            dst_pos_m = [dst_feat[0] * 7e6, dst_feat[1] * 7e6, dst_feat[2] * 7e6]
+                            nbr_positions_m = [[data.x[nbr, 0].item() * 7e6, data.x[nbr, 1].item() * 7e6, data.x[nbr, 2].item() * 7e6] for nbr in neighbors[:max_degree]]
+                            
+                            dx, dy, dz = dst_pos_m[0] - curr_pos_m[0], dst_pos_m[1] - curr_pos_m[1], dst_pos_m[2] - curr_pos_m[2]
+                            d_norm = (dx**2 + dy**2 + dz**2)**0.5 + 1e-6
+                            ux_d, uy_d, uz_d = dx / d_norm, dy / d_norm, dz / d_norm
+                            
+                            cosines = []
+                            for p in range(max_degree):
+                                if p < len(nbr_positions_m):
+                                    xn, yn, zn = nbr_positions_m[p][0], nbr_positions_m[p][1], nbr_positions_m[p][2]
+                                    vx, vy, vz = xn - curr_pos_m[0], yn - curr_pos_m[1], zn - curr_pos_m[2]
+                                    v_norm = (vx**2 + vy**2 + vz**2)**0.5 + 1e-6
+                                    cosines.append(float((vx * ux_d + vy * uy_d + vz * uz_d) / v_norm))
+                                else:
+                                    cosines.append(-1.0)
+                            feat_vec += cosines
 
-                    # Rank-Based Port Selection:
-                    sorted_candidate_ports = torch.argsort(logits, descending=True).tolist()
-                    top1_pred = logits.argmax(dim=-1).item()
-                    if top1_pred == max_degree:
-                        dropped_routes += 1
-                        route_done = True
-                        break
+                        t0 = time.perf_counter()
+                        if is_gcn:
+                            curr_t = torch.tensor([curr], dtype=torch.long, device=device)
+                            dst_t = torch.tensor([dst], dtype=torch.long, device=device)
+                            logits = model(data.x, data.edge_index, curr_t, dst_t)[0].clone()
+                        else:
+                            inp_vec = torch.tensor(feat_vec, dtype=torch.float32).unsqueeze(0).to(device)
+                            logits = model(inp_vec)[0].clone()
+                        if ingress_port >= 0 and ingress_port < max_degree:
+                            logits[ingress_port] = -float('inf')
 
-                    # Select highest scoring active interface port
-                    port_pred = max_degree
-                    for p in sorted_candidate_ports:
-                        if p < len(neighbors):
-                            port_pred = p
+                        recent_visited = set(visited[-4:]) if len(visited) >= 4 else set(visited)
+                        for idx_nbr, nbr in enumerate(neighbors[:max_degree]):
+                            if nbr in recent_visited and idx_nbr != ingress_port:
+                                logits[idx_nbr] -= 3.0
+
+                        for idx_nbr, nbr in enumerate(neighbors[:max_degree]):
+                            is_nbr_gs = (data.x[nbr, 3].item() == 0.0) or (hasattr(data, "node_ids") and data.node_ids[nbr].startswith("gs_"))
+                            if is_nbr_gs and nbr != dst:
+                                logits[idx_nbr] = -float('inf')
+
+                        sorted_candidate_ports = torch.argsort(logits, descending=True).tolist()
+                        top1_pred = logits.argmax(dim=-1).item()
+                        if top1_pred == max_degree:
+                            dropped_routes += 1
+                            route_done = True
                             break
-                    t1 = time.perf_counter()
-                    total_inf_time_s += (t1 - t0)
-                    total_inf_hops += 1
+
+                        port_pred = max_degree
+                        for p in sorted_candidate_ports:
+                            if p < len(neighbors):
+                                port_pred = p
+                                break
+                        t1 = time.perf_counter()
+                        total_inf_time_s += (t1 - t0)
+                        total_inf_hops += 1
 
                     if port_pred == max_degree:
                         dropped_routes += 1
@@ -271,8 +326,9 @@ if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description="Verify Hop-by-Hop and End-to-End Routing Accuracy.")
     parser.add_argument("--model", "--model-path", "-m", type=str, required=True, help="Path to Student MLP model checkpoint (.pt).")
-    parser.add_argument("--dir", "-d", type=str, required=True, help="Directory containing dataset files.")
-    parser.add_argument("--max-hops", "--ttl", type=int, default=30, help="Maximum TTL/hops for simulation (default: 30).")
+    parser.add_argument("--dir", "--dataset-dir", "-d", type=str, default="data", help="Path to dataset directory.")
+    parser.add_argument("--max-hops", "--ttl", type=int, default=30, help="Maximum TTL/hops for packet walk.")
+    parser.add_argument("--routing-mode", "--mode", type=str, default="return_table", choices=["return_table", "sticky_model", "always_model"], help="Routing mode: 'return_table' (table-first, return to table after failure), 'sticky_model' (table-first, stick to model after failure), 'always_model' (always use model).")
     args = parser.parse_args()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -312,4 +368,4 @@ if __name__ == "__main__":
     model.load_state_dict(student_state)
     model.eval()
 
-    verify_dataset_routing(model, val_loader, device)
+    verify_dataset_routing(model, val_loader, device, max_hops=args.max_hops, routing_mode=args.routing_mode)
