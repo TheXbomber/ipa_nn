@@ -160,29 +160,41 @@ class NetworkTopology:
                             G.add_edge(sat1_id, best_sat2_id, type='inter_isl', weight=min_dist, distance=min_dist)
 
         # Establish Ground-to-Satellite Links (GSLs)
-        for gs in self.ground_stations:
-            gs_pos = gs.get_position_ecef()
-            visible_sats = []
+        sat_ids = [sat.sat_id for sat in self.constellation.satellites]
+        if sat_ids:
+            sat_pos_matrix = np.array([sat_positions[s_id] for s_id in sat_ids])
             
-            for sat in self.constellation.satellites:
-                sat_pos = sat_positions[sat.sat_id]
+            for gs in self.ground_stations:
+                gs_pos = gs.get_position_ecef()
+                gs_norm = np.linalg.norm(gs_pos)
+                if gs_norm == 0:
+                    continue
+                gs_up = gs_pos / gs_norm
                 
-                # Check elevation angle first (implicitly checks line of sight if elevation > 0)
-                el_deg = gs.elevation_angle_deg(sat_pos)
-                if el_deg >= self.min_elevation_deg:
-                    # Double-check physical blockage by Earth (added 1.0 tolerance to avoid rounding errors)
+                d_matrix = sat_pos_matrix - gs_pos
+                d_norms = np.linalg.norm(d_matrix, axis=1)
+                
+                sin_el = np.dot(d_matrix, gs_up) / np.maximum(d_norms, 1e-6)
+                sin_el = np.clip(sin_el, -1.0, 1.0)
+                el_deg = np.degrees(np.arcsin(sin_el))
+                
+                candidate_indices = np.where(el_deg >= self.min_elevation_deg)[0]
+                
+                visible_sats = []
+                for idx in candidate_indices:
+                    sat_id = sat_ids[idx]
+                    sat_pos = sat_pos_matrix[idx]
+                    dist = float(d_norms[idx])
+                    
                     if line_of_sight_exists(gs_pos, sat_pos, EARTH_RADIUS - 1.0): 
-                        dist = np.linalg.norm(sat_pos - gs_pos)
-                        visible_sats.append((sat.sat_id, dist))
+                        visible_sats.append((sat_id, dist))
                         
-            if visible_sats:
-                if self.gsl_strategy == 'closest':
-                    # Connect only to the single closest visible satellite
-                    closest_sat, dist = min(visible_sats, key=lambda x: x[1])
-                    G.add_edge(gs.station_id, closest_sat, type='gsl', weight=dist, distance=dist)
-                elif self.gsl_strategy == 'all_visible':
-                    # Connect to all visible satellites
-                    for sat_id, dist in visible_sats:
-                        G.add_edge(gs.station_id, sat_id, type='gsl', weight=dist, distance=dist)
-                        
+                if visible_sats:
+                    if self.gsl_strategy == 'closest':
+                        closest_sat, dist = min(visible_sats, key=lambda x: x[1])
+                        G.add_edge(gs.station_id, closest_sat, type='gsl', weight=dist, distance=dist)
+                    elif self.gsl_strategy == 'all_visible':
+                        for sat_id, dist in visible_sats:
+                            G.add_edge(gs.station_id, sat_id, type='gsl', weight=dist, distance=dist)
+                            
         return G

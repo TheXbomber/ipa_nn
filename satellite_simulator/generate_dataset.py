@@ -1,7 +1,9 @@
 import os
 import argparse
-import numpy as np
+import json
 import random
+import numpy as np
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from src import (
     WalkerDeltaConstellation,
     GroundStation,
@@ -10,9 +12,8 @@ from src import (
 
 def load_ground_stations_from_json(json_path: str) -> list[GroundStation]:
     """
-    Loads ground stations from a JSON file containing an array of objects with id, lat, lon (if we don't generate them randomly).
+    Loads ground stations from a JSON file containing an array of objects with id, lat, lon.
     """
-    import json
     with open(json_path, "r") as f:
         data = json.load(f)
     stations = []
@@ -24,46 +25,175 @@ def load_ground_stations_from_json(json_path: str) -> list[GroundStation]:
         stations.append(GroundStation(s_id, lat, lon, alt))
     return stations
 
-def generate_random_ground_stations(num_stations: int) -> list[GroundStation]:
+def generate_random_ground_stations(num_stations: int, seed: int = None) -> list[GroundStation]:
     """
-    Generates a list of GroundStation objects distributed uniformly on the Earth's surface (if we don't load them from the JSON file).
+    Generates a list of GroundStation objects distributed uniformly on the Earth's surface.
     """
+    if seed is not None:
+        rng = np.random.RandomState(seed)
+    else:
+        rng = np.random
     stations = []
     for idx in range(num_stations):
-        # Uniform distribution on a sphere:
-        # Longitude is uniformly distributed between -180 and 180 degrees
-        lon = np.random.uniform(-180.0, 180.0)
-        # Latitude is distributed such that sin(latitude) is uniform between -1 and 1
-        sin_lat = np.random.uniform(-1.0, 1.0)
+        lon = rng.uniform(-180.0, 180.0)
+        sin_lat = rng.uniform(-1.0, 1.0)
         lat = np.degrees(np.arcsin(sin_lat))
-        
         station_id = f"gs_{idx+1}"
         stations.append(GroundStation(station_id, lat, lon))
     return stations
 
-def get_random_walker_config():
+def get_random_walker_config(seed: int = None):
     """
-    Generates a random valid Walker Delta constellation configuration (if we don't use the fixed one).
+    Generates a random valid Walker Delta constellation configuration.
     """
-    # Realistic options for Low Earth Orbit constellations
     planes_options = [4, 5, 6, 8, 10]
     sats_per_plane_options = [10, 12, 16, 20, 24]
     inclinations = [30.0, 45.0, 53.0, 70.0, 85.0, 97.4]
     altitudes_km = [500.0, 550.0, 600.0, 750.0, 900.0, 1100.0]
     
-    P = random.choice(planes_options)
-    S = random.choice(sats_per_plane_options)
+    if seed is not None:
+        prng = random.Random(seed)
+    else:
+        prng = random
+        
+    P = prng.choice(planes_options)
+    S = prng.choice(sats_per_plane_options)
     T = P * S
-    
-    # Phasing parameter F must be an integer between 0 and P-1
-    F = random.randint(0, P - 1)
-    
-    inc = random.choice(inclinations)
-    alt = random.choice(altitudes_km)
+    F = prng.randint(0, P - 1)
+    inc = prng.choice(inclinations)
+    alt = prng.choice(altitudes_km)
     
     return T, P, F, inc, alt
 
+def get_run_config(run_idx: int, args):
+    """
+    Deterministically computes constellation parameters and ground stations for a given run_idx.
+    """
+    run_seed = (args.seed + run_idx * 1000) if args.seed is not None else None
+    
+    if args.fixed_constellation:
+        T, P, F, inc, alt = (args.num_sats, args.planes, args.phasing, args.inclination, args.altitude)
+    else:
+        T, P, F, inc, alt = get_random_walker_config(seed=run_seed)
+        
+    if args.stations_file is not None and os.path.exists(args.stations_file):
+        ground_stations = load_ground_stations_from_json(args.stations_file)
+    else:
+        gs_seed = (run_seed + 1) if run_seed is not None else None
+        ground_stations = generate_random_ground_stations(args.num_rand_stations, seed=gs_seed)
+        
+    return T, P, F, inc, alt, ground_stations
+
+def process_timestep_task(task_tuple):
+    run_idx, t_idx, t, args = task_tuple
+    
+    T, P, F, inc, alt, ground_stations = get_run_config(run_idx, args)
+    
+    constellation = WalkerDeltaConstellation(T=T, P=P, F=F, i_deg=inc, h_km=alt)
+    
+    simulator = SatelliteRoutingSimulator(
+        constellation=constellation,
+        ground_stations=ground_stations,
+        max_isl_distance=args.max_isl,
+        min_elevation_deg=args.min_elevation,
+        inter_plane_strategy=args.inter_plane_strategy,
+        gsl_strategy='closest'
+    )
+    
+    # Run simulation step at time t
+    G, paths = simulator.run_step(t)
+    
+    # Deterministic seed for step-level failures and target sampling
+    if args.seed is not None:
+        step_seed = args.seed + run_idx * 1000 + t_idx * 17 + 100
+        prng = random.Random(step_seed)
+        num_rng = np.random.RandomState(step_seed)
+    else:
+        prng = random
+        num_rng = np.random
+        
+    num_failures = prng.randint(0, args.max_failures)
+    all_edges = list(G.edges())
+    if all_edges and num_failures > 0:
+        selected_indices = num_rng.choice(len(all_edges), size=min(num_failures, len(all_edges)), replace=False)
+        failed_edges = [all_edges[idx] for idx in selected_indices]
+    else:
+        failed_edges = []
+        
+    failed_set = set(frozenset(e) for e in failed_edges)
+    
+    # Export Topology record
+    nodes_data = {}
+    for node, data in G.nodes(data=True):
+        pos_list = data['pos'].tolist() if isinstance(data['pos'], np.ndarray) else list(data['pos'])
+        nodes_data[node] = {
+            'type': data['type'],
+            'pos': pos_list,
+            'plane': data.get('plane', None),
+            'sat_idx': data.get('sat_idx', None)
+        }
+        
+    edges_data = []
+    for u, v, data in G.edges(data=True):
+        is_failed = frozenset({u, v}) in failed_set
+        edges_data.append({
+            'source': u,
+            'target': v,
+            'type': data['type'],
+            'weight': float(data['weight']),
+            'distance': float(data['distance']),
+            'failed': is_failed
+        })
+        
+    top_record = {
+        'timestep': float(t),
+        'nodes': nodes_data,
+        'edges': edges_data,
+        'failed_edges': [list(e) for e in failed_edges]
+    }
+    
+    # Export Hop-by-Hop LOCAL Rerouting Dataset
+    local_records = []
+    nodes_list = list(G.nodes())
+    num_nodes = len(nodes_list)
+    if num_nodes > 1:
+        for src in nodes_list:
+            other_nodes = [n for n in nodes_list if n != src]
+            targets = num_rng.choice(other_nodes, size=min(10, len(other_nodes)), replace=False)
+            for dst in targets:
+                hops = simulator.routing_solver.solve_local_reroute(G, failed_set, src, dst)
+                local_records.extend(hops)
+                
+    routing_tables = {}
+    for node in G.nodes():
+        routing_tables[node] = simulator.routing_solver.get_routing_table(G, node)
+        
+    rout_record = {
+        'timestep': float(t),
+        'local_hop_records': local_records,
+        'next_hop_tables': routing_tables
+    }
+    
+    return run_idx, t_idx, json.dumps(top_record), json.dumps(rout_record)
+
+def save_run_dataset(run_idx: int, timesteps: list[float], timestep_records: dict, output_dir: str):
+    top_filename = f"topology_run{run_idx}.jsonl"
+    rout_filename = f"routing_run{run_idx}.jsonl"
+    
+    top_path = os.path.join(output_dir, top_filename)
+    rout_path = os.path.join(output_dir, rout_filename)
+    
+    with open(top_path, "w") as f_top, open(rout_path, "w") as f_rout:
+        for t_idx in range(len(timesteps)):
+            top_json_str, rout_json_str = timestep_records[t_idx]
+            f_top.write(top_json_str + "\n")
+            f_rout.write(rout_json_str + "\n")
+            
+    print(f" -> [Run {run_idx}] Saved: {top_filename} and {rout_filename}", flush=True)
+
 def main():
+    default_workers = os.cpu_count() or 4
+    
     parser = argparse.ArgumentParser(description="Batch Satellite Constellation Simulator for ML Dataset Generation.")
     parser.add_argument("--runs", type=int, default=5, help="Number of simulation runs to generate (default: 5).")
     parser.add_argument("--dir", "-d", type=str, required=True, help="Output directory for training datasets.")
@@ -73,8 +203,10 @@ def main():
     parser.add_argument("--num-rand-stations", type=int, default=6, help="Number of ground stations to generate per run (default: 6).")
     parser.add_argument("--max-failures", "-k", type=int, default=6, help="Maximum number of simultaneous link failures K (default: 6).")
     parser.add_argument("--max-isl", type=float, default=4500000.0, help="Maximum ISL distance in meters (default: 4500000.0 = 4500km).")
+    parser.add_argument("--min-elevation", type=float, default=25.0, help="Minimum GSL elevation threshold in degrees (default: 25.0).")
     parser.add_argument("--inter-plane-strategy", type=str, default="closest", choices=["grid", "closest", "none"], help="Strategy for inter-plane ISLs ('grid', 'closest', or 'none', default: 'closest').")
     parser.add_argument("--seed", type=int, default=42, help="Random seed for reproducibility (default: 42).")
+    parser.add_argument("--workers", "-w", type=int, default=default_workers, help=f"Number of parallel CPU worker processes (default: {default_workers}).")
     
     # Constellation parameters
     parser.add_argument("--fixed-constellation", action=argparse.BooleanOptionalAction, default=True, help="Use fixed constellation geometry across runs (default: True). Use --no-fixed-constellation for random per run.")
@@ -86,15 +218,22 @@ def main():
     
     args = parser.parse_args()
     
-    if args.seed is not None:
-        random.seed(args.seed)
-        np.random.seed(args.seed)
-        
     os.makedirs(args.dir, exist_ok=True)
     
+    timesteps = list(np.arange(0.0, args.duration, args.step))
+    num_timesteps = len(timesteps)
+    
+    task_list = []
+    for run_idx in range(1, args.runs + 1):
+        for t_idx, t in enumerate(timesteps):
+            task_list.append((run_idx, t_idx, float(t), args))
+            
+    num_workers = min(args.workers, len(task_list)) if args.workers > 0 else 1
+    
     print("=" * 70)
-    print(f"Starting batch simulation to generate {args.runs} datasets...")
+    print(f"Starting batch simulation to generate {args.runs} dataset run(s)...")
     print(f"Output Directory: {os.path.abspath(args.dir)}")
+    print(f"Parallel Workers: {num_workers} CPU process(es) (across {len(task_list)} total timestep tasks)")
     if args.stations_file is not None:
         print(f"Ground Stations: Loading from '{args.stations_file}'")
     else:
@@ -103,64 +242,38 @@ def main():
         print(f"Constellation Geometry: Fixed Walker {args.inclination}° {args.num_sats}/{args.planes}/{args.phasing} at {args.altitude}km altitude")
     else:
         print(f"Constellation Geometry: Random Walker configuration per run")
-    print(f"Simulation parameters: Duration = {args.duration}s, Step = {args.step}s, Max ISL = {args.max_isl/1000.0:.0f}km, Strategy = {args.inter_plane_strategy}")
+    print(f"Simulation parameters: Duration = {args.duration}s, Step = {args.step}s ({num_timesteps} steps/run), Max ISL = {args.max_isl/1000.0:.0f}km, Strategy = {args.inter_plane_strategy}")
     print("=" * 70)
     
-    # Fixed reference constellation configuration
-    fixed_config = (args.num_sats, args.planes, args.phasing, args.inclination, args.altitude)
-
-    for run_idx in range(1, args.runs + 1):
-        if args.fixed_constellation:
-            T, P, F, inc, alt = fixed_config
-        else:
-            T, P, F, inc, alt = get_random_walker_config()
-        
-        print(f"\n[Run {run_idx}/{args.runs}] Config: Walker {inc}° {T}/{P}/{F} at {alt} km altitude")
-        
-        if args.stations_file is not None and os.path.exists(args.stations_file):
-            ground_stations = load_ground_stations_from_json(args.stations_file)
-        else:
-            ground_stations = generate_random_ground_stations(args.num_rand_stations)
-        constellation = WalkerDeltaConstellation(T=T, P=P, F=F, i_deg=inc, h_km=alt)
-        
-        simulator = SatelliteRoutingSimulator(
-            constellation=constellation,
-            ground_stations=ground_stations,
-            max_isl_distance=args.max_isl,
-            min_elevation_deg=25,
-            inter_plane_strategy=args.inter_plane_strategy,
-            gsl_strategy='closest'
-        )
-        
-        sim_results = simulator.run_simulation(duration_s=args.duration, step_s=args.step)
-        
-        # Inject random link failures (0 to max_failures) per timestep
-        failed_edges_per_step = {}
-        for t, (G, _) in sim_results.items():
-            num_failures = random.randint(0, args.max_failures)
-            all_edges = list(G.edges())
-            if all_edges and num_failures > 0:
-                selected_indices = np.random.choice(len(all_edges), size=min(num_failures, len(all_edges)), replace=False)
-                failed_edges_per_step[t] = [all_edges[idx] for idx in selected_indices]
-            else:
-                failed_edges_per_step[t] = []
-        
-        top_filename = f"topology_run{run_idx}.jsonl"
-        rout_filename = f"routing_run{run_idx}.jsonl"
-        
-        simulator.export_dataset(
-            sim_results=sim_results,
-            output_dir=args.dir,
-            topology_filename=top_filename,
-            routing_filename=rout_filename,
-            failed_edges_per_step=failed_edges_per_step
-        )
-        
-        print(f" -> Saved: {top_filename} and {rout_filename}")
-        
+    # Store records per run: run_idx -> {t_idx: (top_rec, rout_rec)}
+    run_records = {run_idx: {} for run_idx in range(1, args.runs + 1)}
+    saved_runs = set()
+    
+    if num_workers > 1:
+        with ProcessPoolExecutor(max_workers=num_workers) as executor:
+            futures = [executor.submit(process_timestep_task, task) for task in task_list]
+            for future in as_completed(futures):
+                run_idx, t_idx, top_str, rout_str = future.result()
+                run_records[run_idx][t_idx] = (top_str, rout_str)
+                print(f" [Step {t_idx+1}/{num_timesteps} of Run {run_idx}] Timestep {timesteps[t_idx]}s computed", flush=True)
+                
+                # If all timesteps for this run have completed, save dataset files
+                if len(run_records[run_idx]) == num_timesteps and run_idx not in saved_runs:
+                    save_run_dataset(run_idx, timesteps, run_records[run_idx], args.dir)
+                    saved_runs.add(run_idx)
+    else:
+        for task in task_list:
+            run_idx, t_idx, top_str, rout_str = process_timestep_task(task)
+            run_records[run_idx][t_idx] = (top_str, rout_str)
+            print(f" [Step {t_idx+1}/{num_timesteps} of Run {run_idx}] Timestep {timesteps[t_idx]}s computed", flush=True)
+            if len(run_records[run_idx]) == num_timesteps and run_idx not in saved_runs:
+                save_run_dataset(run_idx, timesteps, run_records[run_idx], args.dir)
+                saved_runs.add(run_idx)
+                
     print("\n" + "=" * 70)
-    print(f"Batch generation completed successfully! {args.runs} runs generated in '{args.dir}'.")
+    print(f"Batch generation completed successfully! {args.runs} run(s) generated in '{args.dir}'.")
     print("=" * 70)
 
 if __name__ == "__main__":
     main()
+

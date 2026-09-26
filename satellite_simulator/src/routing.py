@@ -147,10 +147,13 @@ class RoutingSolver:
                     interface_states.append(1)
 
             # Build reduced graph excluding all failures encountered by packet so far
-            G_reduced = G.copy()
-            for u, v in [list(e) for e in encountered_failures]:
-                if G_reduced.has_edge(u, v):
-                    G_reduced.remove_edge(u, v)
+            if encountered_failures:
+                G_reduced = G.copy()
+                for u, v in [list(e) for e in encountered_failures]:
+                    if G_reduced.has_edge(u, v):
+                        G_reduced.remove_edge(u, v)
+            else:
+                G_reduced = G
 
             # Compute shortest path on G_reduced from curr to target
             next_node = None
