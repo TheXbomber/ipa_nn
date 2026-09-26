@@ -96,7 +96,7 @@ class RoutingSolver:
                 
         return results
 
-    def solve_local_reroute(self, G: nx.Graph, failed_edges: set, source: str, target: str, max_ttl: int = 30) -> list:
+    def solve_local_reroute(self, G: nx.Graph, failed_edges: set, source: str, target: str, max_ttl: int = 100) -> list:
         """
         Implements the LOCAL rerouting reference algorithm from the IPA paper.
         A packet traverses the network hop-by-hop. At each node, if a failure is encountered

@@ -54,7 +54,7 @@ def softmax_np(x):
 
 
 class InteractiveRoutingSimulator:
-    def __init__(self, dataset_dir, model_path=None, onnx_path=None, max_hops=30, max_degree=8, snap_idx=0, routing_mode="loose_pif"):
+    def __init__(self, dataset_dir, model_path=None, onnx_path=None, max_hops=100, max_degree=8, snap_idx=0, routing_mode="loose_pif"):
         self.dataset_dir = dataset_dir
         self.max_hops = max_hops
         self.max_degree = max_degree
@@ -1031,7 +1031,7 @@ if __name__ == "__main__":
     parser.add_argument("--src", type=str, default=None, help="Source satellite / node ID or index.")
     parser.add_argument("--dst", type=str, default=None, help="Destination satellite / node ID or index.")
     parser.add_argument("--snap-idx", "-t",  type=int, default=0, help="Snapshot index in dataset to simulate.")
-    parser.add_argument("--max-hops", "--ttl", type=int, default=30, help="Maximum TTL/hops for packet walk.")
+    parser.add_argument("--max-hops", "--ttl", type=int, default=100, help="Maximum TTL/hops for packet walk.")
     parser.add_argument("--routing-mode", "--mode", type=str, choices=["loose_pif", "strict_pif", "full_ipa"], default="loose_pif", help="Routing mode: 'loose_pif' (default, Proactive to IPA Fallback), 'strict_pif' (sticky fallback to NN model), or 'full_ipa' (always use NN model).")
     parser.add_argument("--auto", action="store_true", help="Auto-play route walk to completion.")
     parser.add_argument("--delay", type=float, default=0.5, help="Delay in seconds between steps during auto-play.")

@@ -25,7 +25,7 @@ except ImportError:
     from model import GCNRouter
     from dataset import SatelliteDataset, collate_snapshots
 
-def verify_dataset_routing(model, loader, device, max_hops=30, max_degree=8, routing_mode="loose_pif"):
+def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, routing_mode="loose_pif"):
     """
     Evaluates both dataset hop accuracy and simulates true end-to-end hop-by-hop IPA packet
     walks across the network graph matching Section V (Fig 3 & Fig 4) of Polverini et al.
@@ -327,7 +327,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Verify Hop-by-Hop and End-to-End Routing Accuracy.")
     parser.add_argument("--model", "--model-path", "-m", type=str, required=True, help="Path to Student MLP model checkpoint (.pt).")
     parser.add_argument("--dir", "--dataset-dir", "-d", type=str, default="data", help="Path to dataset directory.")
-    parser.add_argument("--max-hops", "--ttl", type=int, default=30, help="Maximum TTL/hops for packet walk.")
+    parser.add_argument("--max-hops", "--ttl", type=int, default=100, help="Maximum TTL/hops for packet walk.")
     parser.add_argument("--routing-mode", "--mode", type=str, default="loose_pif", choices=["loose_pif", "strict_pif", "full_ipa"], help="Routing mode: 'loose_pif' (table-first, return to table after failure), 'strict_pif' (table-first, stick to model after failure), 'full_ipa' (always use model).")
     args = parser.parse_args()
 
