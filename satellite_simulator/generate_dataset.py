@@ -69,13 +69,20 @@ def main():
     parser.add_argument("--dir", "-d", type=str, required=True, help="Output directory for training datasets.")
     parser.add_argument("--duration", type=float, default=600.0, help="Simulation duration per run in seconds (default: 600.0s).")
     parser.add_argument("--step", type=float, default=60.0, help="Time step in seconds (default: 60.0s).")
-    parser.add_argument("--stations", type=int, default=6, help="Number of ground stations to generate per run (default: 6).")
-    parser.add_argument("--stations-file", type=str, default=None, help="Path to JSON file specifying custom ground stations.")
+    parser.add_argument("--stations", "--stations-file", dest="stations_file", type=str, default=None, help="Path to JSON file specifying custom ground stations.")
+    parser.add_argument("--num-rand-stations", type=int, default=6, help="Number of ground stations to generate per run (default: 6).")
     parser.add_argument("--max-failures", "-k", type=int, default=6, help="Maximum number of simultaneous link failures K (default: 6).")
     parser.add_argument("--max-isl", type=float, default=4500000.0, help="Maximum ISL distance in meters (default: 4500000.0 = 4500km).")
     parser.add_argument("--inter-plane-strategy", type=str, default="closest", choices=["grid", "closest", "none"], help="Strategy for inter-plane ISLs ('grid', 'closest', or 'none', default: 'closest').")
     parser.add_argument("--seed", type=int, default=42, help="Random seed for reproducibility (default: 42).")
-    parser.add_argument("--fixed-constellation", action="store_true", default=True, help="Use fixed constellation geometry (100/10/1 53deg 550km) across runs (default: True).")
+    
+    # Constellation parameters
+    parser.add_argument("--fixed-constellation", action=argparse.BooleanOptionalAction, default=True, help="Use fixed constellation geometry across runs (default: True). Use --no-fixed-constellation for random per run.")
+    parser.add_argument("--num-sats", "--sats", type=int, default=100, help="Total number of satellites T for fixed constellation (default: 100).")
+    parser.add_argument("--planes", type=int, default=10, help="Number of orbital planes P for fixed constellation (default: 10).")
+    parser.add_argument("--phasing", type=int, default=1, help="Phasing parameter F for fixed constellation (default: 1).")
+    parser.add_argument("--inclination", "--inc", type=float, default=53.0, help="Inclination in degrees for fixed constellation (default: 53.0).")
+    parser.add_argument("--altitude", "--alt", type=float, default=550.0, help="Altitude in km for fixed constellation (default: 550.0).")
     
     args = parser.parse_args()
     
@@ -91,15 +98,19 @@ def main():
     if args.stations_file is not None:
         print(f"Ground Stations: Loading from '{args.stations_file}'")
     else:
-        print(f"Ground Stations: Generating {args.stations} random stations per run")
+        print(f"Ground Stations: Generating {args.num_rand_stations} random stations per run")
+    if args.fixed_constellation:
+        print(f"Constellation Geometry: Fixed Walker {args.inclination}° {args.num_sats}/{args.planes}/{args.phasing} at {args.altitude}km altitude")
+    else:
+        print(f"Constellation Geometry: Random Walker configuration per run")
     print(f"Simulation parameters: Duration = {args.duration}s, Step = {args.step}s, Max ISL = {args.max_isl/1000.0:.0f}km, Strategy = {args.inter_plane_strategy}")
     print("=" * 70)
     
-    # Fixed reference constellation: Walker 53.0° 100/10/1 at 550.0 km altitude (100 satellites: 10 planes x 10 sats/plane)
-    fixed_config = (100, 10, 1, 53.0, 550.0)
+    # Fixed reference constellation configuration
+    fixed_config = (args.num_sats, args.planes, args.phasing, args.inclination, args.altitude)
 
     for run_idx in range(1, args.runs + 1):
-        if getattr(args, 'fixed_constellation', True):
+        if args.fixed_constellation:
             T, P, F, inc, alt = fixed_config
         else:
             T, P, F, inc, alt = get_random_walker_config()
@@ -109,14 +120,14 @@ def main():
         if args.stations_file is not None and os.path.exists(args.stations_file):
             ground_stations = load_ground_stations_from_json(args.stations_file)
         else:
-            ground_stations = generate_random_ground_stations(args.stations)
+            ground_stations = generate_random_ground_stations(args.num_rand_stations)
         constellation = WalkerDeltaConstellation(T=T, P=P, F=F, i_deg=inc, h_km=alt)
         
         simulator = SatelliteRoutingSimulator(
             constellation=constellation,
             ground_stations=ground_stations,
             max_isl_distance=args.max_isl,
-            min_elevation_deg=10.0,
+            min_elevation_deg=25,
             inter_plane_strategy=args.inter_plane_strategy,
             gsl_strategy='closest'
         )

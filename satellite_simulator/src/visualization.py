@@ -243,7 +243,7 @@ def create_3d_visualization(G: nx.Graph, highlight_path: list[str] = None, title
         y=edge_traces['gsl']['y'],
         z=edge_traces['gsl']['z'],
         mode='lines',
-        line=dict(color='rgba(255, 215, 0, 0.4)', width=1.5, dash='dash'),
+        line=dict(color='rgba(255, 215, 0, 0.5)', width=1.5),
         name='Ground-Sat Link (GSL)',
         hoverinfo='skip'
     ))
@@ -500,7 +500,7 @@ def create_animated_3d_visualization(sim_results: dict[float, tuple[nx.Graph, li
     fig.add_trace(go.Scatter3d(
         x=[None], y=[None], z=[None],
         mode='lines',
-        line=dict(color='rgba(255, 215, 0, 0.5)', width=1.5, dash='dash'),
+        line=dict(color='rgba(255, 215, 0, 0.5)', width=1.5),
         name='Ground-Sat Link (GSL)',
         legendgroup='gsl',
         showlegend=True,
@@ -658,7 +658,7 @@ def create_animated_3d_visualization(sim_results: dict[float, tuple[nx.Graph, li
         fig.add_trace(go.Scatter3d(
             x=edge_traces['gsl']['x'], y=edge_traces['gsl']['y'], z=edge_traces['gsl']['z'],
             mode='lines',
-            line=dict(color='rgba(255, 215, 0, 0.35)', width=1.2, dash='dash'),
+            line=dict(color='rgba(255, 215, 0, 0.45)', width=1.5),
             name='Ground-Sat Link (GSL)',
             legendgroup='gsl',
             showlegend=False,
