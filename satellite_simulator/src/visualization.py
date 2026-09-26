@@ -3,7 +3,7 @@ import networkx as nx
 import plotly.graph_objects as go
 from src.constellation import EARTH_RADIUS
 
-def generate_earth_sphere(width=512, height=256):
+def generate_earth_sphere(width=1024, height=512):
     """
     Generates coordinates for rendering Earth as a 3D sphere, along with
     its texture mapping coordinates and colorscale if texture exists.
@@ -116,6 +116,75 @@ def generate_3d_spheres(positions: list[np.ndarray], radius: float = 80000.0, is
             k_all.append(start_vert_idx + tri[2])
             
     return x_all, y_all, z_all, i_all, j_all, k_all, num_verts_per_sphere
+
+def build_3d_arrowheads_for_path(G: nx.Graph, path: list[str], color: str = '#00ffcc', name_prefix: str = 'Active Route'):
+    """Builds small, solid, filled 3D pyramid arrowheads pointing along hop direction vectors."""
+    if not path or len(path) < 2:
+        return go.Mesh3d(x=[], y=[], z=[], i=[], j=[], k=[])
+        
+    mesh_x, mesh_y, mesh_z = [], [], []
+    mesh_i, mesh_j, mesh_k = [], [], []
+    hover_texts = []
+    
+    vert_count = 0
+    positions = [G.nodes[node]['pos'] for node in path]
+    
+    for hop_idx in range(len(path) - 1):
+        u_id, v_id = path[hop_idx], path[hop_idx+1]
+        p1, p2 = np.array(positions[hop_idx]), np.array(positions[hop_idx+1])
+        vec = p2 - p1
+        L = float(np.linalg.norm(vec))
+        if L < 1e-3:
+            continue
+        
+        e1 = vec / L
+        r = (p1 + p2) / max(1e-6, float(np.linalg.norm(p1 + p2)))
+        e2 = np.cross(e1, r)
+        e2_norm = float(np.linalg.norm(e2))
+        if e2_norm < 1e-6:
+            e2 = np.array([0.0, 0.0, 1.0])
+        else:
+            e2 = e2 / e2_norm
+        e3 = np.cross(e1, e2)
+        e3 = e3 / max(1e-6, float(np.linalg.norm(e3)))
+            
+        # Solid 3D pyramid arrowhead (65% along segment)
+        tip = p1 + 0.65 * vec
+        w_len = min(0.22 * L, 320000.0)
+        w_width = min(0.10 * L, 140000.0)
+        base = tip - w_len * e1
+        
+        v0 = tip
+        v1 = base + w_width * e2
+        v2 = base - w_width * e2
+        v3 = base + 0.6 * w_width * e3
+        
+        mesh_x.extend([v0[0], v1[0], v2[0], v3[0]])
+        mesh_y.extend([v0[1], v1[1], v2[1], v3[1]])
+        mesh_z.extend([v0[2], v1[2], v2[2], v3[2]])
+        
+        mesh_i.extend([vert_count,     vert_count,     vert_count,     vert_count + 1])
+        mesh_j.extend([vert_count + 1, vert_count + 2, vert_count + 3, vert_count + 3])
+        mesh_k.extend([vert_count + 2, vert_count + 3, vert_count + 1, vert_count + 2])
+        
+        lbl = f"{name_prefix} Hop {hop_idx}: {u_id} → Hop {hop_idx+1}: {v_id}"
+        hover_texts.extend([lbl, lbl, lbl, lbl])
+        
+        vert_count += 4
+
+    if not mesh_x:
+        return go.Mesh3d(x=[], y=[], z=[], i=[], j=[], k=[])
+
+    return go.Mesh3d(
+        x=mesh_x, y=mesh_y, z=mesh_z,
+        i=mesh_i, j=mesh_j, k=mesh_k,
+        color=color,
+        opacity=1.0,
+        flatshading=True,
+        name=f'{name_prefix} Direction Arrows',
+        text=hover_texts,
+        hoverinfo='text'
+    )
 
 def create_3d_visualization(G: nx.Graph, highlight_path: list[str] = None, title: str = "Satellite Constellation Network") -> go.Figure:
     """
@@ -271,16 +340,31 @@ def create_3d_visualization(G: nx.Graph, highlight_path: list[str] = None, title
     ))
 
     # Add highlighted path trace
-    if highlight_trace['x']:
+    if highlight_trace['x'] and highlight_path and len(highlight_path) >= 2:
+        hops = len(highlight_path) - 1
+        dist_m = sum(np.linalg.norm(G.nodes[u]['pos'] - G.nodes[v]['pos']) for u, v in zip(highlight_path[:-1], highlight_path[1:]))
+        dist_km = dist_m / 1000.0
+        lat_ms = (dist_m / 299792458.0) * 1000.0
+        
+        hover_list = []
+        for idx_h, node in enumerate(highlight_path):
+            hover_list.extend([f"Hop {idx_h}: {node}", f"Hop {idx_h+1}: {highlight_path[min(idx_h+1, hops)]}", None])
+            
         fig.add_trace(go.Scatter3d(
             x=highlight_trace['x'],
             y=highlight_trace['y'],
             z=highlight_trace['z'],
-            mode='lines',
-            line=dict(color='#00ffcc', width=5), # Neon green
-            name='Active Route Path',
-            hoverinfo='skip'
+            mode='lines+markers',
+            line=dict(color='#00ffcc', width=6),
+            marker=dict(size=6, color='#00ffcc'),
+            name=f'Active Route ({hops} hops, {dist_km:.1f} km, {lat_ms:.2f} ms)',
+            hovertext=hover_list[:len(highlight_trace['x'])],
+            hoverinfo='text'
         ))
+        
+        arrow_trace = build_3d_arrowheads_for_path(G, highlight_path, color='#00ffcc', name_prefix='Active Route')
+        if arrow_trace is not None:
+            fig.add_trace(arrow_trace)
 
     # --- Plot nodes (Satellites & Ground Stations) ---
     sat_positions = []
@@ -408,9 +492,10 @@ def create_3d_visualization(G: nx.Graph, highlight_path: list[str] = None, title
     )
     
     return fig
+
 def create_animated_3d_visualization(sim_results: dict[float, tuple[nx.Graph, list[dict]]],
                                      highlight_pair: tuple[str, str] = None,
-                                     title: str = "Satellite Constellation Network") -> go.Figure:
+                                     title: str = "Satellite Constellation Network Simulation") -> go.Figure:
     """
     Generates a 3D interactive Plotly visualization with a slider to switch between timesteps.
     
@@ -433,14 +518,14 @@ def create_animated_3d_visualization(sim_results: dict[float, tuple[nx.Graph, li
     G_first, _ = sim_results[t_first]
     
     # Add Earth surface (Static Trace index 0)
-    ex, ey, ez, tex, colorscale = generate_earth_sphere()
+    ex, ey, ez, tex, colorscale = generate_earth_sphere(width=1024, height=512)
     if tex is not None:
         fig.add_trace(go.Surface(
             x=ex, y=ey, z=ez,
             surfacecolor=tex,
             colorscale=colorscale,
             showscale=False,
-            opacity=1.0,  # Fully opaque so we don't see the back side
+            opacity=1.0,
             name='Earth',
             hoverinfo='skip',
             lighting=dict(ambient=0.6, diffuse=0.8, roughness=0.9, specular=0.2)
@@ -456,7 +541,7 @@ def create_animated_3d_visualization(sim_results: dict[float, tuple[nx.Graph, li
             lighting=dict(ambient=0.6, diffuse=0.8, roughness=0.9, specular=0.2)
         ))
     
-    #  Add static Ground Stations (Static Trace index 1)
+    # Add static Ground Stations (Static Trace index 1)
     gs_positions = []
     gs_text = []
     for node, data in G_first.nodes(data=True):
@@ -478,7 +563,7 @@ def create_animated_3d_visualization(sim_results: dict[float, tuple[nx.Graph, li
             showlegend=True
         ))
     
-    # Add static dummy traces for Legend to remain visible across all timesteps (Static Traces indices 2-7)
+    # Add static dummy traces for Legend (Static Traces indices 2-7)
     fig.add_trace(go.Scatter3d(
         x=[None], y=[None], z=[None],
         mode='lines',
@@ -517,8 +602,9 @@ def create_animated_3d_visualization(sim_results: dict[float, tuple[nx.Graph, li
     ))
     fig.add_trace(go.Scatter3d(
         x=[None], y=[None], z=[None],
-        mode='lines',
-        line=dict(color='#00ffcc', width=4.5),
+        mode='lines+markers',
+        line=dict(color='#00ffcc', width=6.0),
+        marker=dict(size=6, color='#00ffcc'),
         name='Active Route Path',
         legendgroup='active_route',
         showlegend=True,
@@ -535,12 +621,12 @@ def create_animated_3d_visualization(sim_results: dict[float, tuple[nx.Graph, li
     ))
     
     num_static_traces = 8
-    K = 7  # Number of dynamic traces per timestep
+    K = 8  # Dynamic traces per timestep: Orbits, Intra, Inter, GSL, Satellites, RoutePath, RouteNodes, RouteArrows
     
     # Generate all traces for all timesteps
     for idx, t in enumerate(sorted_t):
         G, paths = sim_results[t]
-        is_visible = (idx == 0) # Only first step is visible initially
+        is_visible = (idx == 0)
         
         # Determine current highlighted path
         current_path = None
@@ -666,12 +752,11 @@ def create_animated_3d_visualization(sim_results: dict[float, tuple[nx.Graph, li
             visible=is_visible
         ))
         
-        # Satellites (Scatter3d)
         # Satellites (Mesh3d)
         sat_positions = []
         sat_text = []
         
-        highlight_nodes_info = [] # list of (pos, is_sat, text)
+        highlight_nodes_info = []
         highlight_nodes_set = set(current_path) if current_path else set()
         
         for node, data in G.nodes(data=True):
@@ -707,16 +792,25 @@ def create_animated_3d_visualization(sim_results: dict[float, tuple[nx.Graph, li
             fig.add_trace(go.Mesh3d(x=[], y=[], z=[], i=[], j=[], k=[], visible=is_visible))
             
         # Route Path (Highlighted links)
-        fig.add_trace(go.Scatter3d(
-            x=highlight_trace['x'], y=highlight_trace['y'], z=highlight_trace['z'],
-            mode='lines',
-            line=dict(color='#00ffcc', width=4.5),
-            name='Active Route Path',
-            legendgroup='active_route',
-            showlegend=False,
-            hoverinfo='skip',
-            visible=is_visible
-        ))
+        if highlight_trace['x'] and current_path and len(current_path) >= 2:
+            hops = len(current_path) - 1
+            hover_list = []
+            for idx_h, node in enumerate(current_path):
+                hover_list.extend([f"Hop {idx_h}: {node}", f"Hop {idx_h+1}: {current_path[min(idx_h+1, hops)]}", None])
+            fig.add_trace(go.Scatter3d(
+                x=highlight_trace['x'], y=highlight_trace['y'], z=highlight_trace['z'],
+                mode='lines+markers',
+                line=dict(color='#00ffcc', width=6.0),
+                marker=dict(size=6, color='#00ffcc'),
+                name='Active Route Path',
+                legendgroup='active_route',
+                showlegend=False,
+                hovertext=hover_list[:len(highlight_trace['x'])],
+                hoverinfo='text',
+                visible=is_visible
+            ))
+        else:
+            fig.add_trace(go.Scatter3d(x=[], y=[], z=[], visible=is_visible))
         
         # Route Nodes (Mesh3d)
         if highlight_nodes_info:
@@ -742,36 +836,52 @@ def create_animated_3d_visualization(sim_results: dict[float, tuple[nx.Graph, li
             ))
         else:
             fig.add_trace(go.Mesh3d(x=[], y=[], z=[], i=[], j=[], k=[], visible=is_visible))
+            
+        # Route Arrows (Mesh3d 3D Arrowheads)
+        if current_path and len(current_path) >= 2:
+            arrow_trace = build_3d_arrowheads_for_path(G, current_path, color='#00ffcc', name_prefix='Active Route')
+            if arrow_trace is not None:
+                arrow_trace.visible = is_visible
+                fig.add_trace(arrow_trace)
+            else:
+                fig.add_trace(go.Mesh3d(x=[], y=[], z=[], i=[], j=[], k=[], visible=is_visible))
+        else:
+            fig.add_trace(go.Mesh3d(x=[], y=[], z=[], i=[], j=[], k=[], visible=is_visible))
         
     # Create slider steps
     sliders_steps = []
     for j, t in enumerate(sorted_t):
         _, paths_t = sim_results[t]
         
-        # Compute description for path highlighted at this step
         path_desc = "All Disconnected"
         if highlight_pair:
             src, dst = highlight_pair
             for p in paths_t:
                 if (p['src'] == src and p['dst'] == dst) or (p['src'] == dst and p['dst'] == src):
                     if p['path'] is not None:
-                        path_desc = f"{src} <-> {dst} ({p['latency_ms']:.2f} ms, {p['hops']} hops)"
+                        dist_km = p.get('distance_km', p.get('distance_m', 0.0) / 1000.0)
+                        path_desc = f"{src} → {dst} | <b>{p['hops']} hops, {dist_km:.1f} km, {p['latency_ms']:.2f} ms</b>"
                     else:
-                        path_desc = f"{src} <-> {dst} (Disconnected)"
+                        path_desc = f"{src} → {dst} | <b style='color:#ff5252;'>Disconnected</b>"
                     break
         else:
             connected_paths = [p for p in paths_t if p['path'] is not None]
             if connected_paths:
                 p = connected_paths[0]
-                path_desc = f"{p['src']} <-> {p['dst']} ({p['latency_ms']:.2f} ms, {p['hops']} hops)"
+                dist_km = p.get('distance_km', p.get('distance_m', 0.0) / 1000.0)
+                path_desc = f"{p['src']} → {p['dst']} | <b>{p['hops']} hops, {dist_km:.1f} km, {p['latency_ms']:.2f} ms</b>"
                 
-        # Restyle visibility list
         visibility = [True] * num_static_traces
         for step_idx in range(len(sorted_t)):
             is_current = (step_idx == j)
             visibility.extend([is_current] * K)
             
-        step_title = f"{title} | Time: {t:.0f}s ({path_desc})"
+        step_title = (
+            f"<b>{title}</b><br>"
+            f"<span style='font-size: 13px; color: #cbd5e1; font-weight: normal;'>"
+            f"Time: <b>{t:.0f}s</b> | Active Route: {path_desc}"
+            f"</span>"
+        )
         
         step_item = dict(
             method="update",
@@ -783,7 +893,6 @@ def create_animated_3d_visualization(sim_results: dict[float, tuple[nx.Graph, li
         )
         sliders_steps.append(step_item)
         
-    # Get initial title path description
     first_paths = sim_results[sorted_t[0]][1]
     initial_desc = "All Disconnected"
     if highlight_pair:
@@ -791,35 +900,38 @@ def create_animated_3d_visualization(sim_results: dict[float, tuple[nx.Graph, li
         for p in first_paths:
             if (p['src'] == src and p['dst'] == dst) or (p['src'] == dst and p['dst'] == src):
                 if p['path'] is not None:
-                    initial_desc = f"{src} <-> {dst} ({p['latency_ms']:.2f} ms, {p['hops']} hops)"
+                    dist_km = p.get('distance_km', p.get('distance_m', 0.0) / 1000.0)
+                    initial_desc = f"{src} → {dst} | <b>{p['hops']} hops, {dist_km:.1f} km, {p['latency_ms']:.2f} ms</b>"
                 else:
-                    initial_desc = f"{src} <-> {dst} (Disconnected)"
+                    initial_desc = f"{src} → {dst} | <b style='color:#ff5252;'>Disconnected</b>"
                 break
     else:
         connected_first = [p for p in first_paths if p['path'] is not None]
         if connected_first:
             p = connected_first[0]
-            initial_desc = f"{p['src']} <-> {p['dst']} ({p['latency_ms']:.2f} ms, {p['hops']} hops)"
+            dist_km = p.get('distance_km', p.get('distance_m', 0.0) / 1000.0)
+            initial_desc = f"{p['src']} → {p['dst']} | <b>{p['hops']} hops, {dist_km:.1f} km, {p['latency_ms']:.2f} ms</b>"
             
-    initial_title = f"{title} | Time: {sorted_t[0]:.0f}s ({initial_desc})"
+    initial_title = (
+        f"<b>{title}</b><br>"
+        f"<span style='font-size: 13px; color: #cbd5e1; font-weight: normal;'>"
+        f"Time: <b>{sorted_t[0]:.0f}s</b> | Active Route: {initial_desc}"
+        f"</span>"
+    )
         
-    # Set scene and layout properties
     max_range = EARTH_RADIUS * 1.5
     fig.update_layout(
         title=dict(
             text=initial_title,
-            x=0.5,
-            y=0.95,
-            font=dict(color='white', size=16)
+            x=0.5, y=0.96, font=dict(color='white', size=18), xanchor='center'
         ),
         paper_bgcolor='#0b0f19',
         plot_bgcolor='#0b0f19',
         showlegend=True,
         legend=dict(
             font=dict(color='white'),
-            bgcolor='rgba(11, 15, 25, 0.6)',
-            x=0.05,
-            y=0.9
+            bgcolor='rgba(11, 15, 25, 0.7)',
+            x=0.02, y=0.95
         ),
         scene=dict(
             xaxis=dict(showbackground=False, showgrid=False, zeroline=False, showticklabels=False, title='', range=[-max_range, max_range]),
@@ -833,11 +945,16 @@ def create_animated_3d_visualization(sim_results: dict[float, tuple[nx.Graph, li
         ),
         sliders=[dict(
             active=0,
-            currentvalue={"prefix": "Simulation Time: ", "suffix": "s", "font": {"color": "white"}},
-            pad={"t": 30, "b": 10},
+            yanchor="top",
+            xanchor="left",
+            currentvalue={"font": {"size": 15, "color": "white"}, "prefix": "Timestep: ", "visible": True, "xanchor": "right"},
+            transition={"duration": 300, "easing": "cubic-in-out"},
+            pad={"b": 10, "t": 50},
+            len=0.9,
+            x=0.05,
+            y=0.05,
             steps=sliders_steps,
-            tickcolor='white',
-            font=dict(color='white')
+            font={"color": "white"}
         )],
         margin=dict(r=0, l=0, b=0, t=50)
     )
