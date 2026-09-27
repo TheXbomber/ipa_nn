@@ -54,11 +54,12 @@ def softmax_np(x):
 
 
 class InteractiveRoutingSimulator:
-    def __init__(self, dataset_dir, model_path=None, onnx_path=None, max_hops=100, max_degree=8, snap_idx=0, routing_mode="loose_pif"):
+    def __init__(self, dataset_dir, model_path=None, onnx_path=None, max_hops=100, max_degree=8, snap_idx=0, routing_mode="loose_pif", allow_gs_relays=True):
         self.dataset_dir = dataset_dir
         self.max_hops = max_hops
         self.max_degree = max_degree
         self.routing_mode = routing_mode
+        self.allow_gs_relays = allow_gs_relays
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
         # Resolve dataset path (single-file load mode for interactive simulator)
@@ -279,6 +280,11 @@ class InteractiveRoutingSimulator:
                 u, v = list(edge_pair)
                 if active_g.has_edge(u, v):
                     active_g.remove_edge(u, v)
+            if not self.allow_gs_relays:
+                for g_idx in gs_indices:
+                    if g_idx != src_idx and g_idx != dst_idx:
+                        if active_g.has_node(g_idx):
+                            active_g.remove_node(g_idx)
             return active_g
 
         # Identify Ground Station Nodes (type == ground_station and is_sat == 0.0 or ID starts with 'gs_')
@@ -426,12 +432,13 @@ class InteractiveRoutingSimulator:
                     masked_logits[idx_nbr] -= 10.0 * v_count
                     mask_reasons[idx_nbr] = f"[SOFT DECAY: VISITED ({v_count}x)]"
 
-            # Mask Intermediate Ground Stations
-            for idx_nbr, nbr in enumerate(neighbors[:self.max_degree]):
-                is_nbr_gs = (snap_data.x[nbr, 3].item() == 0.0) or idx_to_id[nbr].startswith("gs_")
-                if is_nbr_gs and nbr != dst_idx:
-                    masked_logits[idx_nbr] = -float('inf')
-                    mask_reasons[idx_nbr] = "[MASKED: INTERMEDIATE GROUND STATION]"
+            # Mask Intermediate Ground Stations (if allow_gs_relays is False)
+            if not self.allow_gs_relays:
+                for idx_nbr, nbr in enumerate(neighbors[:self.max_degree]):
+                    is_nbr_gs = (snap_data.x[nbr, 3].item() == 0.0) or idx_to_id[nbr].startswith("gs_")
+                    if is_nbr_gs and nbr != dst_idx:
+                        masked_logits[idx_nbr] = -float('inf')
+                        mask_reasons[idx_nbr] = "[MASKED: INTERMEDIATE GROUND STATION]"
 
             # Mark Link Failures & Mask Logits for DOWN links
             for idx_nbr, st in enumerate(if_states[:self.max_degree]):
@@ -448,6 +455,13 @@ class InteractiveRoutingSimulator:
 
             table_port = match_action_table.get(dst_idx, {}).get(curr, self.max_degree)
 
+            is_table_port_disallowed = False
+            if not self.allow_gs_relays and table_port < len(neighbors):
+                tbl_nbr = neighbors[table_port]
+                is_tbl_gs = (snap_data.x[tbl_nbr, 3].item() == 0.0) or idx_to_id[tbl_nbr].startswith("gs_")
+                if is_tbl_gs and tbl_nbr != dst_idx:
+                    is_table_port_disallowed = True
+
             # Mode-aware port selection logic
             use_model = False
             if current_mode in ["full_ipa", "always_model"]:
@@ -455,7 +469,7 @@ class InteractiveRoutingSimulator:
             elif current_mode in ["strict_pif", "sticky_model"] and sticky_model_active:
                 use_model = True
             else:
-                if table_port >= self.max_degree or if_states[table_port] == 0 or table_port == ingress_port:
+                if table_port >= self.max_degree or if_states[table_port] == 0 or table_port == ingress_port or is_table_port_disallowed:
                     use_model = True
                     if current_mode in ["strict_pif", "sticky_model"]:
                         sticky_model_active = True
@@ -1046,6 +1060,7 @@ if __name__ == "__main__":
     parser.add_argument("--snap-idx", "-t",  type=int, default=0, help="Snapshot index in dataset to simulate.")
     parser.add_argument("--max-hops", "--ttl", type=int, default=100, help="Maximum TTL/hops for packet walk.")
     parser.add_argument("--routing-mode", "--mode", type=str, choices=["loose_pif", "strict_pif", "full_ipa"], default="loose_pif", help="Routing mode: 'loose_pif' (default, Proactive to IPA Fallback), 'strict_pif' (sticky fallback to NN model), or 'full_ipa' (always use NN model).")
+    parser.add_argument("--allow-gs-relays", action=argparse.BooleanOptionalAction, default=True, help="Allow ground stations to act as intermediate relay hops (default: True). Use --no-allow-gs-relays to force pure space ISLs.")
     parser.add_argument("--auto", action="store_true", help="Auto-play route walk to completion.")
     parser.add_argument("--delay", type=float, default=0.5, help="Delay in seconds between steps during auto-play.")
     parser.add_argument("--export-html", "--html", type=str, nargs='?', const="interactive_route.html", default=None, help="Export 3D Plotly HTML visualization of the simulated path.")
@@ -1057,7 +1072,8 @@ if __name__ == "__main__":
         onnx_path=args.onnx,
         max_hops=args.max_hops,
         snap_idx=args.snap_idx,
-        routing_mode=args.routing_mode
+        routing_mode=args.routing_mode,
+        allow_gs_relays=args.allow_gs_relays
     )
 
     simulator.run_interactive_session(
