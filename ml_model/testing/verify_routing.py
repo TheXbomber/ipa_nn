@@ -84,25 +84,50 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
             if num_nodes < 2:
                 continue
 
-            # Build NetworkX graph of topology snapshot with 3D physical edge distances (meters)
-            nx_graph = nx.Graph()
-            nx_graph.add_nodes_from(range(num_nodes))
+            # Build NetworkX graphs: full_topo_graph (nominal) vs active_g (with failures removed)
+            active_g = nx.Graph()
+            full_topo_graph = nx.Graph()
+            active_g.add_nodes_from(range(num_nodes))
+            full_topo_graph.add_nodes_from(range(num_nodes))
             coords_m = data.x[:, :3] * 7e6
+
+            failed_edges_snap = getattr(data, 'failed_edges', [])
+            failed_set_snap = set(frozenset(e) for e in failed_edges_snap)
+
             for u, v in data.edge_index.t().tolist():
                 pu, pv = coords_m[u], coords_m[v]
                 dist_m = float(torch.norm(pu - pv).item())
-                nx_graph.add_edge(u, v, weight=dist_m)
+                active_g.add_edge(u, v, weight=dist_m)
+                full_topo_graph.add_edge(u, v, weight=dist_m)
 
-            # Build Dijkstra Match-Action Routing Table for all satellite nodes targeting any destination
+            # Reconstruct nominal edges for failed links into full_topo_graph
+            for item in failed_edges_snap:
+                if isinstance(item, (list, tuple, set, frozenset)) and len(item) == 2:
+                    u_idx, v_idx = list(item)
+                    if isinstance(u_idx, int) and isinstance(v_idx, int) and 0 <= u_idx < num_nodes and 0 <= v_idx < num_nodes:
+                        pu, pv = coords_m[u_idx], coords_m[v_idx]
+                        dist_m = float(torch.norm(pu - pv).item())
+                        full_topo_graph.add_edge(u_idx, v_idx, weight=dist_m)
+
+            # Use active_g for packet movement neighbor lookups
+            nx_graph = active_g
+
+            # Build Dijkstra Match-Action Routing Table from full_topo_graph (nominal table before link failure)
             table_all = {}
             node_ids = getattr(data, 'node_ids', None)
             has_node_ids = (node_ids is not None and len(node_ids) == num_nodes)
             if has_node_ids:
                 idx_to_id = {i: nid for i, nid in enumerate(node_ids)}
 
-            for source_node in range(num_nodes):
+            # Extract distinct (src, dst) pairs from dataset for simulation
+            src_nodes = data.src_idx.tolist()
+            dst_nodes = data.dst_idx.tolist()
+            distinct_pairs = list(set(zip(src_nodes, dst_nodes)))[:100]  # sample 100 pairs per snapshot
+            sampled_sources = set(pair[0] for pair in distinct_pairs)
+
+            for source_node in sampled_sources:
                 if has_node_ids:
-                    raw_nbrs = list(nx_graph.neighbors(source_node))
+                    raw_nbrs = list(full_topo_graph.neighbors(source_node))
                     is_gs = idx_to_id[source_node].startswith("gs_")
                     if is_gs and hasattr(data, "x"):
                         src_pos = data.x[source_node, :3]
@@ -113,10 +138,10 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
                         raw_nbrs.sort(key=lambda nbr: idx_to_id[nbr])
                     neighbors_src = raw_nbrs
                 else:
-                    neighbors_src = sorted(list(nx_graph.neighbors(source_node)))
+                    neighbors_src = sorted(list(full_topo_graph.neighbors(source_node)))
 
                 try:
-                    paths = nx.single_source_dijkstra_path(nx_graph, source_node, weight='weight')
+                    paths = nx.single_source_dijkstra_path(full_topo_graph, source_node, weight='weight')
                     for target_node, path in paths.items():
                         if target_node not in table_all:
                             table_all[target_node] = {}
@@ -130,11 +155,6 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
                             table_all[target_node][source_node] = max_degree
                 except Exception:
                     pass
-
-            # Extract distinct (src, dst) pairs from student dataset
-            src_nodes = data.src_idx.tolist()
-            dst_nodes = data.dst_idx.tolist()
-            distinct_pairs = list(set(zip(src_nodes, dst_nodes)))[:100]  # sample 100 pairs per snapshot
 
             for src, dst in distinct_pairs:
                 total_routes += 1
@@ -186,6 +206,7 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
                     table_port = table_all.get(dst, {}).get(curr, max_degree)
                     table_port_valid = (
                         table_port < len(neighbors) and
+                        table_port < len(if_states) and
                         if_states[table_port] == 1 and
                         table_port != ingress_port
                     )
