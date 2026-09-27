@@ -368,8 +368,10 @@ def create_3d_visualization(G: nx.Graph, highlight_path: list[str] = None, title
 
     # --- Plot nodes (Satellites & Ground Stations) ---
     sat_positions = []
+    sat_node_ids = []
     sat_text = []
     gs_positions = []
+    gs_node_ids = []
     gs_text = []
     
     highlight_nodes_info = [] # list of (pos, is_sat, text)
@@ -382,7 +384,7 @@ def create_3d_visualization(G: nx.Graph, highlight_path: list[str] = None, title
         if node in highlight_nodes_set:
             is_sat = (node_type == 'satellite')
             if is_sat:
-                info_text = f"<b>{node}</b> (On Route)<br>Satellite<br>Plane: {data['plane']}<br>Index: {data['sat_idx']}"
+                info_text = f"<b>{node}</b> (On Route)<br>Satellite<br>Plane: {data.get('plane', '')}<br>Index: {data.get('sat_idx', '')}"
             else:
                 info_text = f"<b>{node}</b> (On Route)<br>Ground Station"
             highlight_nodes_info.append((pos, is_sat, info_text))
@@ -390,14 +392,16 @@ def create_3d_visualization(G: nx.Graph, highlight_path: list[str] = None, title
             
         if node_type == 'satellite':
             sat_positions.append(pos)
-            sat_text.append(f"Satellite: {node}<br>Plane: {data['plane']}<br>Index: {data['sat_idx']}")
+            sat_node_ids.append(node)
+            sat_text.append(f"Satellite: {node}<br>Plane: {data.get('plane', '')}<br>Index: {data.get('sat_idx', '')}")
         elif node_type == 'ground_station':
             gs_positions.append(pos)
+            gs_node_ids.append(node)
             gs_text.append(f"Ground Station: {node}")
             
-    # Add Satellites Mesh3d
+    # Add Satellites (Mesh3d 50km radius + visible 7px Scatter3d marker for zoomed-out visibility)
     if sat_positions:
-        sx, sy, sz, si, sj, sk, num_verts = generate_3d_spheres(sat_positions, radius=120000.0, is_satellite=True)
+        sx, sy, sz, si, sj, sk, num_verts = generate_3d_spheres(sat_positions, radius=50000.0, is_satellite=True)
         sat_text_repeated = []
         for txt in sat_text:
             sat_text_repeated.extend([txt] * num_verts)
@@ -405,13 +409,28 @@ def create_3d_visualization(G: nx.Graph, highlight_path: list[str] = None, title
             x=sx, y=sy, z=sz, i=si, j=sj, k=sk,
             color='#64b5f6', opacity=0.9, flatshading=True,
             text=sat_text_repeated, hoverinfo='text',
-            name='Satellite',
+            name='Satellites',
             showlegend=True
         ))
+
+        # Scatter3d markers (size 7, opacity 0.85) ensure dots stay clearly visible when zoomed out
+        sx_p = [p[0] for p in sat_positions]
+        sy_p = [p[1] for p in sat_positions]
+        sz_p = [p[2] for p in sat_positions]
+        fig.add_trace(go.Scatter3d(
+            x=sx_p, y=sy_p, z=sz_p,
+            mode='markers',
+            marker=dict(size=7, color='#64b5f6', opacity=0.85),
+            text=sat_text,
+            customdata=[[s] for s in sat_node_ids],
+            hoverinfo='text',
+            name='Satellite Nodes',
+            showlegend=False
+        ))
         
-    # Add Ground Stations Mesh3d
+    # Add Ground Stations (Mesh3d 70km radius + visible 9px diamond Scatter3d marker)
     if gs_positions:
-        mx, my, mz, mi, mj, mk, num_verts = generate_3d_spheres(gs_positions, radius=150000.0, is_satellite=False)
+        mx, my, mz, mi, mj, mk, num_verts = generate_3d_spheres(gs_positions, radius=70000.0, is_satellite=False)
         gs_text_repeated = []
         for txt in gs_text:
             gs_text_repeated.extend([txt] * num_verts)
@@ -419,31 +438,23 @@ def create_3d_visualization(G: nx.Graph, highlight_path: list[str] = None, title
             x=mx, y=my, z=mz, i=mi, j=mj, k=mk,
             color='#ff7043', opacity=0.95, flatshading=True,
             text=gs_text_repeated, hoverinfo='text',
-            name='Ground Station',
+            name='Ground Stations',
             showlegend=True
         ))
-        
-    # Add Highlighted Nodes Mesh3d
-    if highlight_nodes_info:
-        hx, hy, hz, hi, hj, hk = [], [], [], [], [], []
-        highlight_text_repeated = []
-        for idx, (pos, is_sat, txt) in enumerate(highlight_nodes_info):
-            cur_x, cur_y, cur_z, cur_i, cur_j, cur_k, num_verts = generate_3d_spheres([pos], radius=150000.0 if is_sat else 180000.0, is_satellite=is_sat)
-            shift = idx * num_verts
-            hx.extend(cur_x)
-            hy.extend(cur_y)
-            hz.extend(cur_z)
-            hi.extend([val + shift for val in cur_i])
-            hj.extend([val + shift for val in cur_j])
-            hk.extend([val + shift for val in cur_k])
-            highlight_text_repeated.extend([txt] * num_verts)
-            
-        fig.add_trace(go.Mesh3d(
-            x=hx, y=hy, z=hz, i=hi, j=hj, k=hk,
-            color='#00ffcc', opacity=1.0, flatshading=True,
-            text=highlight_text_repeated, hoverinfo='text',
-            name='Route Node',
-            showlegend=True
+
+        # Scatter3d markers (size 9, opacity 0.95) ensure ground stations stay clearly visible when zoomed out
+        gx_p = [p[0] for p in gs_positions]
+        gy_p = [p[1] for p in gs_positions]
+        gz_p = [p[2] for p in gs_positions]
+        fig.add_trace(go.Scatter3d(
+            x=gx_p, y=gy_p, z=gz_p,
+            mode='markers',
+            marker=dict(size=9, color='#ff7043', symbol='diamond', opacity=0.95),
+            text=gs_text,
+            customdata=[[g] for g in gs_node_ids],
+            hoverinfo='text',
+            name='Ground Station Nodes',
+            showlegend=False
         ))
 
     # Add Highlighted Nodes Scatter3d
@@ -491,6 +502,7 @@ def create_3d_visualization(G: nx.Graph, highlight_path: list[str] = None, title
         margin=dict(r=0, l=0, b=0, t=40)
     )
     
+    fig._network_graph = G
     return fig
 
 def create_animated_3d_visualization(sim_results: dict[float, tuple[nx.Graph, list[dict]]],
@@ -777,7 +789,7 @@ def create_animated_3d_visualization(sim_results: dict[float, tuple[nx.Graph, li
                 sat_text.append(f"Satellite: {node}<br>Plane: {data['plane']}<br>Index: {data['sat_idx']}")
                 
         if sat_positions:
-            sx, sy, sz, si, sj, sk, num_verts = generate_3d_spheres(sat_positions, radius=120000.0, is_satellite=True)
+            sx, sy, sz, si, sj, sk, num_verts = generate_3d_spheres(sat_positions, radius=50000.0, is_satellite=True)
             sat_text_repeated = []
             for txt in sat_text:
                 sat_text_repeated.extend([txt] * num_verts)
@@ -961,13 +973,219 @@ def create_animated_3d_visualization(sim_results: dict[float, tuple[nx.Graph, li
     
     return fig
 
-def export_visualization_html(fig: go.Figure, output_path: str):
+def inject_hover_highlight_script(html_content: str, G: nx.Graph) -> str:
     """
-    Exports the Plotly figure to a standalone HTML file.
+    Injects custom high-performance client-side JavaScript and CSS into a Plotly HTML string.
+    When a user hovers over any satellite or ground station node, all connected links
+    (ISLs and GSLs) are dynamically highlighted in bright glowing yellow, and a floating
+    dark-mode HUD overlay displays node metadata.
     """
-    fig.write_html(
-        output_path,
+    if G is None or not isinstance(G, nx.Graph):
+        return html_content
+
+    import json
+    import math
+
+    node_adjacency = {}
+    node_info = {}
+
+    for u in G.nodes():
+        data = G.nodes[u]
+        pos_u = data.get('pos')
+        if pos_u is None:
+            continue
+        pos_u_list = pos_u.tolist() if isinstance(pos_u, np.ndarray) else list(pos_u)
+
+        x, y, z = pos_u_list[0], pos_u_list[1], pos_u_list[2]
+        r = math.sqrt(x**2 + y**2 + z**2)
+        lat = math.degrees(math.asin(max(-1.0, min(1.0, z / max(r, 1e-6)))))
+        lon = math.degrees(math.atan2(y, x))
+
+        n_type = data.get('type', 'node')
+        plane = data.get('plane', None)
+        sat_idx = data.get('sat_idx', None)
+
+        node_info[str(u)] = {
+            'type': 'Satellite' if n_type == 'satellite' else 'Ground Station',
+            'lat_lon': f"{lat:.2f}°, {lon:.2f}°",
+            'plane': plane,
+            'sat_idx': sat_idx,
+            'pos': pos_u_list
+        }
+
+        links = []
+        for v in G.neighbors(u):
+            pos_v = G.nodes[v].get('pos')
+            if pos_v is not None:
+                pos_v_list = pos_v.tolist() if isinstance(pos_v, np.ndarray) else list(pos_v)
+                links.append([pos_u_list, pos_v_list, str(v)])
+
+        node_adjacency[str(u)] = links
+
+    adj_json = json.dumps(node_adjacency)
+    info_json = json.dumps(node_info)
+
+    js_code = r"""
+    <!-- NODE LINK HOVER HIGHLIGHTING & HUD INJECTION -->
+    <script>
+    window.NODE_ADJACENCY = __NODE_ADJACENCY__;
+    window.NODE_INFO = __NODE_INFO__;
+
+    document.addEventListener("DOMContentLoaded", function() {
+        function initHoverHighlighting() {
+            var plotDivs = document.getElementsByClassName("plotly-graph-div");
+            if (!plotDivs || plotDivs.length === 0) {
+                setTimeout(initHoverHighlighting, 150);
+                return;
+            }
+            var gd = plotDivs[0];
+            var nodeAdjacency = window.NODE_ADJACENCY || {};
+            var nodeInfo = window.NODE_INFO || {};
+
+            // Inject HUD Container Panel
+            var hud = document.createElement("div");
+            hud.id = "hover-node-hud";
+            hud.style.cssText = "position: absolute; top: 16px; right: 16px; background: rgba(11, 15, 25, 0.90); backdrop-filter: blur(12px); color: #f8fafc; border: 1px solid rgba(56, 189, 248, 0.6); border-radius: 10px; padding: 12px 18px; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 13px; z-index: 9999; pointer-events: none; display: none; box-shadow: 0 8px 32px rgba(0,0,0,0.7); line-height: 1.5; min-width: 220px;";
+            if (gd.parentNode) gd.parentNode.style.position = "relative";
+            (gd.parentNode || document.body).appendChild(hud);
+
+            var highlightTraceIdx = -1;
+            for (var k = 0; k < gd.data.length; k++) {
+                if (gd.data[k].name === 'Hovered Links') {
+                    highlightTraceIdx = k;
+                    break;
+                }
+            }
+
+            var currentDisplayedNodeId = null;
+            var targetHoverNodeId = null;
+            var isRestyling = false;
+            var rafId = null;
+
+            function applyHighlightUpdate() {
+                if (isRestyling) return;
+                if (targetHoverNodeId === currentDisplayedNodeId) return;
+
+                var nodeId = targetHoverNodeId;
+                currentDisplayedNodeId = nodeId;
+
+                var hx = [null], hy = [null], hz = [null];
+                if (nodeId && nodeInfo[nodeId]) {
+                    var links = nodeAdjacency[nodeId] || [];
+                    var info = nodeInfo[nodeId] || {};
+
+                    // Update HUD Overlay
+                    var typeIcon = (info.type === 'Satellite') ? '🛰️' : '📡';
+                    var planeStr = (info.plane !== null && info.plane !== undefined) ? (" | Plane " + info.plane + " #" + info.sat_idx) : "";
+                    hud.style.display = "block";
+                    hud.innerHTML = "<div style='color:#38bdf8; font-weight:bold; font-size:14px; border-bottom:1px solid rgba(255,255,255,0.12); padding-bottom:5px; margin-bottom:6px;'>" + typeIcon + " " + nodeId + "</div>" +
+                                    "<div><span style='color:#94a3b8;'>Type:</span> <span style='color:#facc15; font-weight:bold;'>" + (info.type || 'Node') + planeStr + "</span></div>" +
+                                    "<div><span style='color:#94a3b8;'>Position:</span> <span style='color:#e2e8f0;'>" + (info.lat_lon || 'N/A') + "</span></div>" +
+                                    "<div><span style='color:#94a3b8;'>Connected Links:</span> <span style='color:#4ade80; font-weight:bold;'>" + links.length + " links</span></div>";
+
+                    if (links.length > 0) {
+                        hx = []; hy = []; hz = [];
+                        for (var i = 0; i < links.length; i++) {
+                            var p1 = links[i][0];
+                            var p2 = links[i][1];
+                            hx.push(p1[0], p2[0], null);
+                            hy.push(p1[1], p2[1], null);
+                            hz.push(p1[2], p2[2], null);
+                        }
+                    }
+                } else {
+                    hud.style.display = "none";
+                }
+
+                if (highlightTraceIdx < 0 || highlightTraceIdx >= gd.data.length) return;
+
+                isRestyling = true;
+                Plotly.restyle(gd, { x: [hx], y: [hy], z: [hz] }, [highlightTraceIdx]).then(function() {
+                    isRestyling = false;
+                    if (targetHoverNodeId !== currentDisplayedNodeId) {
+                        if (rafId) cancelAnimationFrame(rafId);
+                        rafId = requestAnimationFrame(applyHighlightUpdate);
+                    }
+                }).catch(function() {
+                    isRestyling = false;
+                    if (targetHoverNodeId !== currentDisplayedNodeId) {
+                        if (rafId) cancelAnimationFrame(rafId);
+                        rafId = requestAnimationFrame(applyHighlightUpdate);
+                    }
+                });
+            }
+
+            gd.on('plotly_hover', function(data) {
+                if (!data || !data.points || data.points.length === 0) return;
+                var pt = data.points[0];
+
+                var nodeId = null;
+                if (Array.isArray(pt.customdata) && pt.customdata.length > 0) {
+                    nodeId = pt.customdata[0];
+                } else if (typeof pt.customdata === "string") {
+                    nodeId = pt.customdata;
+                } else if (pt.text) {
+                    var rawText = pt.text;
+                    var m = rawText.match(/(?:Satellite|Ground Station):\s*([\w_-]+)/i) || rawText.match(/<b>([\w_-]+)<\/b>/i) || rawText.match(/^([\w_-]+)/);
+                    if (m) nodeId = m[1];
+                }
+
+                if (nodeId && nodeInfo[nodeId]) {
+                    targetHoverNodeId = nodeId;
+                    if (!isRestyling) {
+                        if (rafId) cancelAnimationFrame(rafId);
+                        rafId = requestAnimationFrame(applyHighlightUpdate);
+                    }
+                }
+            });
+
+            gd.on('plotly_unhover', function(data) {
+                targetHoverNodeId = null;
+                if (!isRestyling) {
+                    if (rafId) cancelAnimationFrame(rafId);
+                    rafId = requestAnimationFrame(applyHighlightUpdate);
+                }
+            });
+        }
+
+        initHoverHighlighting();
+    });
+    </script>
+    """.replace("__NODE_ADJACENCY__", adj_json).replace("__NODE_INFO__", info_json)
+
+    if "</body>" in html_content:
+        return html_content.replace("</body>", js_code + "\n</body>")
+    else:
+        return html_content + js_code
+
+def export_visualization_html(fig: go.Figure, output_path: str, G: nx.Graph = None):
+    """
+    Exports the Plotly figure to a standalone HTML file with interactive node hover link highlighting.
+    """
+    if G is None:
+        G = getattr(fig, '_network_graph', None)
+
+    if G is not None:
+        has_hover_trace = any(getattr(tr, 'name', '') == 'Hovered Links' for tr in fig.data)
+        if not has_hover_trace:
+            fig.add_trace(go.Scatter3d(
+                x=[None], y=[None], z=[None],
+                mode='lines',
+                line=dict(color='#ff00ff', width=9),
+                name='Hovered Links',
+                hoverinfo='skip',
+                visible=True,
+                showlegend=False
+            ))
+
+    html_content = fig.to_html(
         include_plotlyjs='cdn',
         full_html=True,
         config={'responsive': True}
     )
+
+    if G is not None:
+        html_content = inject_hover_highlight_script(html_content, G)
+
+    with open(output_path, 'w', encoding='utf-8') as f:
+        f.write(html_content)

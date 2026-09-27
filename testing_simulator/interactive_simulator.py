@@ -784,9 +784,9 @@ def export_route_html(snap_data, visited_indices, opt_indices, idx_to_id, output
 
     try:
         try:
-            from src.visualization import generate_earth_sphere, generate_3d_spheres
+            from src.visualization import generate_earth_sphere, generate_3d_spheres, export_visualization_html
         except ImportError:
-            from satellite_simulator.src.visualization import generate_earth_sphere, generate_3d_spheres
+            from satellite_simulator.src.visualization import generate_earth_sphere, generate_3d_spheres, export_visualization_html
         x_e, y_e, z_e, texture, colorscale = generate_earth_sphere(width=1024, height=512)
     except Exception as e:
         print(f"Warning: Could not load 3D Earth texture ({e}). Using default sphere.")
@@ -844,10 +844,10 @@ def export_route_html(snap_data, visited_indices, opt_indices, idx_to_id, output
     gs_pos = node_positions[is_gs]
     gs_ids = [idx_to_id[i] for i in range(len(snap_data.x)) if is_gs[i]]
 
-    # Satellites
+    # Satellites (Mesh3d 50km radius + visible 7px Scatter3d marker for zoomed-out visibility)
     if len(sat_pos) > 0:
         if generate_3d_spheres is not None:
-            sx, sy, sz, si, sj, sk, num_verts = generate_3d_spheres(sat_pos, radius=120000.0, is_satellite=True)
+            sx, sy, sz, si, sj, sk, num_verts = generate_3d_spheres(sat_pos, radius=50000.0, is_satellite=True)
             sat_text_repeated = []
             for txt in sat_ids:
                 sat_text_repeated.extend([f"Satellite: {txt}"] * num_verts)
@@ -857,18 +857,23 @@ def export_route_html(snap_data, visited_indices, opt_indices, idx_to_id, output
                 text=sat_text_repeated, hoverinfo='text',
                 name='Satellites'
             ))
-        else:
-            traces.append(go.Scatter3d(
-                x=sat_pos[:, 0], y=sat_pos[:, 1], z=sat_pos[:, 2],
-                mode='markers',
-                marker=dict(size=4, color='#64b5f6', opacity=0.8),
-                name='Satellites', text=sat_ids, hoverinfo='text'
-            ))
 
-    # Ground Stations
+        # Scatter3d markers (size 7, opacity 0.85) ensure dots stay clearly visible when zoomed out
+        traces.append(go.Scatter3d(
+            x=sat_pos[:, 0], y=sat_pos[:, 1], z=sat_pos[:, 2],
+            mode='markers',
+            marker=dict(size=7, color='#64b5f6', opacity=0.85),
+            text=[f"Satellite: {txt}" for txt in sat_ids],
+            customdata=[[txt] for txt in sat_ids],
+            hoverinfo='text',
+            name='Satellite Nodes',
+            showlegend=False
+        ))
+
+    # Ground Stations (Mesh3d 70km radius + visible 9px diamond Scatter3d marker)
     if len(gs_pos) > 0:
         if generate_3d_spheres is not None:
-            gx, gy, gz, gi, gj, gk, num_verts = generate_3d_spheres(gs_pos, radius=160000.0, is_satellite=False)
+            gx, gy, gz, gi, gj, gk, num_verts = generate_3d_spheres(gs_pos, radius=70000.0, is_satellite=False)
             gs_text_repeated = []
             for txt in gs_ids:
                 gs_text_repeated.extend([f"Ground Station: {txt}"] * num_verts)
@@ -878,13 +883,18 @@ def export_route_html(snap_data, visited_indices, opt_indices, idx_to_id, output
                 text=gs_text_repeated, hoverinfo='text',
                 name='Ground Stations'
             ))
-        else:
-            traces.append(go.Scatter3d(
-                x=gs_pos[:, 0], y=gs_pos[:, 1], z=gs_pos[:, 2],
-                mode='markers+text',
-                marker=dict(size=8, color='#ffb74d', symbol='diamond'),
-                text=gs_ids, textposition="top center", name='Ground Stations', hoverinfo='text'
-            ))
+
+        # Scatter3d markers (size 9, opacity 0.95) ensure ground stations stay clearly visible when zoomed out
+        traces.append(go.Scatter3d(
+            x=gs_pos[:, 0], y=gs_pos[:, 1], z=gs_pos[:, 2],
+            mode='markers',
+            marker=dict(size=9, color='#ff7043', symbol='diamond', opacity=0.95),
+            text=[f"Ground Station: {txt}" for txt in gs_ids],
+            customdata=[[txt] for txt in gs_ids],
+            hoverinfo='text',
+            name='Ground Station Nodes',
+            showlegend=False
+        ))
 
     # Active ISL Links
     edges = snap_data.edge_index.t().tolist()
@@ -1019,7 +1029,25 @@ def export_route_html(snap_data, visited_indices, opt_indices, idx_to_id, output
         margin=dict(r=0, l=0, b=0, t=50)
     )
 
-    fig.write_html(output_path, include_plotlyjs='cdn', full_html=True, config={'responsive': True})
+    # Reconstruct NetworkX Graph for interactive node hover link highlighting
+    import networkx as nx
+    topo_graph = nx.Graph()
+    for idx, pos in enumerate(node_positions):
+        nid = idx_to_id[idx]
+        is_sat_node = not is_gs[idx]
+        if is_sat_node:
+            parts = nid.split("_")
+            plane = int(parts[1]) if len(parts) >= 2 and parts[1].isdigit() else None
+            sat_idx = int(parts[2]) if len(parts) >= 3 and parts[2].isdigit() else None
+            topo_graph.add_node(nid, type="satellite", pos=pos, plane=plane, sat_idx=sat_idx)
+        else:
+            topo_graph.add_node(nid, type="ground_station", pos=pos)
+
+    for u_n, v_n in edges:
+        if frozenset({u_n, v_n}) not in failed_idx_pairs:
+            topo_graph.add_edge(idx_to_id[u_n], idx_to_id[v_n])
+
+    export_visualization_html(fig, output_path, G=topo_graph)
     print(f"📊 Exported Textured 3D HTML Path Visualization to: '{os.path.abspath(output_path)}'")
 
 
