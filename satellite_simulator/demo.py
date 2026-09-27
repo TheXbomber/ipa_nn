@@ -29,6 +29,7 @@ def main(
     T=100, P=5, F=2, inc=53.0, alt=550.0,
     gs_1="London", gs_2="Tokyo", stations_file=None,
     duration=1800.0, step=60.0,
+    min_elevation=25.0, inter_plane_strategy='closest', gsl_strategy='all_visible',
     export_dataset=True, visualization=True
 ):
     print("=" * 60)
@@ -67,9 +68,9 @@ def main(
         constellation=constellation,
         ground_stations=ground_stations,
         max_isl_distance=4500000.0, # ISLs can be up to 4500 km
-        min_elevation_deg=25, # GSL elevation threshold set to 7 deg
-        inter_plane_strategy='closest', # Can be 'grid' or 'closest'
-        gsl_strategy='all_visible'       # Connect each GS to closest visible satellite (can be 'closest' or 'all_visible')
+        min_elevation_deg=min_elevation,
+        inter_plane_strategy=inter_plane_strategy,
+        gsl_strategy=gsl_strategy
     )
 
     # Run Simulation
@@ -130,6 +131,9 @@ if __name__ == "__main__":
     parser.add_argument("--stations", "--stations-file", dest="stations_file", type=str, default=None, help="Path to JSON file specifying custom ground stations")
     parser.add_argument("-d", "--duration", type=float, default=1800.0, help="Simulation duration in seconds (default: 1800.0s / 30 mins)")
     parser.add_argument("-s", "--step", "--timestep", dest="step", type=float, default=60.0, help="Simulation time step in seconds (default: 60.0s)")
+    parser.add_argument("--min-elevation", type=float, default=25.0, help="Minimum GSL elevation threshold in degrees (default: 25.0)")
+    parser.add_argument("--inter-plane-strategy", type=str, default="closest", choices=["grid", "closest", "none"], help="Strategy for inter-plane ISLs (default: 'closest')")
+    parser.add_argument("--gsl-strategy", type=str, default="all_visible", choices=["closest", "all_visible"], help="Strategy for GSL connections (default: 'all_visible')")
     parser.add_argument("--export-dataset", action=argparse.BooleanOptionalAction, default=True, help="Export topology and routing dataset JSONL files (default: True). Use --no-export-dataset to skip.")
     parser.add_argument("--visualization", "--viz", dest="visualization", action=argparse.BooleanOptionalAction, default=True, help="Generate interactive 3D HTML visualization (default: True). Use --no-visualization to skip.")
     
@@ -145,6 +149,9 @@ if __name__ == "__main__":
         stations_file=args.stations_file,
         duration=args.duration,
         step=args.step,
+        min_elevation=args.min_elevation,
+        inter_plane_strategy=args.inter_plane_strategy,
+        gsl_strategy=args.gsl_strategy,
         export_dataset=args.export_dataset,
         visualization=args.visualization
     )
