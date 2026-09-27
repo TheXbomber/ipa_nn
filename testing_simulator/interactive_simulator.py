@@ -844,57 +844,39 @@ def export_route_html(snap_data, visited_indices, opt_indices, idx_to_id, output
     gs_pos = node_positions[is_gs]
     gs_ids = [idx_to_id[i] for i in range(len(snap_data.x)) if is_gs[i]]
 
-    # Satellites (Mesh3d 50km radius + visible 7px Scatter3d marker for zoomed-out visibility)
+    # Satellites (3D Mesh spheres with per-vertex customdata for instant hover detection across entire sphere)
     if len(sat_pos) > 0:
         if generate_3d_spheres is not None:
-            sx, sy, sz, si, sj, sk, num_verts = generate_3d_spheres(sat_pos, radius=50000.0, is_satellite=True)
+            sx, sy, sz, si, sj, sk, num_verts = generate_3d_spheres(sat_pos, radius=55000.0, is_satellite=True)
             sat_text_repeated = []
+            sat_customdata_repeated = []
             for txt in sat_ids:
                 sat_text_repeated.extend([f"Satellite: {txt}"] * num_verts)
+                sat_customdata_repeated.extend([[txt]] * num_verts)
             traces.append(go.Mesh3d(
                 x=sx, y=sy, z=sz, i=si, j=sj, k=sk,
-                color='#64b5f6', opacity=0.9, flatshading=True,
-                text=sat_text_repeated, hoverinfo='text',
+                color='#64b5f6', opacity=0.95, flatshading=True,
+                text=sat_text_repeated, customdata=sat_customdata_repeated,
+                hoverinfo='text',
                 name='Satellites'
             ))
 
-        # Scatter3d markers (size 7, opacity 0.85) ensure dots stay clearly visible when zoomed out
-        traces.append(go.Scatter3d(
-            x=sat_pos[:, 0], y=sat_pos[:, 1], z=sat_pos[:, 2],
-            mode='markers',
-            marker=dict(size=7, color='#64b5f6', opacity=0.85),
-            text=[f"Satellite: {txt}" for txt in sat_ids],
-            customdata=[[txt] for txt in sat_ids],
-            hoverinfo='text',
-            name='Satellite Nodes',
-            showlegend=False
-        ))
-
-    # Ground Stations (Mesh3d 70km radius + visible 9px diamond Scatter3d marker)
+    # Ground Stations (3D Mesh spheres with per-vertex customdata for instant hover detection across entire sphere)
     if len(gs_pos) > 0:
         if generate_3d_spheres is not None:
-            gx, gy, gz, gi, gj, gk, num_verts = generate_3d_spheres(gs_pos, radius=70000.0, is_satellite=False)
+            gx, gy, gz, gi, gj, gk, num_verts = generate_3d_spheres(gs_pos, radius=75000.0, is_satellite=False)
             gs_text_repeated = []
+            gs_customdata_repeated = []
             for txt in gs_ids:
                 gs_text_repeated.extend([f"Ground Station: {txt}"] * num_verts)
+                gs_customdata_repeated.extend([[txt]] * num_verts)
             traces.append(go.Mesh3d(
                 x=gx, y=gy, z=gz, i=gi, j=gj, k=gk,
                 color='#ff7043', opacity=0.95, flatshading=True,
-                text=gs_text_repeated, hoverinfo='text',
+                text=gs_text_repeated, customdata=gs_customdata_repeated,
+                hoverinfo='text',
                 name='Ground Stations'
             ))
-
-        # Scatter3d markers (size 9, opacity 0.95) ensure ground stations stay clearly visible when zoomed out
-        traces.append(go.Scatter3d(
-            x=gs_pos[:, 0], y=gs_pos[:, 1], z=gs_pos[:, 2],
-            mode='markers',
-            marker=dict(size=9, color='#ff7043', symbol='diamond', opacity=0.95),
-            text=[f"Ground Station: {txt}" for txt in gs_ids],
-            customdata=[[txt] for txt in gs_ids],
-            hoverinfo='text',
-            name='Ground Station Nodes',
-            showlegend=False
-        ))
 
     # Active ISL Links
     edges = snap_data.edge_index.t().tolist()

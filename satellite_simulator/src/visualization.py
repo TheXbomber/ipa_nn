@@ -399,62 +399,38 @@ def create_3d_visualization(G: nx.Graph, highlight_path: list[str] = None, title
             gs_node_ids.append(node)
             gs_text.append(f"Ground Station: {node}")
             
-    # Add Satellites (Mesh3d 50km radius + visible 7px Scatter3d marker for zoomed-out visibility)
+    # Add Satellites (3D Mesh spheres with per-vertex customdata for instant 3D sphere hover highlighting)
     if sat_positions:
-        sx, sy, sz, si, sj, sk, num_verts = generate_3d_spheres(sat_positions, radius=50000.0, is_satellite=True)
+        sx, sy, sz, si, sj, sk, num_verts = generate_3d_spheres(sat_positions, radius=55000.0, is_satellite=True)
         sat_text_repeated = []
-        for txt in sat_text:
+        sat_customdata_repeated = []
+        for txt, nid in zip(sat_text, sat_node_ids):
             sat_text_repeated.extend([txt] * num_verts)
+            sat_customdata_repeated.extend([[nid]] * num_verts)
         fig.add_trace(go.Mesh3d(
             x=sx, y=sy, z=sz, i=si, j=sj, k=sk,
-            color='#64b5f6', opacity=0.9, flatshading=True,
-            text=sat_text_repeated, hoverinfo='text',
+            color='#64b5f6', opacity=0.95, flatshading=True,
+            text=sat_text_repeated, customdata=sat_customdata_repeated,
+            hoverinfo='text',
             name='Satellites',
             showlegend=True
         ))
-
-        # Scatter3d markers (size 7, opacity 0.85) ensure dots stay clearly visible when zoomed out
-        sx_p = [p[0] for p in sat_positions]
-        sy_p = [p[1] for p in sat_positions]
-        sz_p = [p[2] for p in sat_positions]
-        fig.add_trace(go.Scatter3d(
-            x=sx_p, y=sy_p, z=sz_p,
-            mode='markers',
-            marker=dict(size=7, color='#64b5f6', opacity=0.85),
-            text=sat_text,
-            customdata=[[s] for s in sat_node_ids],
-            hoverinfo='text',
-            name='Satellite Nodes',
-            showlegend=False
-        ))
         
-    # Add Ground Stations (Mesh3d 70km radius + visible 9px diamond Scatter3d marker)
+    # Add Ground Stations (3D Mesh spheres with per-vertex customdata for instant 3D sphere hover highlighting)
     if gs_positions:
-        mx, my, mz, mi, mj, mk, num_verts = generate_3d_spheres(gs_positions, radius=70000.0, is_satellite=False)
+        mx, my, mz, mi, mj, mk, num_verts = generate_3d_spheres(gs_positions, radius=75000.0, is_satellite=False)
         gs_text_repeated = []
-        for txt in gs_text:
+        gs_customdata_repeated = []
+        for txt, nid in zip(gs_text, gs_node_ids):
             gs_text_repeated.extend([txt] * num_verts)
+            gs_customdata_repeated.extend([[nid]] * num_verts)
         fig.add_trace(go.Mesh3d(
             x=mx, y=my, z=mz, i=mi, j=mj, k=mk,
             color='#ff7043', opacity=0.95, flatshading=True,
-            text=gs_text_repeated, hoverinfo='text',
+            text=gs_text_repeated, customdata=gs_customdata_repeated,
+            hoverinfo='text',
             name='Ground Stations',
             showlegend=True
-        ))
-
-        # Scatter3d markers (size 9, opacity 0.95) ensure ground stations stay clearly visible when zoomed out
-        gx_p = [p[0] for p in gs_positions]
-        gy_p = [p[1] for p in gs_positions]
-        gz_p = [p[2] for p in gs_positions]
-        fig.add_trace(go.Scatter3d(
-            x=gx_p, y=gy_p, z=gz_p,
-            mode='markers',
-            marker=dict(size=9, color='#ff7043', symbol='diamond', opacity=0.95),
-            text=gs_text,
-            customdata=[[g] for g in gs_node_ids],
-            hoverinfo='text',
-            name='Ground Station Nodes',
-            showlegend=False
         ))
 
     # Add Highlighted Nodes Scatter3d
@@ -1058,15 +1034,21 @@ def inject_hover_highlight_script(html_content: str, G: nx.Graph) -> str:
             }
 
             var currentDisplayedNodeId = null;
-            var targetHoverNodeId = null;
+            var pendingHoverNodeId = null;
             var isRestyling = false;
-            var rafId = null;
+
+            function scheduleUpdate(nodeId) {
+                pendingHoverNodeId = nodeId;
+                if (!isRestyling) {
+                    requestAnimationFrame(applyHighlightUpdate);
+                }
+            }
 
             function applyHighlightUpdate() {
                 if (isRestyling) return;
-                if (targetHoverNodeId === currentDisplayedNodeId) return;
+                if (pendingHoverNodeId === currentDisplayedNodeId) return;
 
-                var nodeId = targetHoverNodeId;
+                var nodeId = pendingHoverNodeId;
                 currentDisplayedNodeId = nodeId;
 
                 var hx = [null], hy = [null], hz = [null];
@@ -1102,15 +1084,13 @@ def inject_hover_highlight_script(html_content: str, G: nx.Graph) -> str:
                 isRestyling = true;
                 Plotly.restyle(gd, { x: [hx], y: [hy], z: [hz] }, [highlightTraceIdx]).then(function() {
                     isRestyling = false;
-                    if (targetHoverNodeId !== currentDisplayedNodeId) {
-                        if (rafId) cancelAnimationFrame(rafId);
-                        rafId = requestAnimationFrame(applyHighlightUpdate);
+                    if (pendingHoverNodeId !== currentDisplayedNodeId) {
+                        requestAnimationFrame(applyHighlightUpdate);
                     }
                 }).catch(function() {
                     isRestyling = false;
-                    if (targetHoverNodeId !== currentDisplayedNodeId) {
-                        if (rafId) cancelAnimationFrame(rafId);
-                        rafId = requestAnimationFrame(applyHighlightUpdate);
+                    if (pendingHoverNodeId !== currentDisplayedNodeId) {
+                        requestAnimationFrame(applyHighlightUpdate);
                     }
                 });
             }
@@ -1131,20 +1111,14 @@ def inject_hover_highlight_script(html_content: str, G: nx.Graph) -> str:
                 }
 
                 if (nodeId && nodeInfo[nodeId]) {
-                    targetHoverNodeId = nodeId;
-                    if (!isRestyling) {
-                        if (rafId) cancelAnimationFrame(rafId);
-                        rafId = requestAnimationFrame(applyHighlightUpdate);
-                    }
+                    if (nodeId === pendingHoverNodeId && nodeId === currentDisplayedNodeId) return;
+                    scheduleUpdate(nodeId);
                 }
             });
 
             gd.on('plotly_unhover', function(data) {
-                targetHoverNodeId = null;
-                if (!isRestyling) {
-                    if (rafId) cancelAnimationFrame(rafId);
-                    rafId = requestAnimationFrame(applyHighlightUpdate);
-                }
+                if (pendingHoverNodeId === null && currentDisplayedNodeId === null) return;
+                scheduleUpdate(null);
             });
         }
 
