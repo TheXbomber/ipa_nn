@@ -133,7 +133,8 @@ if __name__ == "__main__":
     parser.add_argument("-s", "--step", "--timestep", dest="step", type=float, default=60.0, help="Simulation time step in seconds (default: 60.0s)")
     parser.add_argument("--min-elevation", type=float, default=25.0, help="Minimum GSL elevation threshold in degrees (default: 25.0)")
     parser.add_argument("--inter-plane-strategy", type=str, default="closest", choices=["grid", "closest", "none"], help="Strategy for inter-plane ISLs (default: 'closest')")
-    parser.add_argument("--gsl-strategy", type=str, default="all_visible", choices=["closest", "all_visible"], help="Strategy for GSL connections (default: 'all_visible')")
+    parser.add_argument("--gsl-strategy", type=str, default="closest_k", choices=["closest", "closest_k", "all_visible"], help="Strategy for GSL connections (default: 'closest_k')")
+    parser.add_argument("--max-gsl-links", type=int, default=8, help="Maximum GSL links per Ground Station for closest_k strategy (default: 8)")
     parser.add_argument("--export-dataset", action=argparse.BooleanOptionalAction, default=True, help="Export topology and routing dataset JSONL files (default: True). Use --no-export-dataset to skip.")
     parser.add_argument("--visualization", "--viz", dest="visualization", action=argparse.BooleanOptionalAction, default=True, help="Generate interactive 3D HTML visualization (default: True). Use --no-visualization to skip.")
     

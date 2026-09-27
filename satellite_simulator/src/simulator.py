@@ -13,9 +13,9 @@ class SatelliteRoutingSimulator:
     Supports running the simulation, tracking metrics, and exporting training data.
     """
     def __init__(self, constellation: WalkerDeltaConstellation, ground_stations: list[GroundStation],
-                 max_isl_distance: float = 5000000.0, min_elevation_deg: float = 25.0,
-                 inter_plane_strategy: str = 'closest', gsl_strategy: str = 'all_visible',
-                 atmosphere_margin_m: float = 80000.0):
+                 max_isl_distance: float = 4500000.0, min_elevation_deg: float = 25.0,
+                 inter_plane_strategy: str = 'closest', gsl_strategy: str = 'closest_k',
+                 max_gsl_links: int = 8, atmosphere_margin_m: float = 80000.0):
         
         self.constellation = constellation
         self.ground_stations = ground_stations
@@ -27,6 +27,7 @@ class SatelliteRoutingSimulator:
             min_elevation_deg=min_elevation_deg,
             inter_plane_strategy=inter_plane_strategy,
             gsl_strategy=gsl_strategy,
+            max_gsl_links=max_gsl_links,
             atmosphere_margin_m=atmosphere_margin_m
         )
         

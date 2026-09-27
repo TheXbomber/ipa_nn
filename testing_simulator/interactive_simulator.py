@@ -160,7 +160,7 @@ class InteractiveRoutingSimulator:
             if torch.cuda.is_available():
                 torch.cuda.synchronize()
 
-    def _build_match_action_table(self, full_graph, num_nodes, id_to_idx, idx_to_id):
+    def _build_match_action_table(self, full_graph, num_nodes, id_to_idx, idx_to_id, coords_m=None, snap_data=None):
         """Builds static Dijkstra Match-Action Routing Tables for all satellite nodes targeting Ground Station destinations."""
         g = nx.Graph()
         g.add_nodes_from(range(num_nodes))
@@ -170,8 +170,30 @@ class InteractiveRoutingSimulator:
         table = {}
         for source_node in range(num_nodes):
             raw_nbrs = list(full_graph.neighbors(source_node))
-            nbrs_str_sorted = sorted([idx_to_id[nbr] for nbr in raw_nbrs])
-            neighbors_src = [id_to_idx[nid] for nid in nbrs_str_sorted]
+            is_gs = idx_to_id[source_node].startswith("gs_") or (
+                snap_data is not None and hasattr(snap_data, "x") and snap_data.x[source_node, 3].item() == 0.0
+            ) or (full_graph.nodes[source_node].get('type') == 'ground_station')
+            
+            if is_gs and coords_m is not None:
+                curr_pos = coords_m[source_node][:3]
+                def gs_dist(nbr_idx):
+                    n_pos = coords_m[nbr_idx][:3]
+                    return float(torch.norm(n_pos - curr_pos).item())
+                raw_nbrs.sort(key=gs_dist)
+            elif is_gs:
+                src_pos = full_graph.nodes[source_node].get('pos')
+                if src_pos is not None:
+                    def gs_dist(nbr_idx):
+                        n_pos = full_graph.nodes[nbr_idx].get('pos')
+                        if n_pos is not None:
+                            return float(np.linalg.norm(np.array(n_pos) - np.array(src_pos)))
+                        return 0.0
+                    raw_nbrs.sort(key=gs_dist)
+                else:
+                    raw_nbrs.sort(key=lambda nbr: idx_to_id[nbr])
+            else:
+                raw_nbrs.sort(key=lambda nbr: idx_to_id[nbr])
+            neighbors_src = raw_nbrs
             try:
                 paths = nx.single_source_dijkstra_path(g, source_node, weight='weight')
                 for dst_node, path in paths.items():
@@ -220,7 +242,7 @@ class InteractiveRoutingSimulator:
             if t_port < len(neighbors):
                 next_hop = idx_to_id[neighbors[t_port]]
                 port_str = f"Port {t_port}"
-                st_str = "\033[1;32mUP\033[0m" if if_states[t_port] == 1 else "\033[1;31mDOWN\033[0m"
+                st_str = "\033[1;32mUP\033[0m" if (t_port < len(if_states) and if_states[t_port] == 1) else "\033[1;31mDOWN\033[0m"
             elif t_port == self.max_degree:
                 next_hop = "EXPLICIT DROP"
                 port_str = "Port 8 (Drop)"
@@ -313,7 +335,7 @@ class InteractiveRoutingSimulator:
         src_idx = id_to_idx.get(src, src if isinstance(src, int) else 0)
         dst_idx = id_to_idx.get(dst, dst if isinstance(dst, int) else num_nodes - 1)
 
-        match_action_table = self._build_match_action_table(full_topo_graph, num_nodes, id_to_idx, idx_to_id)
+        match_action_table = self._build_match_action_table(full_topo_graph, num_nodes, id_to_idx, idx_to_id, coords_m=coords_m, snap_data=snap_data)
         sticky_model_active = False
         current_mode = self.routing_mode
 
@@ -346,8 +368,16 @@ class InteractiveRoutingSimulator:
         while True:
             # Determine Neighbors from full topology
             raw_nbrs = list(full_topo_graph.neighbors(curr))
-            nbrs_str_sorted = sorted([idx_to_id[nbr] for nbr in raw_nbrs])
-            neighbors = [id_to_idx[nid] for nid in nbrs_str_sorted]
+            is_curr_gs = idx_to_id[curr].startswith("gs_") or (hasattr(snap_data, "x") and snap_data.x[curr, 3].item() == 0.0)
+            if is_curr_gs:
+                curr_pos = coords_m[curr][:3]
+                def gs_dist(nbr_idx):
+                    n_pos = coords_m[nbr_idx][:3]
+                    return float(torch.norm(n_pos - curr_pos).item())
+                raw_nbrs.sort(key=gs_dist)
+            else:
+                raw_nbrs.sort(key=lambda nbr: idx_to_id[nbr])
+            neighbors = raw_nbrs
 
             # Extract Interface States
             if_states = []
@@ -469,7 +499,7 @@ class InteractiveRoutingSimulator:
             elif current_mode in ["strict_pif", "sticky_model"] and sticky_model_active:
                 use_model = True
             else:
-                if table_port >= self.max_degree or if_states[table_port] == 0 or table_port == ingress_port or is_table_port_disallowed:
+                if table_port >= self.max_degree or table_port >= len(if_states) or if_states[table_port] == 0 or table_port == ingress_port or is_table_port_disallowed:
                     use_model = True
                     if current_mode in ["strict_pif", "sticky_model"]:
                         sticky_model_active = True
@@ -480,7 +510,7 @@ class InteractiveRoutingSimulator:
                 port_selected = self.max_degree
                 selection_type = "EXPLICIT DROP"
                 for p in sorted_candidate_ports:
-                    if p < len(neighbors) and if_states[p] == 1 and masked_logits[p] > -1e8:
+                    if p < len(neighbors) and p < len(if_states) and if_states[p] == 1 and masked_logits[p] > -1e8:
                         port_selected = p
                         if current_mode in ["strict_pif", "sticky_model"] and sticky_model_active:
                             selection_type = "STRICT PIF ROUTE"
@@ -667,7 +697,7 @@ class InteractiveRoutingSimulator:
         if table_port is not None:
             if table_port < len(neighbors):
                 nbr_name = idx_to_id[neighbors[table_port]]
-                st = "\033[1;32mUP\033[1;34m" if if_states[table_port] == 1 else "\033[1;31mDOWN\033[1;34m"
+                st = "\033[1;32mUP\033[1;34m" if (table_port < len(if_states) and if_states[table_port] == 1) else "\033[1;31mDOWN\033[1;34m"
                 tbl_info = f"Port {table_port} ({nbr_name}) [{st}]"
             elif table_port == max_degree:
                 tbl_info = "Port 8 (EXPLICIT DROP)"
@@ -684,7 +714,7 @@ class InteractiveRoutingSimulator:
         for p in range(max_degree):
             if p < len(neighbors):
                 nbr_id = idx_to_id[neighbors[p]]
-                st_str = "\033[1;32mUP\033[0m" if if_states[p] == 1 else "\033[1;31mDOWN\033[0m"
+                st_str = "\033[1;32mUP\033[0m" if (p < len(if_states) and if_states[p] == 1) else "\033[1;31mDOWN\033[0m"
                 raw_l = f"{raw_logits[p]:+.3f}"
                 prob_s = f"{probabilities[p]:5.1f}%"
                 

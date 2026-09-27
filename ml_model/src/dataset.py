@@ -3,6 +3,7 @@ import math
 import torch
 from torch.utils.data import Dataset
 import os
+import numpy as np
 import glob
 import networkx as nx
 from torch_geometric.data import Data
@@ -127,9 +128,18 @@ def convert_simulator_data_to_pyg(snap_dict: dict, routing_dict: dict, max_degre
             rel_vec = [dst_feat[0] - curr_feat[0], dst_feat[1] - curr_feat[1], dst_feat[2] - curr_feat[2]]
             rel_dist = (rel_vec[0]**2 + rel_vec[1]**2 + rel_vec[2]**2) ** 0.5
 
-            # Extract neighbor positions for port directional cosines
+            # Extract neighbor positions for port directional cosines (sort GS by distance, satellites by string ID)
             raw_nbrs = list(nx_graph.neighbors(s_idx))
-            nbrs_str_sorted = sorted([idx_to_node_id[nbr] for nbr in raw_nbrs])
+            is_gs = curr_id.startswith("gs_") or (nodes_dict.get(curr_id, {}).get("type") == "ground_station")
+            if is_gs and curr_id in nodes_dict:
+                curr_pos = np.array(nodes_dict[curr_id]["pos"])
+                def gs_d(nbr_idx):
+                    nid = idx_to_node_id[nbr_idx]
+                    return float(np.linalg.norm(np.array(nodes_dict[nid]["pos"]) - curr_pos))
+                raw_nbrs.sort(key=gs_d)
+            else:
+                raw_nbrs.sort(key=lambda nbr: idx_to_node_id[nbr])
+            nbrs_str_sorted = [idx_to_node_id[nbr] for nbr in raw_nbrs]
             nbr_positions = [nodes_dict[nid]["pos"] for nid in nbrs_str_sorted[:max_degree]]
             port_cosines = compute_port_directional_cosines(nodes_dict[curr_id]["pos"], nbr_positions, nodes_dict[dst_id]["pos"], max_degree=max_degree)
 
@@ -148,7 +158,16 @@ def convert_simulator_data_to_pyg(snap_dict: dict, routing_dict: dict, max_degre
                 continue
             s_idx = node_id_to_idx[src_id]
             raw_nbrs = list(nx_graph.neighbors(s_idx))
-            nbrs_str_sorted = sorted([idx_to_node_id[nbr] for nbr in raw_nbrs])
+            is_gs = src_id.startswith("gs_") or (nodes_dict.get(src_id, {}).get("type") == "ground_station")
+            if is_gs and src_id in nodes_dict:
+                src_pos = np.array(nodes_dict[src_id]["pos"])
+                def gs_d2(nbr_idx):
+                    nid = idx_to_node_id[nbr_idx]
+                    return float(np.linalg.norm(np.array(nodes_dict[nid]["pos"]) - src_pos))
+                raw_nbrs.sort(key=gs_d2)
+            else:
+                raw_nbrs.sort(key=lambda nbr: idx_to_node_id[nbr])
+            nbrs_str_sorted = [idx_to_node_id[nbr] for nbr in raw_nbrs]
             nbr_map = {node_id_to_idx[nid]: p for p, nid in enumerate(nbrs_str_sorted[:max_degree])}
 
             for dst_id, nxt_id in table.items():

@@ -103,8 +103,15 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
             for source_node in range(num_nodes):
                 if has_node_ids:
                     raw_nbrs = list(nx_graph.neighbors(source_node))
-                    nbrs_str_sorted = sorted([idx_to_id[nbr] for nbr in raw_nbrs])
-                    neighbors_src = [node_ids.index(nid) for nid in nbrs_str_sorted]
+                    is_gs = idx_to_id[source_node].startswith("gs_")
+                    if is_gs and hasattr(data, "x"):
+                        src_pos = data.x[source_node, :3]
+                        def gs_d_v(nbr_idx):
+                            return float(torch.norm(data.x[nbr_idx, :3] - src_pos).item())
+                        raw_nbrs.sort(key=gs_d_v)
+                    else:
+                        raw_nbrs.sort(key=lambda nbr: idx_to_id[nbr])
+                    neighbors_src = raw_nbrs
                 else:
                     neighbors_src = sorted(list(nx_graph.neighbors(source_node)))
 
@@ -143,8 +150,15 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
                     if node_ids is not None and len(node_ids) == num_nodes:
                         idx_to_id = {i: nid for i, nid in enumerate(node_ids)}
                         raw_nbrs = list(nx_graph.neighbors(curr))
-                        nbrs_str_sorted = sorted([idx_to_id[nbr] for nbr in raw_nbrs])
-                        neighbors = [node_ids.index(nid) for nid in nbrs_str_sorted]
+                        is_gs = idx_to_id[curr].startswith("gs_")
+                        if is_gs and hasattr(data, "x"):
+                            curr_pos = data.x[curr, :3]
+                            def gs_d_v2(nbr_idx):
+                                return float(torch.norm(data.x[nbr_idx, :3] - curr_pos).item())
+                            raw_nbrs.sort(key=gs_d_v2)
+                        else:
+                            raw_nbrs.sort(key=lambda nbr: idx_to_id[nbr])
+                        neighbors = raw_nbrs
                     else:
                         neighbors = sorted(list(nx_graph.neighbors(curr)))
 

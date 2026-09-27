@@ -45,7 +45,8 @@ class NetworkTopology:
                  max_isl_distance: float = 4500000.0,  # 4500 km
                  min_elevation_deg: float = 25.0,
                  inter_plane_strategy: str = 'closest',   # 'grid', 'closest', or 'none'
-                 gsl_strategy: str = 'all_visible',         # 'closest' or 'all_visible'
+                 gsl_strategy: str = 'closest_k',         # 'closest', 'closest_k', or 'all_visible'
+                 max_gsl_links: int = 8,                 # Max GSL links per GS for closest_k strategy
                  atmosphere_margin_m: float = 80000.0): # 80 km atmospheric margin
         """
         Args:
@@ -54,7 +55,8 @@ class NetworkTopology:
             max_isl_distance: Maximum distance for an Inter-Satellite Link (meters).
             min_elevation_deg: Minimum elevation angle for Ground-to-Satellite Links (degrees).
             inter_plane_strategy: Strategy for inter-plane ISLs ('grid', 'closest', 'none').
-            gsl_strategy: Strategy for GSL connections ('closest', 'all_visible').
+            gsl_strategy: Strategy for GSL connections ('closest', 'closest_k', 'all_visible').
+            max_gsl_links: Maximum GSL links per Ground Station when strategy is 'closest_k'. Default is 8.
             atmosphere_margin_m: Atmospheric safety margin for Earth blockage (meters).
         """
         self.constellation = constellation
@@ -63,6 +65,7 @@ class NetworkTopology:
         self.min_elevation_deg = min_elevation_deg
         self.inter_plane_strategy = inter_plane_strategy
         self.gsl_strategy = gsl_strategy
+        self.max_gsl_links = max_gsl_links
         self.atmosphere_margin_m = atmosphere_margin_m
         
         self.earth_blockage_radius = EARTH_RADIUS + atmosphere_margin_m
@@ -190,9 +193,14 @@ class NetworkTopology:
                         visible_sats.append((sat_id, dist))
                         
                 if visible_sats:
+                    visible_sats.sort(key=lambda x: x[1])
                     if self.gsl_strategy == 'closest':
-                        closest_sat, dist = min(visible_sats, key=lambda x: x[1])
+                        closest_sat, dist = visible_sats[0]
                         G.add_edge(gs.station_id, closest_sat, type='gsl', weight=dist, distance=dist)
+                    elif self.gsl_strategy in ['closest_k', 'closest_8']:
+                        k_limit = self.max_gsl_links if self.gsl_strategy == 'closest_k' else 8
+                        for sat_id, dist in visible_sats[:k_limit]:
+                            G.add_edge(gs.station_id, sat_id, type='gsl', weight=dist, distance=dist)
                     elif self.gsl_strategy == 'all_visible':
                         for sat_id, dist in visible_sats:
                             G.add_edge(gs.station_id, sat_id, type='gsl', weight=dist, distance=dist)
