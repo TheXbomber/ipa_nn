@@ -341,6 +341,7 @@ class InteractiveRoutingSimulator:
 
         curr = src_idx
         visited = [curr]
+        model_used_nodes = set()
         ingress_node = None
         ttl_remaining = self.max_hops
         hop_count = 0
@@ -507,6 +508,8 @@ class InteractiveRoutingSimulator:
             hop_inf_us = (t_inf_end - t_inf_start) * 1e6
 
             if use_model:
+                if curr != dst_idx:
+                    model_used_nodes.add(curr)
                 port_selected = self.max_degree
                 selection_type = "EXPLICIT DROP"
                 for p in sorted_candidate_ports:
@@ -601,7 +604,7 @@ class InteractiveRoutingSimulator:
                         opt_p = nx.dijkstra_path(active_g, src_idx, dst_idx, weight='weight')
                     except Exception:
                         opt_p = []
-                    export_route_html(snap_data, visited, opt_p, idx_to_id, export_html, model_name=self.model_name, dataset_name=self.dataset_name, snap_idx=snap_idx, failed_edges=failed_set, routing_mode=current_mode)
+                    export_route_html(snap_data, visited, opt_p, idx_to_id, export_html, model_name=self.model_name, dataset_name=self.dataset_name, snap_idx=snap_idx, failed_edges=failed_set, routing_mode=current_mode, model_used_nodes=model_used_nodes)
                 break
 
             next_node = neighbors[port_selected]
@@ -622,7 +625,7 @@ class InteractiveRoutingSimulator:
                         opt_p = nx.dijkstra_path(active_g, src_idx, dst_idx, weight='weight')
                     except Exception:
                         opt_p = []
-                    export_route_html(snap_data, visited, opt_p, idx_to_id, export_html, model_name=self.model_name, dataset_name=self.dataset_name, snap_idx=snap_idx, failed_edges=failed_set, routing_mode=current_mode)
+                    export_route_html(snap_data, visited, opt_p, idx_to_id, export_html, model_name=self.model_name, dataset_name=self.dataset_name, snap_idx=snap_idx, failed_edges=failed_set, routing_mode=current_mode, model_used_nodes=model_used_nodes)
                 break
             elif user_cmd == 'a' or user_cmd == 'auto':
                 current_auto = True
@@ -816,7 +819,7 @@ def build_3d_arrowheads(positions, indices, color, name_prefix, idx_to_id):
     )
 
 
-def export_route_html(snap_data, visited_indices, opt_indices, idx_to_id, output_path="interactive_route.html", model_name=None, dataset_name=None, snap_idx=0, failed_edges=None, routing_mode=None):
+def export_route_html(snap_data, visited_indices, opt_indices, idx_to_id, output_path="interactive_route.html", model_name=None, dataset_name=None, snap_idx=0, failed_edges=None, routing_mode=None, model_used_nodes=None):
     """Exports interactive Plotly 3D HTML visualization comparing simulated path vs Dijkstra optimal path with Earth texture."""
     import plotly.graph_objects as go
 
@@ -841,6 +844,8 @@ def export_route_html(snap_data, visited_indices, opt_indices, idx_to_id, output
 
     node_positions = (snap_data.x[:, :3] * 7e6).numpy()
     is_gs = (snap_data.x[:, 3] == 0.0).numpy() if snap_data.x.size(1) > 3 else np.array([idx_to_id[i].startswith("gs_") for i in range(len(snap_data.x))])
+    gs_pos = node_positions[is_gs]
+    gs_ids = [idx_to_id[i] for i in range(len(snap_data.x)) if is_gs[i]]
 
     # Extract failed edges if present
     id_to_idx = {nid: i for i, nid in idx_to_id.items()}
@@ -885,14 +890,14 @@ def export_route_html(snap_data, visited_indices, opt_indices, idx_to_id, output
             showscale=False, hoverinfo='none', opacity=0.85
         ))
 
-    sat_pos = node_positions[~is_gs]
-    sat_ids = [idx_to_id[i] for i in range(len(snap_data.x)) if not is_gs[i]]
+    model_node_set = set(model_used_nodes) if model_used_nodes else set()
+    std_sat_indices = [i for i in range(len(snap_data.x)) if not is_gs[i] and i not in model_node_set]
+    model_sat_indices = [i for i in range(len(snap_data.x)) if not is_gs[i] and i in model_node_set]
 
-    gs_pos = node_positions[is_gs]
-    gs_ids = [idx_to_id[i] for i in range(len(snap_data.x)) if is_gs[i]]
-
-    # Satellites (3D Mesh spheres with per-vertex customdata for instant hover detection across entire sphere)
-    if len(sat_pos) > 0:
+    # Standard Satellites (Blue 3D Mesh spheres)
+    if std_sat_indices:
+        sat_pos = node_positions[std_sat_indices]
+        sat_ids = [idx_to_id[i] for i in std_sat_indices]
         if generate_3d_spheres is not None:
             sx, sy, sz, si, sj, sk, num_verts = generate_3d_spheres(sat_pos, radius=55000.0, is_satellite=True)
             sat_text_repeated = []
@@ -905,7 +910,26 @@ def export_route_html(snap_data, visited_indices, opt_indices, idx_to_id, output
                 color='#64b5f6', opacity=0.95, flatshading=True,
                 text=sat_text_repeated, customdata=sat_customdata_repeated,
                 hoverinfo='text',
-                name='Satellites'
+                name='Satellites (Table Mode)'
+            ))
+
+    # Model Rerouted Satellites (Green 3D Mesh spheres, standard 55,000m radius)
+    if model_sat_indices:
+        model_sat_pos = node_positions[model_sat_indices]
+        model_sat_ids = [idx_to_id[i] for i in model_sat_indices]
+        if generate_3d_spheres is not None:
+            mx, my, mz, mi, mj, mk, num_verts = generate_3d_spheres(model_sat_pos, radius=55000.0, is_satellite=True)
+            model_text_repeated = []
+            model_customdata_repeated = []
+            for txt in model_sat_ids:
+                model_text_repeated.extend([f"Satellite (Model Forwarded): {txt}"] * num_verts)
+                model_customdata_repeated.extend([[txt]] * num_verts)
+            traces.append(go.Mesh3d(
+                x=mx, y=my, z=mz, i=mi, j=mj, k=mk,
+                color='#00ff66', opacity=0.95, flatshading=True,
+                text=model_text_repeated, customdata=model_customdata_repeated,
+                hoverinfo='text',
+                name=f'Satellites (Model Forwarded: {len(model_sat_indices)})'
             ))
 
     # Ground Stations (3D Mesh spheres with per-vertex customdata for instant hover detection across entire sphere)
@@ -996,7 +1020,7 @@ def export_route_html(snap_data, visited_indices, opt_indices, idx_to_id, output
         if opt_arrow_trace:
             traces.append(opt_arrow_trace)
 
-    # Neural IPA Simulated Path (Green (cyan) Line)
+    # Neural IPA Simulated Path
     if visited_indices and len(visited_indices) > 1:
         sim_x = [node_positions[n][0] for n in visited_indices]
         sim_y = [node_positions[n][1] for n in visited_indices]
@@ -1005,13 +1029,25 @@ def export_route_html(snap_data, visited_indices, opt_indices, idx_to_id, output
         sim_dist_km = sim_dist_m / 1000.0
         sim_latency_ms = (sim_dist_m / 299792458.0) * 1000.0
         sim_label = f"Simulated Path ({routing_mode})" if routing_mode else "Neural IPA Path"
+
+        # Color node markers: Green (#00e676) for nodes where Model was used, Cyan (#00ffcc) for Table nodes
+        marker_colors = []
+        hover_notes = []
+        for i, n in enumerate(visited_indices):
+            if model_used_nodes is not None and n in model_used_nodes:
+                marker_colors.append('#00e676')  # Green for Model decision
+                hover_notes.append(f"Hop {i:02d}: {idx_to_id[n]} [FORWARDED BY MODEL]")
+            else:
+                marker_colors.append('#00ffcc')  # Cyan/Blue for Table decision
+                hover_notes.append(f"Hop {i:02d}: {idx_to_id[n]} [FORWARDED BY MATCH-ACTION TABLE]")
+
         traces.append(go.Scatter3d(
             x=sim_x, y=sim_y, z=sim_z,
             mode='lines+markers',
             line=dict(color='#00ffcc', width=7),
-            marker=dict(size=7, color='#00ffcc'),
+            marker=dict(size=8, color=marker_colors),
             name=f'{sim_label} ({len(visited_indices)-1} hops, {sim_dist_km:.1f} km, {sim_latency_ms:.2f} ms)',
-            hovertext=[f"Hop {i}: {idx_to_id[n]}" for i, n in enumerate(visited_indices)],
+            hovertext=hover_notes,
             hoverinfo='text'
         ))
 
