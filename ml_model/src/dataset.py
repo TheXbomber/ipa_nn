@@ -62,14 +62,21 @@ def convert_simulator_data_to_pyg(snap_dict: dict, routing_dict: dict, max_degre
     node_id_to_idx = {node_id: i for i, node_id in enumerate(nodes_dict.keys())}
     idx_to_node_id = {i: node_id for i, node_id in enumerate(nodes_dict.keys())}
 
+    # Dynamically compute max plane and sat_idx for robust feature scaling in [0.0, 1.0]
+    planes_list = [float(attrs["plane"]) for attrs in nodes_dict.values() if attrs.get("plane") is not None]
+    sat_idxs_list = [float(attrs["sat_idx"]) for attrs in nodes_dict.values() if attrs.get("sat_idx") is not None]
+    
+    max_plane = max(max_plane_val for max_plane_val in [max(planes_list) if planes_list else 1.0] if max_plane_val > 0)
+    max_sat_idx = max(max_sat_val for max_sat_val in [max(sat_idxs_list) if sat_idxs_list else 1.0] if max_sat_val > 0)
+
     # Construct Normalized Node Feature Matrix X [N, 6]
     node_features_map = {}
     features = []
     for node_id, attrs in nodes_dict.items():
         pos = [p / norm_radius for p in attrs["pos"]]  # Normalized XYZ (-1.0 to +1.0)
         is_sat = 1.0 if attrs["type"] == "satellite" else 0.0
-        plane = (float(attrs["plane"]) / 10.0) if attrs.get("plane") is not None else -0.1
-        sat_idx = (float(attrs["sat_idx"]) / 10.0) if attrs.get("sat_idx") is not None else -0.1
+        plane = (float(attrs["plane"]) / max_plane) if attrs.get("plane") is not None else -0.1
+        sat_idx = (float(attrs["sat_idx"]) / max_sat_idx) if attrs.get("sat_idx") is not None else -0.1
         feat_vector = pos + [is_sat, plane, sat_idx]
         node_features_map[node_id] = feat_vector
         features.append(feat_vector)
