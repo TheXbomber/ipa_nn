@@ -139,7 +139,8 @@ class NetworkTopology:
                         dist = np.linalg.norm(pos2 - pos1)
                         
                         if dist <= self.max_isl_distance and line_of_sight_exists(pos1, pos2, self.earth_blockage_radius):
-                            G.add_edge(sat1_id, sat2_id, type='inter_isl', weight=dist, distance=dist)
+                            if G.degree(sat1_id) < self.max_node_degree and G.degree(sat2_id) < self.max_node_degree:
+                                G.add_edge(sat1_id, sat2_id, type='inter_isl', weight=dist, distance=dist)
                             
             elif self.inter_plane_strategy == 'closest':
                 # Connect each satellite in plane p to the closest satellite in plane p+1
@@ -163,7 +164,8 @@ class NetworkTopology:
                                     best_sat2_id = sat2_id
                                     
                         if best_sat2_id is not None:
-                            G.add_edge(sat1_id, best_sat2_id, type='inter_isl', weight=min_dist, distance=min_dist)
+                            if G.degree(sat1_id) < self.max_node_degree and G.degree(best_sat2_id) < self.max_node_degree:
+                                G.add_edge(sat1_id, best_sat2_id, type='inter_isl', weight=min_dist, distance=min_dist)
 
         # Establish Ground-to-Satellite Links (GSLs)
         sat_ids = [sat.sat_id for sat in self.constellation.satellites]
