@@ -148,10 +148,13 @@ def build_3d_arrowheads_for_path(G: nx.Graph, path: list[str], color: str = '#00
         e3 = np.cross(e1, e2)
         e3 = e3 / max(1e-6, float(np.linalg.norm(e3)))
             
-        # Solid 3D pyramid arrowhead (65% along segment)
+        # Solid 3D pyramid arrowhead (fixed size in 3D space, 65& along segment)
         tip = p1 + 0.65 * vec
-        w_len = min(0.22 * L, 320000.0)
-        w_width = min(0.10 * L, 140000.0)
+        w_len = 120000.0   # fixed length (120 km)
+        w_width = 50000.0  # fixed width (50 km)
+        if w_len > 0.4 * L:
+            w_len = 0.4 * L
+            w_width = 0.16 * L
         base = tip - w_len * e1
         
         v0 = tip
@@ -1114,7 +1117,7 @@ def inject_hover_highlight_script(html_content: str, G: nx.Graph) -> str:
                 hud.style.display = "none";
             });
 
-            // 2. Click: Toggle selection on click (with 350ms debounce for same node to prevent double-fire unselect)
+            // 2. Click: Toggle selection on click (with 1000ms debounce for same node to prevent double-fire unselect)
             gd.on('plotly_click', function(data) {
                 if (!data || !data.points || data.points.length === 0) return;
                 var clickedNodeId = extractNodeId(data.points[0]);
