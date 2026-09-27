@@ -1002,16 +1002,16 @@ def inject_hover_highlight_script(html_content: str, G: nx.Graph) -> str:
     info_json = json.dumps(node_info)
 
     js_code = r"""
-    <!-- NODE LINK HOVER HIGHLIGHTING & HUD INJECTION -->
+    <!-- NODE LINK CLICK HIGHLIGHTING & HUD INJECTION -->
     <script>
     window.NODE_ADJACENCY = __NODE_ADJACENCY__;
     window.NODE_INFO = __NODE_INFO__;
 
     document.addEventListener("DOMContentLoaded", function() {
-        function initHoverHighlighting() {
+        function initClickHighlighting() {
             var plotDivs = document.getElementsByClassName("plotly-graph-div");
             if (!plotDivs || plotDivs.length === 0) {
-                setTimeout(initHoverHighlighting, 150);
+                setTimeout(initClickHighlighting, 150);
                 return;
             }
             var gd = plotDivs[0];
@@ -1021,7 +1021,7 @@ def inject_hover_highlight_script(html_content: str, G: nx.Graph) -> str:
             // Inject HUD Container Panel
             var hud = document.createElement("div");
             hud.id = "hover-node-hud";
-            hud.style.cssText = "position: absolute; top: 16px; right: 16px; background: rgba(11, 15, 25, 0.90); backdrop-filter: blur(12px); color: #f8fafc; border: 1px solid rgba(56, 189, 248, 0.6); border-radius: 10px; padding: 12px 18px; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 13px; z-index: 9999; pointer-events: none; display: none; box-shadow: 0 8px 32px rgba(0,0,0,0.7); line-height: 1.5; min-width: 220px;";
+            hud.style.cssText = "position: absolute; top: 16px; right: 16px; background: rgba(11, 15, 25, 0.92); backdrop-filter: blur(12px); color: #f8fafc; border: 1px solid rgba(56, 189, 248, 0.6); border-radius: 10px; padding: 12px 18px; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 13px; z-index: 9999; pointer-events: none; display: none; box-shadow: 0 8px 32px rgba(0,0,0,0.7); line-height: 1.5; min-width: 240px;";
             if (gd.parentNode) gd.parentNode.style.position = "relative";
             (gd.parentNode || document.body).appendChild(hud);
 
@@ -1033,38 +1033,47 @@ def inject_hover_highlight_script(html_content: str, G: nx.Graph) -> str:
                 }
             }
 
-            var currentDisplayedNodeId = null;
-            var pendingHoverNodeId = null;
-            var isRestyling = false;
+            var selectedNodeId = null;
+            var lastClickTime = 0;
+            var lastClickedNodeId = null;
 
-            function scheduleUpdate(nodeId) {
-                pendingHoverNodeId = nodeId;
-                if (!isRestyling) {
-                    requestAnimationFrame(applyHighlightUpdate);
+            function extractNodeId(pt) {
+                if (!pt) return null;
+                if (Array.isArray(pt.customdata) && pt.customdata.length > 0) {
+                    return pt.customdata[0];
+                } else if (typeof pt.customdata === "string") {
+                    return pt.customdata;
+                } else if (pt.text) {
+                    var rawText = pt.text;
+                    var m = rawText.match(/(?:Satellite|Ground Station):\s*([\w_-]+)/i) || rawText.match(/<b>([\w_-]+)<\/b>/i) || rawText.match(/^([\w_-]+)/);
+                    if (m) return m[1];
                 }
+                return null;
             }
 
-            function applyHighlightUpdate() {
-                if (isRestyling) return;
-                if (pendingHoverNodeId === currentDisplayedNodeId) return;
+            function renderHud(nodeId, isClicked) {
+                if (!nodeId || !nodeInfo[nodeId]) {
+                    hud.style.display = "none";
+                    return;
+                }
+                var info = nodeInfo[nodeId] || {};
+                var links = nodeAdjacency[nodeId] || [];
+                var typeIcon = (info.type === 'Satellite') ? '🛰️' : '📡';
+                var planeStr = (info.plane !== null && info.plane !== undefined) ? (" | Plane " + info.plane + " #" + info.sat_idx) : "";
+                var statusBadge = isClicked ? "<span style='background:rgba(255,0,255,0.25); color:#ff77ff; border:1px solid #ff00ff; border-radius:4px; padding:1px 6px; font-size:11px; margin-left:8px;'>SELECTED</span>" : "";
 
-                var nodeId = pendingHoverNodeId;
-                currentDisplayedNodeId = nodeId;
+                hud.style.display = "block";
+                hud.innerHTML = "<div style='color:#38bdf8; font-weight:bold; font-size:14px; border-bottom:1px solid rgba(255,255,255,0.12); padding-bottom:5px; margin-bottom:6px;'>" + typeIcon + " " + nodeId + statusBadge + "</div>" +
+                                "<div><span style='color:#94a3b8;'>Type:</span> <span style='color:#facc15; font-weight:bold;'>" + (info.type || 'Node') + planeStr + "</span></div>" +
+                                "<div><span style='color:#94a3b8;'>Position:</span> <span style='color:#e2e8f0;'>" + (info.lat_lon || 'N/A') + "</span></div>" +
+                                "<div><span style='color:#94a3b8;'>Connected Links:</span> <span style='color:#4ade80; font-weight:bold;'>" + links.length + " links</span></div>" +
+                                (isClicked ? "<div style='margin-top:6px; font-size:11px; color:#94a3b8; font-style:italic;'>Click node again to unselect</div>" : "<div style='margin-top:6px; font-size:11px; color:#64748b; font-style:italic;'>Click node to highlight connected links</div>");
+            }
 
+            function applyLinkHighlight(nodeId) {
                 var hx = [null], hy = [null], hz = [null];
-                if (nodeId && nodeInfo[nodeId]) {
-                    var links = nodeAdjacency[nodeId] || [];
-                    var info = nodeInfo[nodeId] || {};
-
-                    // Update HUD Overlay
-                    var typeIcon = (info.type === 'Satellite') ? '🛰️' : '📡';
-                    var planeStr = (info.plane !== null && info.plane !== undefined) ? (" | Plane " + info.plane + " #" + info.sat_idx) : "";
-                    hud.style.display = "block";
-                    hud.innerHTML = "<div style='color:#38bdf8; font-weight:bold; font-size:14px; border-bottom:1px solid rgba(255,255,255,0.12); padding-bottom:5px; margin-bottom:6px;'>" + typeIcon + " " + nodeId + "</div>" +
-                                    "<div><span style='color:#94a3b8;'>Type:</span> <span style='color:#facc15; font-weight:bold;'>" + (info.type || 'Node') + planeStr + "</span></div>" +
-                                    "<div><span style='color:#94a3b8;'>Position:</span> <span style='color:#e2e8f0;'>" + (info.lat_lon || 'N/A') + "</span></div>" +
-                                    "<div><span style='color:#94a3b8;'>Connected Links:</span> <span style='color:#4ade80; font-weight:bold;'>" + links.length + " links</span></div>";
-
+                if (nodeId && nodeAdjacency[nodeId]) {
+                    var links = nodeAdjacency[nodeId];
                     if (links.length > 0) {
                         hx = []; hy = []; hz = [];
                         for (var i = 0; i < links.length; i++) {
@@ -1075,54 +1084,67 @@ def inject_hover_highlight_script(html_content: str, G: nx.Graph) -> str:
                             hz.push(p1[2], p2[2], null);
                         }
                     }
-                } else {
-                    hud.style.display = "none";
                 }
+                if (highlightTraceIdx >= 0 && highlightTraceIdx < gd.data.length) {
+                    gd.data[highlightTraceIdx].x = hx;
+                    gd.data[highlightTraceIdx].y = hy;
+                    gd.data[highlightTraceIdx].z = hz;
 
-                if (highlightTraceIdx < 0 || highlightTraceIdx >= gd.data.length) return;
-
-                isRestyling = true;
-                Plotly.restyle(gd, { x: [hx], y: [hy], z: [hz] }, [highlightTraceIdx]).then(function() {
-                    isRestyling = false;
-                    if (pendingHoverNodeId !== currentDisplayedNodeId) {
-                        requestAnimationFrame(applyHighlightUpdate);
+                    // Plotly.react recalculates internal calcdata so gl3d camera passes never overwrite the line buffer
+                    if (window.Plotly && typeof Plotly.react === "function") {
+                        Plotly.react(gd, gd.data, gd.layout).catch(function(){});
+                    } else {
+                        Plotly.restyle(gd, { x: [hx], y: [hy], z: [hz] }, [highlightTraceIdx]).catch(function(){});
                     }
-                }).catch(function() {
-                    isRestyling = false;
-                    if (pendingHoverNodeId !== currentDisplayedNodeId) {
-                        requestAnimationFrame(applyHighlightUpdate);
-                    }
-                });
+                }
             }
 
+            // 1. Hover: Show HUD info when no node is selected; if a node is selected, keep selection locked
             gd.on('plotly_hover', function(data) {
+                if (selectedNodeId) return; // Keep locked on selected node
                 if (!data || !data.points || data.points.length === 0) return;
-                var pt = data.points[0];
-
-                var nodeId = null;
-                if (Array.isArray(pt.customdata) && pt.customdata.length > 0) {
-                    nodeId = pt.customdata[0];
-                } else if (typeof pt.customdata === "string") {
-                    nodeId = pt.customdata;
-                } else if (pt.text) {
-                    var rawText = pt.text;
-                    var m = rawText.match(/(?:Satellite|Ground Station):\s*([\w_-]+)/i) || rawText.match(/<b>([\w_-]+)<\/b>/i) || rawText.match(/^([\w_-]+)/);
-                    if (m) nodeId = m[1];
-                }
-
+                var nodeId = extractNodeId(data.points[0]);
                 if (nodeId && nodeInfo[nodeId]) {
-                    if (nodeId === pendingHoverNodeId && nodeId === currentDisplayedNodeId) return;
-                    scheduleUpdate(nodeId);
+                    renderHud(nodeId, false);
                 }
             });
 
             gd.on('plotly_unhover', function(data) {
-                if (pendingHoverNodeId === null && currentDisplayedNodeId === null) return;
-                scheduleUpdate(null);
+                if (selectedNodeId) return; // Keep locked on selected node
+                hud.style.display = "none";
             });
+
+            // 2. Click: Toggle selection on click (with 350ms debounce for same node to prevent double-fire unselect)
+            gd.on('plotly_click', function(data) {
+                if (!data || !data.points || data.points.length === 0) return;
+                var clickedNodeId = extractNodeId(data.points[0]);
+                if (!clickedNodeId || !nodeInfo[clickedNodeId]) return;
+
+                var now = Date.now();
+                if (clickedNodeId === lastClickedNodeId && (now - lastClickTime) < 1000) {
+                    return; // Ignore rapid double-fire from mouseup event
+                }
+                lastClickTime = now;
+                lastClickedNodeId = clickedNodeId;
+
+                var targetNodeId = (selectedNodeId === clickedNodeId) ? null : clickedNodeId;
+                selectedNodeId = targetNodeId;
+
+                renderHud(selectedNodeId, selectedNodeId !== null);
+
+                setTimeout(function() {
+                    applyLinkHighlight(selectedNodeId);
+                }, 0);
+            });
+            // Clear initial bounding box placeholder line on startup
+            setTimeout(function() {
+                if (highlightTraceIdx >= 0 && highlightTraceIdx < gd.data.length && !selectedNodeId) {
+                    applyLinkHighlight(null);
+                }
+            }, 100);
         }
 
-        initHoverHighlighting();
+        initClickHighlighting();
     });
     </script>
     """.replace("__NODE_ADJACENCY__", adj_json).replace("__NODE_INFO__", info_json)
@@ -1142,8 +1164,11 @@ def export_visualization_html(fig: go.Figure, output_path: str, G: nx.Graph = No
     if G is not None:
         has_hover_trace = any(getattr(tr, 'name', '') == 'Hovered Links' for tr in fig.data)
         if not has_hover_trace:
+            r_bound = EARTH_RADIUS * 1.5
             fig.add_trace(go.Scatter3d(
-                x=[None], y=[None], z=[None],
+                x=[-r_bound, r_bound, None],
+                y=[-r_bound, r_bound, None],
+                z=[-r_bound, r_bound, None],
                 mode='lines',
                 line=dict(color='#ff00ff', width=9),
                 name='Hovered Links',
