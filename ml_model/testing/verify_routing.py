@@ -18,11 +18,11 @@ for p in [project_root, ml_model_dir, src_dir, script_dir]:
 
 try:
     from src.student_model import MLPRouter
-    from src.model import GCNRouter
+    from src.model import GCNRouter, ResGATRouter
     from src.dataset import SatelliteDataset, collate_snapshots
 except ImportError:
     from student_model import MLPRouter
-    from model import GCNRouter
+    from model import GCNRouter, ResGATRouter
     from dataset import SatelliteDataset, collate_snapshots
 
 def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, routing_mode="loose_pif"):
@@ -35,7 +35,7 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
       - 'full_ipa': Always use model for all hops.
     """
     model.eval()
-    is_gcn = hasattr(model, 'conv1') or isinstance(model, GCNRouter)
+    is_gcn = hasattr(model, 'conv1') or hasattr(model, 'convs') or isinstance(model, GCNRouter) or isinstance(model, ResGATRouter)
     
     total_samples = 0
     correct_hops = 0
@@ -123,9 +123,8 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
             src_nodes = data.src_idx.tolist()
             dst_nodes = data.dst_idx.tolist()
             distinct_pairs = list(set(zip(src_nodes, dst_nodes)))[:100]  # sample 100 pairs per snapshot
-            sampled_sources = set(pair[0] for pair in distinct_pairs)
-
-            for source_node in sampled_sources:
+            # Populate Match-Action tables for all nodes with consistent neighbor ordering
+            for source_node in range(num_nodes):
                 if has_node_ids:
                     raw_nbrs = list(full_topo_graph.neighbors(source_node))
                     is_gs = idx_to_id[source_node].startswith("gs_")
@@ -258,14 +257,26 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
                                     cosines.append(-1.0)
                             feat_vec += cosines
 
-                        t0 = time.perf_counter()
                         if is_gcn:
                             curr_t = torch.tensor([curr], dtype=torch.long, device=device)
                             dst_t = torch.tensor([dst], dtype=torch.long, device=device)
-                            logits = model(data.x, data.edge_index, curr_t, dst_t)[0].clone()
+                            if device.type == 'cuda': torch.cuda.synchronize()
+                            t0 = time.perf_counter()
+                            logits_raw = model(data.x, data.edge_index, curr_t, dst_t)[0]
+                            if device.type == 'cuda': torch.cuda.synchronize()
+                            t1 = time.perf_counter()
                         else:
                             inp_vec = torch.tensor(feat_vec, dtype=torch.float32).unsqueeze(0).to(device)
-                            logits = model(inp_vec)[0].clone()
+                            if device.type == 'cuda': torch.cuda.synchronize()
+                            t0 = time.perf_counter()
+                            logits_raw = model(inp_vec)[0]
+                            if device.type == 'cuda': torch.cuda.synchronize()
+                            t1 = time.perf_counter()
+                        
+                        total_inf_time_s += (t1 - t0)
+                        total_inf_hops += 1
+                        logits = logits_raw.clone()
+
                         if ingress_port >= 0 and ingress_port < max_degree:
                             logits[ingress_port] = -float('inf')
 
@@ -291,9 +302,6 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
                             if p < len(neighbors):
                                 port_pred = p
                                 break
-                        t1 = time.perf_counter()
-                        total_inf_time_s += (t1 - t0)
-                        total_inf_hops += 1
 
                     if port_pred == max_degree:
                         dropped_routes += 1
@@ -383,10 +391,26 @@ if __name__ == "__main__":
     _, val_dataset = torch.utils.data.random_split(full_dataset, [train_size, val_size])
     val_loader = DataLoader(val_dataset, batch_size=1, shuffle=False, collate_fn=collate_snapshots)
 
-    # Auto-detect GCNRouter or Student MLP hidden_dim & in_features from checkpoint
+    # Auto-detect ResGATRouter, GCNRouter, or Student MLP from checkpoint
     student_state = torch.load(student_checkpoint, map_location=device)
+    is_gat = 'in_proj.weight' in student_state
     is_gcn = ('conv1.lin.weight' in student_state) or ('conv1.weight' in student_state)
-    if is_gcn:
+    
+    if is_gat:
+        auto_in_features = student_state['in_proj.weight'].shape[1]
+        auto_hidden_dim = student_state['in_proj.weight'].shape[0]
+        num_ports = student_state['classifier.3.weight'].shape[0] if 'classifier.3.weight' in student_state else 9
+        conv_indices = set(int(k.split('.')[1]) for k in student_state if k.startswith('convs.') and '.' in k[6:])
+        num_layers = len(conv_indices) if conv_indices else 4
+        heads = 4
+        for att_key in ['convs.0.att', 'convs.0.att_src']:
+            if att_key in student_state:
+                att_tensor = student_state[att_key]
+                heads = att_tensor.shape[1] if att_tensor.dim() > 1 else att_tensor.shape[0]
+                break
+        model = ResGATRouter(in_features=auto_in_features, hidden_dim=auto_hidden_dim, heads=heads, num_layers=num_layers, num_ports=num_ports).to(device)
+        print(f"Loaded Teacher ResGATRouter checkpoint (auto-detected in_features={auto_in_features}, hidden_dim={auto_hidden_dim}, heads={heads}, layers={num_layers}).")
+    elif is_gcn:
         conv_weight = student_state['conv1.lin.weight'] if 'conv1.lin.weight' in student_state else student_state['conv1.weight']
         auto_in_features = conv_weight.shape[1]
         auto_hidden_dim = conv_weight.shape[0]

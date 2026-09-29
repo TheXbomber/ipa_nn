@@ -14,23 +14,26 @@ for p in [project_root, ml_model_dir, src_dir, script_dir]:
         sys.path.insert(0, p)
 
 try:
-    from src.model import GCNRouter
+    from src.model import GCNRouter, ResGATRouter
     from src.dataset import SatelliteDataset, collate_snapshots
     from src.trainer import GCNTrainer
 except ImportError:
-    from model import GCNRouter
+    from model import GCNRouter, ResGATRouter
     from dataset import SatelliteDataset, collate_snapshots
     from trainer import GCNTrainer
 import argparse
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Train GCN Router Teacher Model.")
+    parser = argparse.ArgumentParser(description="Train GNN Router Teacher Model (GATv2 / GCN).")
     parser.add_argument("--epochs", "-e", type=int, default=100, help="Number of training epochs (default: 100).")
     parser.add_argument("--dir", "-d", type=str, required=True, help="Directory containing dataset files.")
+    parser.add_argument("--model-type", type=str, default="gat", choices=["gat", "gcn"], help="Teacher model architecture: 'gat' (ResGATRouter) or 'gcn' (GCNRouter). Default: gat.")
     parser.add_argument("--lr", type=float, default=1e-3, help="Learning rate (default: 1e-3).")
-    parser.add_argument("--hidden-dim", type=int, default=128, help="GCN hidden dimension size (default: 128).")
-    parser.add_argument("--output-model", "-o", type=str, default=None, help="Output path for trained GCN Teacher model (.pt). Default: checkpoints/gcn_router_teacher.pt")
-    parser.add_argument("--patience", "-p", type=int, default=10, help="Number of epochs without validation accuracy improvement before early stopping (0 to disable, default: 10).")
+    parser.add_argument("--hidden-dim", type=int, default=256, help="GNN hidden dimension size (default: 256).")
+    parser.add_argument("--heads", type=int, default=4, help="Number of GATv2 attention heads (default: 4).")
+    parser.add_argument("--num-layers", type=int, default=4, help="Number of GNN layers (default: 4).")
+    parser.add_argument("--output-model", "-o", type=str, default=None, help="Output path for trained Teacher model (.pt). Default: checkpoints/teacher_gatv2.pt")
+    parser.add_argument("--patience", "-p", type=int, default=15, help="Number of epochs without validation accuracy improvement before early stopping (0 to disable, default: 15).")
     args = parser.parse_args()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -39,7 +42,8 @@ if __name__ == "__main__":
     default_ckpt_dir = os.path.join(project_root, "checkpoints")
     
     if args.output_model is None:
-        output_ckpt_path = os.path.join(default_ckpt_dir, "gcn_router_teacher.pt")
+        default_name = f"teacher_gatv2_{args.hidden_dim}h.pt" if args.model_type == "gat" else f"gcn_router_teacher_{args.hidden_dim}h.pt"
+        output_ckpt_path = os.path.join(default_ckpt_dir, default_name)
     else:
         out_path = args.output_model
         if not os.path.isabs(out_path) and os.path.dirname(out_path) == "":
@@ -61,8 +65,14 @@ if __name__ == "__main__":
     val_loader = DataLoader(val_dataset, batch_size=1, shuffle=False, collate_fn=collate_snapshots)
 
     # Initialize Hyperparameters & Models (num_ports=9 for 8 interfaces + 1 DROP class)
-    model = GCNRouter(in_features=6, hidden_dim=args.hidden_dim, num_ports=9).to(device)
-    optimizer = torch.optim.Adam(model.parameters(), lr=args.lr, weight_decay=1e-4)
+    if args.model_type == "gat":
+        model = ResGATRouter(in_features=6, hidden_dim=args.hidden_dim, heads=args.heads, num_layers=args.num_layers, num_ports=9).to(device)
+        print(f"Initialized ResGATRouter Teacher Model ({args.num_layers} GATv2 layers, {args.heads} heads, hidden_dim={args.hidden_dim}).")
+    else:
+        model = GCNRouter(in_features=6, hidden_dim=args.hidden_dim, num_ports=9).to(device)
+        print(f"Initialized GCNRouter Teacher Model (hidden_dim={args.hidden_dim}).")
+
+    optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
     # Weighted loss: Assign higher weight to class 8 (DROP) to handle imbalance
     class_weights = torch.tensor([1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 3.0], device=device)
     criterion = nn.CrossEntropyLoss(weight=class_weights)

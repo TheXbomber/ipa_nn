@@ -15,11 +15,11 @@ for p in [project_root, ml_model_dir, src_dir, script_dir]:
         sys.path.insert(0, p)
 
 try:
-    from src.model import GCNRouter
+    from src.model import GCNRouter, ResGATRouter
     from src.dataset import SatelliteDataset, collate_snapshots
     from src.student_model import MLPRouter
 except ImportError:
-    from model import GCNRouter
+    from model import GCNRouter, ResGATRouter
     from dataset import SatelliteDataset, collate_snapshots
     from student_model import MLPRouter
 
@@ -152,16 +152,33 @@ if __name__ == "__main__":
     train_loader = DataLoader(train_dataset, batch_size=1, shuffle=True, collate_fn=collate_snapshots)
     val_loader = DataLoader(val_dataset, batch_size=1, shuffle=False, collate_fn=collate_snapshots)
 
-    print("Initializing GCN Teacher...")
+    print("Initializing Teacher Model...")
     teacher_state = torch.load(teacher_checkpoint, map_location=device)
-    # Auto-detect Teacher hidden_dim from conv1.lin.weight shape [hidden_dim, in_features]
-    if "conv1.lin.weight" in teacher_state:
-        teacher_hidden_dim = teacher_state["conv1.lin.weight"].shape[0]
+    is_gat = 'in_proj.weight' in teacher_state
+    if is_gat:
+        in_features = teacher_state['in_proj.weight'].shape[1]
+        teacher_hidden_dim = teacher_state['in_proj.weight'].shape[0]
+        num_ports = teacher_state['classifier.3.weight'].shape[0] if 'classifier.3.weight' in teacher_state else 9
+        conv_indices = set(int(k.split('.')[1]) for k in teacher_state if k.startswith('convs.') and '.' in k[6:])
+        num_layers = len(conv_indices) if conv_indices else 4
+        heads = 4
+        for att_key in ['convs.0.att', 'convs.0.att_src']:
+            if att_key in teacher_state:
+                att_tensor = teacher_state[att_key]
+                heads = att_tensor.shape[1] if att_tensor.dim() > 1 else att_tensor.shape[0]
+                break
+        teacher = ResGATRouter(in_features=in_features, hidden_dim=teacher_hidden_dim, heads=heads, num_layers=num_layers, num_ports=num_ports).to(device)
+        print(f"Loaded Teacher ResGATRouter checkpoint (in_features={in_features}, hidden_dim={teacher_hidden_dim}, heads={heads}, layers={num_layers}).")
     else:
-        teacher_hidden_dim = 64
-        
-    print(f"Loaded Teacher checkpoint (auto-detected hidden_dim={teacher_hidden_dim}).")
-    teacher = GCNRouter(in_features=6, hidden_dim=teacher_hidden_dim, num_ports=9).to(device)
+        if "conv1.lin.weight" in teacher_state:
+            teacher_hidden_dim = teacher_state["conv1.lin.weight"].shape[0]
+        elif "conv1.weight" in teacher_state:
+            teacher_hidden_dim = teacher_state["conv1.weight"].shape[0]
+        else:
+            teacher_hidden_dim = 64
+        teacher = GCNRouter(in_features=6, hidden_dim=teacher_hidden_dim, num_ports=9).to(device)
+        print(f"Loaded Teacher GCNRouter checkpoint (hidden_dim={teacher_hidden_dim}).")
+
     teacher.load_state_dict(teacher_state)
     print("Teacher loaded successfully.")
 

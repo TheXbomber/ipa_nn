@@ -1,7 +1,7 @@
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from torch_geometric.nn import GCNConv
+from torch_geometric.nn import GCNConv, GATv2Conv
 
 class GCNRouter(nn.Module):
     def __init__(self, in_features: int = 33, hidden_dim: int = 128, num_ports: int = 9):
@@ -51,3 +51,38 @@ class GCNRouter(nn.Module):
         # Classify optimal outgoing ISL port
         logits = self.classifier(pair_representation)
         return logits
+
+class ResGATRouter(nn.Module):
+    def __init__(self, in_features: int = 6, hidden_dim: int = 256, heads: int = 4, num_layers: int = 4, num_ports: int = 9):
+        """
+        Deep Residual GATv2 Router Teacher Model for Satellite Constellations.
+        Uses 4-head GATv2 multi-head attention and 4-layer residual skip connections for high-accuracy detour routing around dynamic link failures.
+        """
+        super().__init__()
+        self.in_proj = nn.Linear(in_features, hidden_dim)
+        
+        self.convs = nn.ModuleList([
+            GATv2Conv(hidden_dim, hidden_dim // heads, heads=heads, concat=True)
+            for _ in range(num_layers)
+        ])
+        self.norms = nn.ModuleList([
+            nn.LayerNorm(hidden_dim) for _ in range(num_layers)
+        ])
+        
+        self.classifier = nn.Sequential(
+            nn.Linear(hidden_dim * 2, hidden_dim),
+            nn.ReLU(),
+            nn.Dropout(p=0.1),
+            nn.Linear(hidden_dim, num_ports)
+        )
+
+    def forward(self, x: torch.Tensor, edge_index: torch.Tensor, src_idx: torch.Tensor, dst_idx: torch.Tensor) -> torch.Tensor:
+        h = F.relu(self.in_proj(x))
+        for conv, norm in zip(self.convs, self.norms):
+            h_next = F.relu(conv(h, edge_index))
+            h = norm(h + h_next)  # Residual skip connection + LayerNorm
+
+        h_src = h[src_idx]
+        h_dst = h[dst_idx]
+        pair_rep = torch.cat([h_src, h_dst], dim=-1)
+        return self.classifier(pair_rep)

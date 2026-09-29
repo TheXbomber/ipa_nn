@@ -15,12 +15,12 @@ for p in [project_root, ml_model_dir, src_dir, script_dir]:
 
 try:
     from src.student_model import MLPRouter
-    from src.model import GCNRouter
+    from src.model import GCNRouter, ResGATRouter
     from src.dataset import SatelliteDataset, collate_snapshots
     from verify_routing import verify_dataset_routing
 except ImportError:
     from student_model import MLPRouter
-    from model import GCNRouter
+    from model import GCNRouter, ResGATRouter
     from dataset import SatelliteDataset, collate_snapshots
     from verify_routing import verify_dataset_routing
 
@@ -42,7 +42,7 @@ def main():
     _, val_dataset = torch.utils.data.random_split(full_dataset, [train_size, val_size])
     loader = DataLoader(val_dataset, batch_size=1, shuffle=False, collate_fn=collate_snapshots)
 
-    header_line = f"{'Model Checkpoint':<26} | {'Per-Hop Accuracy':<18} | {'Inf Time':<11} | {'Delivery Rate':<18} | {'Path Match':<18} | {'Stretch':<9} | {'Loop Rate':<11} | {'Model Drop':<11} | {'Faulty Drop':<11} | {'TTL Exceeded':<11}"
+    header_line = f"{'Model Checkpoint':<32} | {'Per-Hop Accuracy':<18} | {'Inf Time':<11} | {'Delivery Rate':<18} | {'Path Match':<18} | {'Stretch':<9} | {'Loop Rate':<11} | {'Model Drop':<11} | {'Faulty Drop':<11} | {'TTL Exceeded':<11}"
     border_line = "=" * len(header_line)
 
     print("\n" + border_line, flush=True)
@@ -51,12 +51,27 @@ def main():
 
     for ckpt_path in args.models:
         if not os.path.exists(ckpt_path):
-            print(f"{os.path.basename(ckpt_path):<26} | FILE NOT FOUND: '{ckpt_path}'", flush=True)
+            print(f"{os.path.basename(ckpt_path):<32} | FILE NOT FOUND: '{ckpt_path}'", flush=True)
             continue
         
         state_dict = torch.load(ckpt_path, map_location=device)
+        is_gat = 'in_proj.weight' in state_dict
         is_gcn = ('conv1.lin.weight' in state_dict) or ('conv1.weight' in state_dict)
-        if is_gcn:
+        
+        if is_gat:
+            in_features = state_dict['in_proj.weight'].shape[1]
+            hidden_dim = state_dict['in_proj.weight'].shape[0]
+            num_ports = state_dict['classifier.3.weight'].shape[0] if 'classifier.3.weight' in state_dict else 9
+            conv_indices = set(int(k.split('.')[1]) for k in state_dict if k.startswith('convs.') and '.' in k[6:])
+            num_layers = len(conv_indices) if conv_indices else 4
+            heads = 4
+            for att_key in ['convs.0.att', 'convs.0.att_src']:
+                if att_key in state_dict:
+                    att_tensor = state_dict[att_key]
+                    heads = att_tensor.shape[1] if att_tensor.dim() > 1 else att_tensor.shape[0]
+                    break
+            model = ResGATRouter(in_features=in_features, hidden_dim=hidden_dim, heads=heads, num_layers=num_layers, num_ports=num_ports).to(device)
+        elif is_gcn:
             conv_weight = state_dict['conv1.lin.weight'] if 'conv1.lin.weight' in state_dict else state_dict['conv1.weight']
             in_features = conv_weight.shape[1]
             hidden_dim = conv_weight.shape[0]
@@ -97,7 +112,7 @@ def main():
         ttl = extract_metric(out, 'TTL Exceeded Rate:')
 
         model_name = os.path.basename(ckpt_path)
-        print(f"{model_name:<26} | {acc:<18} | {inf_time:<11} | {deliv:<18} | {path_match:<18} | {stretch:<9} | {loop:<11} | {drop:<11} | {faulty:<11} | {ttl:<11}", flush=True)
+        print(f"{model_name:<32} | {acc:<18} | {inf_time:<11} | {deliv:<18} | {path_match:<18} | {stretch:<9} | {loop:<11} | {drop:<11} | {faulty:<11} | {ttl:<11}", flush=True)
 
     print(border_line + "\n", flush=True)
 
