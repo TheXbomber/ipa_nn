@@ -32,6 +32,7 @@ def main():
     parser.add_argument("--models", "-m", type=str, nargs="+", required=True, help="Space-separated paths to Student/Teacher model checkpoints (.pt).")
     parser.add_argument("--max-hops", "--ttl", type=int, default=100, help="Maximum TTL/hops for packet walk simulation (default: 100).")
     parser.add_argument("--routing-mode", "--mode", type=str, default="loose_pif", choices=["loose_pif", "strict_pif", "full_ipa"], help="Routing mode: 'loose_pif' (table-first, return to table after failure), 'strict_pif' (table-first, stick to model after failure), 'full_ipa' (always use model).")
+    parser.add_argument("--seed", type=int, default=None, help="Optional random seed for validation dataset split (default: None for random unseeded split).")
     args = parser.parse_args()
 
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
@@ -39,7 +40,8 @@ def main():
     full_dataset = SatelliteDataset(topo_path_or_dir=args.dir, verbose=False)
     train_size = int(0.8 * len(full_dataset))
     val_size = len(full_dataset) - train_size
-    _, val_dataset = torch.utils.data.random_split(full_dataset, [train_size, val_size])
+    generator = torch.Generator().manual_seed(args.seed) if args.seed is not None else None
+    _, val_dataset = torch.utils.data.random_split(full_dataset, [train_size, val_size], generator=generator)
     loader = DataLoader(val_dataset, batch_size=1, shuffle=False, collate_fn=collate_snapshots)
 
     header_line = f"{'Model Checkpoint':<50} | {'Per-Hop Accuracy':<30} | {'Inf Time':<10} | {'Delivery Rate':<20} | {'Path Match':<20} | {'Stretch':<10} | {'Loop Rate':<10} | {'Model Drop':<10} | {'Faulty Drop':<10} | {'TTL Exceeded':<10}"

@@ -119,10 +119,9 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
             if has_node_ids:
                 idx_to_id = {i: nid for i, nid in enumerate(node_ids)}
 
-            # Extract distinct (src, dst) pairs from dataset for simulation
-            src_nodes = data.src_idx.tolist()
-            dst_nodes = data.dst_idx.tolist()
-            distinct_pairs = list(set(zip(src_nodes, dst_nodes)))[:100]  # sample 100 pairs per snapshot
+            # Extract true End-to-End Ground Station (gs_src -> gs_dst) traffic pairs
+            gs_nodes = [i for i in range(num_nodes) if (data.x[i, 3].item() == 0.0) or (has_node_ids and not idx_to_id[i].startswith("sat_"))]
+            distinct_pairs = [(gs1, gs2) for gs1 in gs_nodes for gs2 in gs_nodes if gs1 != gs2][:100]
             # Subgraph excluding all Ground Stations (ISL mesh only)
             g_sat_only = full_topo_graph.copy()
             gs_nodes = []
@@ -494,6 +493,7 @@ if __name__ == "__main__":
     parser.add_argument("--dir", "--dataset-dir", "-d", type=str, default="data", help="Path to dataset directory.")
     parser.add_argument("--max-hops", "--ttl", type=int, default=100, help="Maximum TTL/hops for packet walk.")
     parser.add_argument("--routing-mode", "--mode", type=str, default="loose_pif", choices=["loose_pif", "strict_pif", "full_ipa"], help="Routing mode: 'loose_pif' (table-first, return to table after failure), 'strict_pif' (table-first, stick to model after failure), 'full_ipa' (always use model).")
+    parser.add_argument("--seed", type=int, default=None, help="Optional random seed for validation dataset split (default: None for random unseeded split).")
     args = parser.parse_args()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -510,7 +510,8 @@ if __name__ == "__main__":
 
     train_size = int(0.8 * len(full_dataset))
     val_size = len(full_dataset) - train_size
-    _, val_dataset = torch.utils.data.random_split(full_dataset, [train_size, val_size])
+    generator = torch.Generator().manual_seed(args.seed) if args.seed is not None else None
+    _, val_dataset = torch.utils.data.random_split(full_dataset, [train_size, val_size], generator=generator)
     val_loader = DataLoader(val_dataset, batch_size=1, shuffle=False, collate_fn=collate_snapshots)
 
     # Auto-detect ResGATRouter, GCNRouter, or Student MLP from checkpoint
