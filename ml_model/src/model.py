@@ -4,7 +4,7 @@ import torch.nn.functional as F
 from torch_geometric.nn import GCNConv, GATv2Conv
 
 class GCNRouter(nn.Module):
-    def __init__(self, in_features: int = 33, hidden_dim: int = 128, num_ports: int = 9):
+    def __init__(self, in_features: int = 42, hidden_dim: int = 128, num_ports: int = 9):
         """
         GCN Router for Satellite Constellations.
         

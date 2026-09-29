@@ -256,6 +256,22 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
                                 else:
                                     cosines.append(-1.0)
                             feat_vec += cosines
+                        if in_feat >= 42:
+                            d_curr = ((dst_pos_m[0] - curr_pos_m[0])**2 + (dst_pos_m[1] - curr_pos_m[1])**2 + (dst_pos_m[2] - curr_pos_m[2])**2)**0.5 + 1e-6
+                            progress = []
+                            for p in range(max_degree):
+                                if p < len(nbr_positions_m):
+                                    xn, yn, zn = nbr_positions_m[p][0], nbr_positions_m[p][1], nbr_positions_m[p][2]
+                                    d_nbr = ((dst_pos_m[0] - xn)**2 + (dst_pos_m[1] - yn)**2 + (dst_pos_m[2] - zn)**2)**0.5
+                                    progress.append(float((d_curr - d_nbr) / d_curr))
+                                else:
+                                    progress.append(0.0)
+                            feat_vec += progress
+
+                            p_curr = curr_feat[4] if len(curr_feat) > 4 else -0.1
+                            p_dst = dst_feat[4] if len(dst_feat) > 4 else -0.1
+                            rel_plane = abs(p_dst - p_curr) if (p_curr >= 0.0 and p_dst >= 0.0) else 0.0
+                            feat_vec.append(float(rel_plane))
 
                         if is_gcn:
                             curr_t = torch.tensor([curr], dtype=torch.long, device=device)

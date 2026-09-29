@@ -42,7 +42,7 @@ def main():
     _, val_dataset = torch.utils.data.random_split(full_dataset, [train_size, val_size])
     loader = DataLoader(val_dataset, batch_size=1, shuffle=False, collate_fn=collate_snapshots)
 
-    header_line = f"{'Model Checkpoint':<50} | {'Per-Hop Accuracy':<25} | {'Inf Time':<10} | {'Delivery Rate':<25} | {'Path Match':<25} | {'Stretch':<10} | {'Loop Rate':<10} | {'Model Drop':<10} | {'Faulty Drop':<10} | {'TTL Exceeded':<10}"
+    header_line = f"{'Model Checkpoint':<50} | {'Per-Hop Accuracy':<30} | {'Inf Time':<10} | {'Delivery Rate':<20} | {'Path Match':<20} | {'Stretch':<10} | {'Loop Rate':<10} | {'Model Drop':<10} | {'Faulty Drop':<10} | {'TTL Exceeded':<10}"
     border_line = "=" * len(header_line)
 
     print("\n" + border_line, flush=True)
@@ -112,7 +112,7 @@ def main():
         ttl = extract_metric(out, 'TTL Exceeded Rate:')
 
         model_name = os.path.basename(ckpt_path)
-        print(f"{model_name:<50} | {acc:<25} | {inf_time:<11} | {deliv:<25} | {path_match:<25} | {stretch:<10} | {loop:<10} | {drop:<10} | {faulty:<10} | {ttl:<10}", flush=True)
+        print(f"{model_name:<50} | {acc:<30} | {inf_time:<10} | {deliv:<20} | {path_match:<20} | {stretch:<10} | {loop:<10} | {drop:<10} | {faulty:<10} | {ttl:<10}", flush=True)
 
     print(border_line + "\n", flush=True)
 

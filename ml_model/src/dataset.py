@@ -33,6 +33,33 @@ def compute_port_directional_cosines(curr_pos: list, nbr_positions: list, dst_po
             
     return cosines
 
+def compute_port_distance_progress(curr_pos: list, nbr_positions: list, dst_pos: list, max_degree: int = 8) -> list:
+    """
+    Computes Euclidean distance reduction ratio per neighbor port toward target destination.
+    Returns a list of max_degree float values. Inactive/unused ports default to 0.0.
+    """
+    xc, yc, zc = curr_pos[0], curr_pos[1], curr_pos[2]
+    xd, yd, zd = dst_pos[0], dst_pos[1], dst_pos[2]
+    d_curr = ((xd - xc)**2 + (yd - yc)**2 + (zd - zc)**2)**0.5 + 1e-6
+
+    progress = []
+    for p in range(max_degree):
+        if p < len(nbr_positions) and nbr_positions[p] is not None:
+            xn, yn, zn = nbr_positions[p][0], nbr_positions[p][1], nbr_positions[p][2]
+            d_nbr = ((xd - xn)**2 + (yd - yn)**2 + (zd - zn)**2)**0.5
+            p_val = (d_curr - d_nbr) / d_curr
+            progress.append(float(p_val))
+        else:
+            progress.append(0.0)
+    return progress
+
+def compute_rel_plane_dist(curr_attrs: dict, dst_attrs: dict, max_plane: float) -> float:
+    p_curr = curr_attrs.get("plane")
+    p_dst = dst_attrs.get("plane")
+    if p_curr is not None and p_dst is not None and max_plane > 0:
+        return float(abs(float(p_dst) - float(p_curr)) / float(max_plane))
+    return 0.0
+
 def compute_spherical_deltas(curr_pos: list, dst_pos: list) -> list:
     xc, yc, zc = curr_pos[0], curr_pos[1], curr_pos[2]
     xd, yd, zd = dst_pos[0], dst_pos[1], dst_pos[2]
@@ -142,9 +169,11 @@ def convert_simulator_data_to_pyg(snap_dict: dict, routing_dict: dict, max_degre
             nbrs_str_sorted = [idx_to_node_id[nbr] for nbr in raw_nbrs]
             nbr_positions = [nodes_dict[nid]["pos"] for nid in nbrs_str_sorted[:max_degree]]
             port_cosines = compute_port_directional_cosines(nodes_dict[curr_id]["pos"], nbr_positions, nodes_dict[dst_id]["pos"], max_degree=max_degree)
+            port_progress = compute_port_distance_progress(nodes_dict[curr_id]["pos"], nbr_positions, nodes_dict[dst_id]["pos"], max_degree=max_degree)
+            rel_plane = compute_rel_plane_dist(nodes_dict[curr_id], nodes_dict[dst_id], max_plane)
 
-            # Combined per-hop Student input vector: 8 (interfaces) + 1 (ingress) + 6 (curr) + 6 (dst) + 3 (rel_vec) + 1 (rel_dist) + 8 (cosines) = 33
-            student_vec = if_states + [ingress_port_norm] + curr_feat + dst_feat + rel_vec + [rel_dist] + port_cosines
+            # Combined per-hop Student input vector: 8 (interfaces) + 1 (ingress) + 6 (curr) + 6 (dst) + 3 (rel_vec) + 1 (rel_dist) + 8 (cosines) + 8 (progress) + 1 (rel_plane) = 42
+            student_vec = if_states + [ingress_port_norm] + curr_feat + dst_feat + rel_vec + [rel_dist] + port_cosines + port_progress + [rel_plane]
             student_features_list.append(student_vec)
 
             src_nodes.append(s_idx)
@@ -183,19 +212,21 @@ def convert_simulator_data_to_pyg(snap_dict: dict, routing_dict: dict, max_degre
                 rel_dist = (rel_vec[0]**2 + rel_vec[1]**2 + rel_vec[2]**2) ** 0.5
                 nbr_positions = [nodes_dict[nid]["pos"] for nid in nbrs_str_sorted[:max_degree]]
                 port_cosines = compute_port_directional_cosines(nodes_dict[src_id]["pos"], nbr_positions, nodes_dict[dst_id]["pos"], max_degree=max_degree)
+                port_progress = compute_port_distance_progress(nodes_dict[src_id]["pos"], nbr_positions, nodes_dict[dst_id]["pos"], max_degree=max_degree)
+                rel_plane = compute_rel_plane_dist(nodes_dict[src_id], nodes_dict[dst_id], max_plane)
 
                 if nxt_idx := node_id_to_idx.get(nxt_id):
                     if nxt_idx not in nbr_map:
                         continue
 
-                    student_vec = if_states + [0.0] + curr_feat + dst_feat + rel_vec + [rel_dist] + port_cosines
+                    student_vec = if_states + [0.0] + curr_feat + dst_feat + rel_vec + [rel_dist] + port_cosines + port_progress + [rel_plane]
                     student_features_list.append(student_vec)
                     src_nodes.append(s_idx)
                     dst_nodes.append(d_idx)
                     target_ports.append(nbr_map[nxt_idx])
 
     if not student_features_list:
-        student_features_tensor = torch.zeros((0, 33), dtype=torch.float32)
+        student_features_tensor = torch.zeros((0, 42), dtype=torch.float32)
         src_nodes_tensor = torch.zeros((0,), dtype=torch.long)
         dst_nodes_tensor = torch.zeros((0,), dtype=torch.long)
         target_ports_tensor = torch.zeros((0,), dtype=torch.long)
