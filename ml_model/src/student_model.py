@@ -3,7 +3,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 class MLPRouter(nn.Module):
-    def __init__(self, in_features: int = 42, hidden_dim: int = 64, num_ports: int = 9):
+    def __init__(self, in_features: int = 33, hidden_dim: int = 64, num_ports: int = 9):
         """
         Lightweight Multi-Layer Perceptron (MLP) Student Router for Intelligent Packets (IPA).
         

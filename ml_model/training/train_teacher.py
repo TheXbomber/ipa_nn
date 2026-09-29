@@ -31,7 +31,7 @@ if __name__ == "__main__":
     parser.add_argument("--lr", type=float, default=1e-3, help="Learning rate (default: 1e-3).")
     parser.add_argument("--hidden-dim", type=int, default=256, help="GNN hidden dimension size (default: 256).")
     parser.add_argument("--heads", type=int, default=4, help="Number of GATv2 attention heads (default: 4).")
-    parser.add_argument("--num-layers", type=int, default=4, help="Number of GNN layers (default: 4).")
+    parser.add_argument("--num-layers", type=int, default=6, help="Number of GNN layers (default: 6).")
     parser.add_argument("--output-model", "-o", type=str, default=None, help="Output path for trained Teacher model (.pt). Default: checkpoints/teacher_gatv2.pt")
     parser.add_argument("--patience", "-p", type=int, default=15, help="Number of epochs without validation accuracy improvement before early stopping (0 to disable, default: 15).")
     args = parser.parse_args()
@@ -69,12 +69,12 @@ if __name__ == "__main__":
         model = ResGATRouter(in_features=6, hidden_dim=args.hidden_dim, heads=args.heads, num_layers=args.num_layers, num_ports=9).to(device)
         print(f"Initialized ResGATRouter Teacher Model ({args.num_layers} GATv2 layers, {args.heads} heads, hidden_dim={args.hidden_dim}).")
     else:
-        model = GCNRouter(in_features=6, hidden_dim=args.hidden_dim, num_ports=9).to(device)
-        print(f"Initialized GCNRouter Teacher Model (hidden_dim={args.hidden_dim}).")
+        model = GCNRouter(in_features=6, hidden_dim=args.hidden_dim, num_layers=args.num_layers, num_ports=9).to(device)
+        print(f"Initialized GCNRouter Teacher Model ({args.num_layers} GCN layers, hidden_dim={args.hidden_dim}).")
 
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
-    # Weighted loss: Assign higher weight to class 8 (DROP) to handle imbalance
-    class_weights = torch.tensor([1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 3.0], device=device)
+    # Weighted loss: Assign higher weight to active ISLs (0-3) and DROP (8) to sharpen ISL decision boundary
+    class_weights = torch.tensor([2.0, 2.0, 2.0, 2.0, 1.0, 1.0, 1.0, 1.0, 3.0], device=device)
     criterion = nn.CrossEntropyLoss(weight=class_weights)
     scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode='min', factor=0.5, patience=5)
 
