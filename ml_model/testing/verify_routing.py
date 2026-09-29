@@ -123,11 +123,22 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
             src_nodes = data.src_idx.tolist()
             dst_nodes = data.dst_idx.tolist()
             distinct_pairs = list(set(zip(src_nodes, dst_nodes)))[:100]  # sample 100 pairs per snapshot
-            # Populate Match-Action tables for all nodes with consistent neighbor ordering
+            # Subgraph excluding all Ground Stations (ISL mesh only)
+            g_sat_only = full_topo_graph.copy()
+            gs_nodes = []
+            for n in list(full_topo_graph.nodes()):
+                is_n_gs = (data.x[n, 3].item() == 0.0) or (has_node_ids and not idx_to_id[n].startswith("sat_"))
+                if is_n_gs:
+                    gs_nodes.append(n)
+                    if n in g_sat_only:
+                        g_sat_only.remove_node(n)
+
+            # Pre-sort neighbors for every source node
+            neighbors_map = {}
             for source_node in range(num_nodes):
                 if has_node_ids:
                     raw_nbrs = list(full_topo_graph.neighbors(source_node))
-                    is_gs = idx_to_id[source_node].startswith("gs_")
+                    is_gs = source_node in gs_nodes
                     if is_gs and hasattr(data, "x"):
                         src_pos = data.x[source_node, :3]
                         def gs_d_v(nbr_idx):
@@ -135,25 +146,120 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
                         raw_nbrs.sort(key=gs_d_v)
                     else:
                         raw_nbrs.sort(key=lambda nbr: idx_to_id[nbr])
-                    neighbors_src = raw_nbrs
+                    neighbors_map[source_node] = raw_nbrs
                 else:
-                    neighbors_src = sorted(list(full_topo_graph.neighbors(source_node)))
+                    neighbors_map[source_node] = sorted(list(full_topo_graph.neighbors(source_node)))
 
+            # Compute all-pairs ISL shortest paths once on g_sat_only
+            sat_paths = {}
+            for sat_node in g_sat_only.nodes():
                 try:
-                    paths = nx.single_source_dijkstra_path(full_topo_graph, source_node, weight='weight')
-                    for target_node, path in paths.items():
-                        if target_node not in table_all:
-                            table_all[target_node] = {}
-                        if len(path) > 1:
-                            next_n = path[1]
-                            if next_n in neighbors_src[:max_degree]:
-                                table_all[target_node][source_node] = neighbors_src.index(next_n)
-                            else:
-                                table_all[target_node][source_node] = max_degree
-                        else:
-                            table_all[target_node][source_node] = max_degree
+                    sat_paths[sat_node] = nx.single_source_dijkstra(g_sat_only, sat_node, weight='weight')
                 except Exception:
                     pass
+
+            distinct_dsts = set(dst for _, dst in distinct_pairs)
+            table_all = {d: {} for d in distinct_dsts}
+
+            for dst in distinct_dsts:
+                if dst in gs_nodes:
+                    gs_dst = dst
+                    gs_dst_sat_nbrs = [(nbr, full_topo_graph[gs_dst][nbr].get('weight', 1.0)) for nbr in full_topo_graph.neighbors(gs_dst) if nbr in g_sat_only]
+                    if not gs_dst_sat_nbrs:
+                        continue
+
+                    for sat_src in g_sat_only.nodes():
+                        if sat_src not in sat_paths:
+                            table_all[gs_dst][sat_src] = max_degree
+                            continue
+
+                        if full_topo_graph.has_edge(sat_src, gs_dst):
+                            nbrs = neighbors_map[sat_src]
+                            if gs_dst in nbrs[:max_degree]:
+                                table_all[gs_dst][sat_src] = nbrs.index(gs_dst)
+                                continue
+
+                        distances, paths = sat_paths[sat_src]
+                        best_d = float('inf')
+                        best_p = None
+                        for sat_nbr, w in gs_dst_sat_nbrs:
+                            if sat_nbr in distances:
+                                tot = distances[sat_nbr] + w
+                                if tot < best_d:
+                                    best_d = tot
+                                    best_p = paths[sat_nbr]
+
+                        if best_p is not None and len(best_p) > 1:
+                            next_sat = best_p[1]
+                            nbrs = neighbors_map[sat_src]
+                            if next_sat in nbrs[:max_degree]:
+                                table_all[gs_dst][sat_src] = nbrs.index(next_sat)
+                            else:
+                                table_all[gs_dst][sat_src] = max_degree
+                        else:
+                            table_all[gs_dst][sat_src] = max_degree
+
+                    for gs_src in gs_nodes:
+                        if gs_src == gs_dst:
+                            continue
+                        gs_src_nbrs = [(nbr, full_topo_graph[gs_src][nbr].get('weight', 1.0)) for nbr in full_topo_graph.neighbors(gs_src) if nbr in g_sat_only]
+                        best_d = float('inf')
+                        best_uplink_sat = None
+                        for u_sat, w_up in gs_src_nbrs:
+                            if u_sat in sat_paths:
+                                distances, _ = sat_paths[u_sat]
+                                for d_sat, w_down in gs_dst_sat_nbrs:
+                                    if d_sat in distances:
+                                        tot = w_up + distances[d_sat] + w_down
+                                        if tot < best_d:
+                                            best_d = tot
+                                            best_uplink_sat = u_sat
+                        if best_uplink_sat is not None:
+                            nbrs = neighbors_map[gs_src]
+                            if best_uplink_sat in nbrs[:max_degree]:
+                                table_all[gs_dst][gs_src] = nbrs.index(best_uplink_sat)
+                            else:
+                                table_all[gs_dst][gs_src] = max_degree
+
+                else:
+                    # dst is Satellite Node in g_sat_only
+                    sat_dst = dst
+                    for sat_src in g_sat_only.nodes():
+                        if sat_src == sat_dst:
+                            table_all[sat_dst][sat_src] = max_degree
+                            continue
+                        if sat_src in sat_paths:
+                            distances, paths = sat_paths[sat_src]
+                            if sat_dst in paths and len(paths[sat_dst]) > 1:
+                                next_sat = paths[sat_dst][1]
+                                nbrs = neighbors_map[sat_src]
+                                if next_sat in nbrs[:max_degree]:
+                                    table_all[sat_dst][sat_src] = nbrs.index(next_sat)
+                                else:
+                                    table_all[sat_dst][sat_src] = max_degree
+                            else:
+                                table_all[sat_dst][sat_src] = max_degree
+                        else:
+                            table_all[sat_dst][sat_src] = max_degree
+
+                    for gs_src in gs_nodes:
+                        gs_src_nbrs = [(nbr, full_topo_graph[gs_src][nbr].get('weight', 1.0)) for nbr in full_topo_graph.neighbors(gs_src) if nbr in g_sat_only]
+                        best_d = float('inf')
+                        best_uplink_sat = None
+                        for u_sat, w_up in gs_src_nbrs:
+                            if u_sat in sat_paths:
+                                distances, _ = sat_paths[u_sat]
+                                if sat_dst in distances:
+                                    tot = w_up + distances[sat_dst]
+                                    if tot < best_d:
+                                        best_d = tot
+                                        best_uplink_sat = u_sat
+                        if best_uplink_sat is not None:
+                            nbrs = neighbors_map[gs_src]
+                            if best_uplink_sat in nbrs[:max_degree]:
+                                table_all[sat_dst][gs_src] = nbrs.index(best_uplink_sat)
+                            else:
+                                table_all[sat_dst][gs_src] = max_degree
 
             for src, dst in distinct_pairs:
                 total_routes += 1
@@ -168,8 +274,8 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
                     node_ids = getattr(data, 'node_ids', None)
                     if node_ids is not None and len(node_ids) == num_nodes:
                         idx_to_id = {i: nid for i, nid in enumerate(node_ids)}
-                        raw_nbrs = list(nx_graph.neighbors(curr))
-                        is_gs = idx_to_id[curr].startswith("gs_")
+                        raw_nbrs = list(full_topo_graph.neighbors(curr))
+                        is_gs = (data.x[curr, 3].item() == 0.0) or not idx_to_id[curr].startswith("sat_")
                         if is_gs and hasattr(data, "x"):
                             curr_pos = data.x[curr, :3]
                             def gs_d_v2(nbr_idx):
@@ -179,7 +285,7 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
                             raw_nbrs.sort(key=lambda nbr: idx_to_id[nbr])
                         neighbors = raw_nbrs
                     else:
-                        neighbors = sorted(list(nx_graph.neighbors(curr)))
+                        neighbors = sorted(list(full_topo_graph.neighbors(curr)))
 
                     if not neighbors:
                         dropped_routes += 1

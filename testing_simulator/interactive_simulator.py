@@ -166,53 +166,107 @@ class InteractiveRoutingSimulator:
         g.add_nodes_from(range(num_nodes))
         for u, v, d in full_graph.edges(data=True):
             g.add_edge(u, v, weight=d.get('weight', 1.0))
-        
-        table = {}
-        for source_node in range(num_nodes):
-            raw_nbrs = list(full_graph.neighbors(source_node))
-            is_gs = idx_to_id[source_node].startswith("gs_") or (
-                snap_data is not None and hasattr(snap_data, "x") and snap_data.x[source_node, 3].item() == 0.0
-            ) or (full_graph.nodes[source_node].get('type') == 'ground_station')
-            
-            if is_gs and coords_m is not None:
-                curr_pos = coords_m[source_node][:3]
-                def gs_dist(nbr_idx):
-                    n_pos = coords_m[nbr_idx][:3]
-                    return float(torch.norm(n_pos - curr_pos).item())
-                raw_nbrs.sort(key=gs_dist)
-            elif is_gs:
-                src_pos = full_graph.nodes[source_node].get('pos')
-                if src_pos is not None:
+        # Subgraph excluding all Ground Stations (ISL mesh only)
+        g_sat_only = full_graph.copy()
+        gs_nodes = []
+        for n in list(full_graph.nodes()):
+            is_n_gs = (snap_data is not None and hasattr(snap_data, "x") and snap_data.x[n, 3].item() == 0.0) or (not idx_to_id[n].startswith("sat_")) or (full_graph.nodes[n].get('type') == 'ground_station')
+            if is_n_gs:
+                gs_nodes.append(n)
+                if n in g_sat_only:
+                    g_sat_only.remove_node(n)
+
+        # Pre-sort neighbor lists for every node
+        neighbors_map = {}
+        for node in range(num_nodes):
+            raw_nbrs = list(full_graph.neighbors(node))
+            if node in gs_nodes:
+                if coords_m is not None:
+                    curr_pos = coords_m[node][:3]
                     def gs_dist(nbr_idx):
-                        n_pos = full_graph.nodes[nbr_idx].get('pos')
-                        if n_pos is not None:
-                            return float(np.linalg.norm(np.array(n_pos) - np.array(src_pos)))
-                        return 0.0
+                        n_pos = coords_m[nbr_idx][:3]
+                        return float(torch.norm(n_pos - curr_pos).item())
                     raw_nbrs.sort(key=gs_dist)
                 else:
                     raw_nbrs.sort(key=lambda nbr: idx_to_id[nbr])
             else:
                 raw_nbrs.sort(key=lambda nbr: idx_to_id[nbr])
-            neighbors_src = raw_nbrs
-            try:
-                paths = nx.single_source_dijkstra_path(g, source_node, weight='weight')
-                for dst_node, path in paths.items():
-                    # Match-Action tables in satellite networks only store entries for Ground Station destinations
-                    if idx_to_id[dst_node].startswith("sat_"):
-                        continue
+            neighbors_map[node] = raw_nbrs
 
-                    if dst_node not in table:
-                        table[dst_node] = {}
-                    if len(path) > 1:
-                        next_n = path[1]
-                        if next_n in neighbors_src[:self.max_degree]:
-                            table[dst_node][source_node] = neighbors_src.index(next_n)
-                        else:
-                            table[dst_node][source_node] = self.max_degree
-                    else:
-                        table[dst_node][source_node] = self.max_degree
+        # Compute all-pairs ISL shortest paths once on g_sat_only
+        sat_paths = {}
+        for sat_node in g_sat_only.nodes():
+            try:
+                sat_paths[sat_node] = nx.single_source_dijkstra(g_sat_only, sat_node, weight='weight')
             except Exception:
                 pass
+
+        table = {gs: {} for gs in gs_nodes}
+        for gs_dst in gs_nodes:
+            # Satellite neighbors overhead destination GS
+            gs_dst_sat_nbrs = [(nbr, full_graph[gs_dst][nbr].get('weight', 1.0)) for nbr in full_graph.neighbors(gs_dst) if nbr in g_sat_only]
+            if not gs_dst_sat_nbrs:
+                continue
+
+            # A. Populate Satellite Nodes
+            for sat_src in g_sat_only.nodes():
+                if sat_src not in sat_paths:
+                    table[gs_dst][sat_src] = self.max_degree
+                    continue
+                
+                # Direct link if sat_src is directly overhead destination GS
+                if full_graph.has_edge(sat_src, gs_dst):
+                    nbrs = neighbors_map[sat_src]
+                    if gs_dst in nbrs[:self.max_degree]:
+                        table[gs_dst][sat_src] = nbrs.index(gs_dst)
+                        continue
+
+                distances, paths = sat_paths[sat_src]
+                best_d = float('inf')
+                best_p = None
+                for sat_nbr, w in gs_dst_sat_nbrs:
+                    if sat_nbr in distances:
+                        tot = distances[sat_nbr] + w
+                        if tot < best_d:
+                            best_d = tot
+                            best_p = paths[sat_nbr]
+
+                if best_p is not None and len(best_p) > 1:
+                    next_sat = best_p[1]
+                    nbrs = neighbors_map[sat_src]
+                    if next_sat in nbrs[:self.max_degree]:
+                        table[gs_dst][sat_src] = nbrs.index(next_sat)
+                    else:
+                        table[gs_dst][sat_src] = self.max_degree
+                else:
+                    table[gs_dst][sat_src] = self.max_degree
+
+            # B. Populate Ingress Ground Stations (e.g. London -> Sydney)
+            for gs_src in gs_nodes:
+                if gs_src == gs_dst:
+                    continue
+                
+                gs_src_nbrs = [(nbr, full_graph[gs_src][nbr].get('weight', 1.0)) for nbr in full_graph.neighbors(gs_src) if nbr in g_sat_only]
+                best_d = float('inf')
+                best_uplink_sat = None
+                
+                for u_sat, w_up in gs_src_nbrs:
+                    if u_sat in sat_paths:
+                        distances, _ = sat_paths[u_sat]
+                        for d_sat, w_down in gs_dst_sat_nbrs:
+                            if d_sat in distances:
+                                tot = w_up + distances[d_sat] + w_down
+                                if tot < best_d:
+                                    best_d = tot
+                                    best_uplink_sat = u_sat
+                
+                if best_uplink_sat is not None:
+                    nbrs = neighbors_map[gs_src]
+                    if best_uplink_sat in nbrs[:self.max_degree]:
+                        table[gs_dst][gs_src] = nbrs.index(best_uplink_sat)
+                    else:
+                        table[gs_dst][gs_src] = self.max_degree
+
         return table
 
     def _print_routing_table(self, curr, num_nodes, match_action_table, idx_to_id, neighbors, if_states, dst_idx):
@@ -1142,7 +1196,7 @@ if __name__ == "__main__":
     parser.add_argument("--snap-idx", "-t",  type=int, default=0, help="Snapshot index in dataset to simulate.")
     parser.add_argument("--max-hops", "--ttl", type=int, default=100, help="Maximum TTL/hops for packet walk.")
     parser.add_argument("--routing-mode", "--mode", type=str, choices=["loose_pif", "strict_pif", "full_ipa"], default="loose_pif", help="Routing mode: 'loose_pif' (default, Proactive to IPA Fallback), 'strict_pif' (sticky fallback to NN model), or 'full_ipa' (always use NN model).")
-    parser.add_argument("--allow-gs-relays", action=argparse.BooleanOptionalAction, default=False, help="Allow ground stations to act as intermediate relay hops (default: False). Use --no-allow-gs-relays to force pure space ISLs.")
+    parser.add_argument("--allow-gs-relays", action=argparse.BooleanOptionalAction, default=False, help="Allow ground stations to act as intermediate relay hops (default: False)")
     parser.add_argument("--auto", action="store_true", help="Auto-play route walk to completion.")
     parser.add_argument("--delay", type=float, default=0.5, help="Delay in seconds between steps during auto-play.")
     parser.add_argument("--export-html", "--html", type=str, nargs='?', const="interactive_route.html", default=None, help="Export 3D Plotly HTML visualization of the simulated path.")
