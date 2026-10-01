@@ -516,15 +516,15 @@ if __name__ == "__main__":
 
     # Auto-detect ResGATRouter, GCNRouter, or Student MLP from checkpoint
     student_state = torch.load(student_checkpoint, map_location=device)
-    is_gat = 'in_proj.weight' in student_state
-    is_gcn = ('conv1.lin.weight' in student_state) or ('conv1.weight' in student_state)
+    has_in_proj = 'in_proj.weight' in student_state
+    has_att = any('att' in k for k in student_state)
     
-    if is_gat:
+    if has_in_proj and has_att:
         auto_in_features = student_state['in_proj.weight'].shape[1]
         auto_hidden_dim = student_state['in_proj.weight'].shape[0]
         num_ports = student_state['classifier.3.weight'].shape[0] if 'classifier.3.weight' in student_state else 9
         conv_indices = set(int(k.split('.')[1]) for k in student_state if k.startswith('convs.') and '.' in k[6:])
-        num_layers = len(conv_indices) if conv_indices else 4
+        num_layers = len(conv_indices) if conv_indices else 6
         heads = 4
         for att_key in ['convs.0.att', 'convs.0.att_src']:
             if att_key in student_state:
@@ -533,13 +533,14 @@ if __name__ == "__main__":
                 break
         model = ResGATRouter(in_features=auto_in_features, hidden_dim=auto_hidden_dim, heads=heads, num_layers=num_layers, num_ports=num_ports).to(device)
         print(f"Loaded Teacher ResGATRouter checkpoint (auto-detected in_features={auto_in_features}, hidden_dim={auto_hidden_dim}, heads={heads}, layers={num_layers}).")
-    elif is_gcn:
-        conv_weight = student_state['conv1.lin.weight'] if 'conv1.lin.weight' in student_state else student_state['conv1.weight']
-        auto_in_features = conv_weight.shape[1]
-        auto_hidden_dim = conv_weight.shape[0]
+    elif has_in_proj:
+        auto_in_features = student_state['in_proj.weight'].shape[1]
+        auto_hidden_dim = student_state['in_proj.weight'].shape[0]
         num_ports = student_state['classifier.3.weight'].shape[0] if 'classifier.3.weight' in student_state else 9
-        model = GCNRouter(in_features=auto_in_features, hidden_dim=auto_hidden_dim, num_ports=num_ports).to(device)
-        print(f"Loaded Teacher GCN checkpoint (auto-detected in_features={auto_in_features}, hidden_dim={auto_hidden_dim}).")
+        conv_indices = set(int(k.split('.')[1]) for k in student_state if k.startswith('convs.') and '.' in k[6:])
+        num_layers = len(conv_indices) if conv_indices else 6
+        model = GCNRouter(in_features=auto_in_features, hidden_dim=auto_hidden_dim, num_layers=num_layers, num_ports=num_ports).to(device)
+        print(f"Loaded Teacher GCNRouter checkpoint (auto-detected in_features={auto_in_features}, hidden_dim={auto_hidden_dim}, layers={num_layers}).")
     else:
         auto_in_features = student_state["fc1.weight"].shape[1] if "fc1.weight" in student_state else 33
         auto_hidden_dim = student_state["fc1.weight"].shape[0] if "fc1.weight" in student_state else 64

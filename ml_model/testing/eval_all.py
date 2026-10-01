@@ -57,15 +57,15 @@ def main():
             continue
         
         state_dict = torch.load(ckpt_path, map_location=device)
-        is_gat = 'in_proj.weight' in state_dict
-        is_gcn = ('conv1.lin.weight' in state_dict) or ('conv1.weight' in state_dict)
+        has_in_proj = 'in_proj.weight' in state_dict
+        has_att = any('att' in k for k in state_dict)
         
-        if is_gat:
+        if has_in_proj and has_att:
             in_features = state_dict['in_proj.weight'].shape[1]
             hidden_dim = state_dict['in_proj.weight'].shape[0]
             num_ports = state_dict['classifier.3.weight'].shape[0] if 'classifier.3.weight' in state_dict else 9
             conv_indices = set(int(k.split('.')[1]) for k in state_dict if k.startswith('convs.') and '.' in k[6:])
-            num_layers = len(conv_indices) if conv_indices else 4
+            num_layers = len(conv_indices) if conv_indices else 6
             heads = 4
             for att_key in ['convs.0.att', 'convs.0.att_src']:
                 if att_key in state_dict:
@@ -73,12 +73,13 @@ def main():
                     heads = att_tensor.shape[1] if att_tensor.dim() > 1 else att_tensor.shape[0]
                     break
             model = ResGATRouter(in_features=in_features, hidden_dim=hidden_dim, heads=heads, num_layers=num_layers, num_ports=num_ports).to(device)
-        elif is_gcn:
-            conv_weight = state_dict['conv1.lin.weight'] if 'conv1.lin.weight' in state_dict else state_dict['conv1.weight']
-            in_features = conv_weight.shape[1]
-            hidden_dim = conv_weight.shape[0]
+        elif has_in_proj:
+            in_features = state_dict['in_proj.weight'].shape[1]
+            hidden_dim = state_dict['in_proj.weight'].shape[0]
             num_ports = state_dict['classifier.3.weight'].shape[0] if 'classifier.3.weight' in state_dict else 9
-            model = GCNRouter(in_features=in_features, hidden_dim=hidden_dim, num_ports=num_ports).to(device)
+            conv_indices = set(int(k.split('.')[1]) for k in state_dict if k.startswith('convs.') and '.' in k[6:])
+            num_layers = len(conv_indices) if conv_indices else 6
+            model = GCNRouter(in_features=in_features, hidden_dim=hidden_dim, num_layers=num_layers, num_ports=num_ports).to(device)
         else:
             hidden_dim = state_dict['fc1.weight'].shape[0] if 'fc1.weight' in state_dict else 64
             in_features = state_dict['fc1.weight'].shape[1] if 'fc1.weight' in state_dict else 33
