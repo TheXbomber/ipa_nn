@@ -33,7 +33,7 @@ if __name__ == "__main__":
     parser.add_argument("--hidden-dim", type=int, default=256, help="GNN hidden dimension size (default: 256).")
     parser.add_argument("--heads", type=int, default=4, help="Number of GATv2 attention heads (default: 4).")
     parser.add_argument("--num-layers", type=int, default=6, help="Number of GNN layers (default: 6).")
-    parser.add_argument("--output-model", "-o", type=str, default=None, help="Output path for trained Teacher model (.pt). Default: checkpoints/teacher_gatv2.pt")
+    parser.add_argument("--output-model", "-o", type=str, default=None, help="Output name/path for trained Teacher model (.pt). Default: checkpoints/teacher_gatv2.pt")
     args = parser.parse_args()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")

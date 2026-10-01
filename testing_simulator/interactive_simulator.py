@@ -1199,7 +1199,7 @@ if __name__ == "__main__":
     parser.add_argument("--allow-gs-relays", action=argparse.BooleanOptionalAction, default=False, help="Allow ground stations to act as intermediate relay hops (default: False)")
     parser.add_argument("--auto", action="store_true", help="Auto-play route walk to completion.")
     parser.add_argument("--delay", type=float, default=0.5, help="Delay in seconds between steps during auto-play.")
-    parser.add_argument("--export-html", "--html", type=str, nargs='?', const="interactive_route.html", default=None, help="Export 3D Plotly HTML visualization of the simulated path.")
+    parser.add_argument("--export-html", "--html", type=str, nargs='?', const="interactive_route.html", default=None, help="File name of the exported 3D Plotly HTML visualization of the simulated path.")
     args = parser.parse_args()
 
     simulator = InteractiveRoutingSimulator(
