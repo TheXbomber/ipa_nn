@@ -109,7 +109,8 @@ import argparse
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Distill Knowledge from GCN Teacher to Student MLP.")
-    parser.add_argument("--epochs", "-e", type=int, default=120, help="Number of distillation epochs (default: 120).")
+    parser.add_argument("--epochs", "-e", type=int, default=200, help="Number of distillation epochs (default: 200).")
+    parser.add_argument("--patience", "-p", type=int, default=15, help="Number of epochs without validation accuracy improvement before early stopping (0 to disable, default: 15).")
     parser.add_argument("--dir", "-d", type=str, required=True, help="Directory containing dataset files.")
     parser.add_argument("--lr", type=float, default=1e-3, help="Learning rate for student optimization (default: 1e-3).")
     parser.add_argument("--temperature", "-t", type=float, default=4.0, help="Distillation soft softmax temperature T (default: 4.0).")
@@ -118,7 +119,6 @@ if __name__ == "__main__":
     parser.add_argument("--in-features", type=int, default=33, choices=[21, 25, 33, 42], help="Number of per-hop input features (21=compact, 25=cartesian, 33=full clean, 42=Option B progress, default: 33).")
     parser.add_argument("--teacher-model", "-i", type=str, required=True, help="Input path for trained GCN Teacher model checkpoint (.pt).")
     parser.add_argument("--output-model", "-o", type=str, default=None, help="Output path for distilled Student MLP model (.pt). Default: checkpoints/student_router.pt")
-    parser.add_argument("--patience", "-p", type=int, default=10, help="Number of epochs without validation accuracy improvement before early stopping (0 to disable, default: 10).")
     args = parser.parse_args()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")

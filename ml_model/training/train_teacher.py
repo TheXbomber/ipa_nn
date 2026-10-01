@@ -25,7 +25,8 @@ import argparse
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Train GNN Router Teacher Model (GATv2 / GCN).")
-    parser.add_argument("--epochs", "-e", type=int, default=100, help="Number of training epochs (default: 100).")
+    parser.add_argument("--epochs", "-e", type=int, default=200, help="Number of training epochs (default: 200).")
+    parser.add_argument("--patience", "-p", type=int, default=15, help="Number of epochs without validation accuracy improvement before early stopping (0 to disable, default: 15).")
     parser.add_argument("--dir", "-d", type=str, required=True, help="Directory containing dataset files.")
     parser.add_argument("--model-type", type=str, default="gat", choices=["gat", "gcn"], help="Teacher model architecture: 'gat' (ResGATRouter) or 'gcn' (GCNRouter). Default: gat.")
     parser.add_argument("--lr", type=float, default=1e-3, help="Learning rate (default: 1e-3).")
@@ -33,7 +34,6 @@ if __name__ == "__main__":
     parser.add_argument("--heads", type=int, default=4, help="Number of GATv2 attention heads (default: 4).")
     parser.add_argument("--num-layers", type=int, default=6, help="Number of GNN layers (default: 6).")
     parser.add_argument("--output-model", "-o", type=str, default=None, help="Output path for trained Teacher model (.pt). Default: checkpoints/teacher_gatv2.pt")
-    parser.add_argument("--patience", "-p", type=int, default=15, help="Number of epochs without validation accuracy improvement before early stopping (0 to disable, default: 15).")
     args = parser.parse_args()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
