@@ -6,6 +6,7 @@ from torch.utils.data import DataLoader
 import networkx as nx
 import os
 import sys
+from tqdm import tqdm
 
 script_dir = os.path.dirname(os.path.abspath(__file__))
 ml_model_dir = os.path.dirname(script_dir)
@@ -59,7 +60,8 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
     print(f"\nStarting IPA Path & Hop-Level Verification (Routing Mode: '{routing_mode}')...")
     
     with torch.no_grad():
-        for snap_idx, data in enumerate(loader):
+        pbar = tqdm(loader, desc="Simulating Packet Walks", unit="snap", leave=False)
+        for snap_idx, data in enumerate(pbar):
             if not hasattr(data, 'student_x') or data.student_x.size(0) == 0:
                 continue
             data = data.to(device)

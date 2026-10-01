@@ -37,7 +37,7 @@ def main():
 
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
     print(f"Loading dataset from '{args.dir}' on device {device}...", flush=True)
-    full_dataset = SatelliteDataset(topo_path_or_dir=args.dir, verbose=False)
+    full_dataset = SatelliteDataset(topo_path_or_dir=args.dir, verbose=True)
     train_size = int(0.8 * len(full_dataset))
     val_size = len(full_dataset) - train_size
     generator = torch.Generator().manual_seed(args.seed) if args.seed is not None else None

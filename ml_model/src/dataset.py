@@ -7,6 +7,7 @@ import numpy as np
 import glob
 import networkx as nx
 from torch_geometric.data import Data
+from tqdm import tqdm
 
 def compute_port_directional_cosines(curr_pos: list, nbr_positions: list, dst_pos: list, max_degree: int = 8) -> list:
     """
@@ -278,27 +279,26 @@ class SatelliteDataset(Dataset):
                 if not topo_files and self.verbose:
                     print(f"Warning: No topology files found in directory '{topo_path_or_dir}'")
                 
+                valid_pairs = []
                 for t_file in topo_files:
                     dir_name = os.path.dirname(t_file)
                     base_name = os.path.basename(t_file)
-                    
                     r_base_name = base_name.replace("topology", "routing")
                     r_file = os.path.join(dir_name, r_base_name)
-                    
                     if os.path.exists(r_file):
-                        if self.verbose:
-                            print(f"Loading paired dataset: {base_name} & {r_base_name}")
-                        self._load_file_pair(t_file, r_file)
+                        valid_pairs.append((t_file, r_file))
                     elif self.verbose:
                         print(f"Warning: Paired routing file '{r_file}' not found for '{t_file}'")
+
+                pair_iter = tqdm(valid_pairs, desc="Loading dataset files", unit="file") if (len(valid_pairs) > 1 and self.verbose) else valid_pairs
+                for t_file, r_file in pair_iter:
+                    self._load_file_pair(t_file, r_file)
             elif os.path.exists(topo_path_or_dir):
                 dir_name = os.path.dirname(topo_path_or_dir)
                 base_name = os.path.basename(topo_path_or_dir)
                 r_base_name = base_name.replace("topology", "routing")
                 r_file = os.path.join(dir_name, r_base_name)
                 if os.path.exists(r_file):
-                    if self.verbose:
-                        print(f"Loading single dataset pair: {base_name} & {r_base_name}")
                     self._load_file_pair(topo_path_or_dir, r_file)
                 else:
                     raise FileNotFoundError(f"Paired routing file '{r_file}' not found for '{topo_path_or_dir}'")
@@ -307,7 +307,16 @@ class SatelliteDataset(Dataset):
 
     def _load_file_pair(self, topo_path: str, routing_path: str):
         with open(topo_path, "r") as f_top, open(routing_path, "r") as f_rout:
-            for line_top, line_rout in zip(f_top, f_rout):
+            lines_top = f_top.readlines()
+            lines_rout = f_rout.readlines()
+            total_lines = min(len(lines_top), len(lines_rout))
+            
+            iterator = zip(lines_top, lines_rout)
+            if self.verbose:
+                desc = f"Loading {os.path.basename(topo_path)}"
+                iterator = tqdm(iterator, total=total_lines, desc=desc, unit="snap", leave=False)
+
+            for line_top, line_rout in iterator:
                 if line_top.strip() and line_rout.strip():
                     snap_dict = json.loads(line_top.strip())
                     rout_dict = json.loads(line_rout.strip())

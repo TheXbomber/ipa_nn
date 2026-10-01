@@ -82,6 +82,8 @@ class InteractiveRoutingSimulator:
                 selected_idx = snap_idx if (isinstance(snap_idx, int) and 0 <= snap_idx < len(topo_files)) else 0
                 target_dataset_path = topo_files[selected_idx]
 
+        print(f"Loading dataset from {target_dataset_path}...")
+
         self.dataset = SatelliteDataset(target_dataset_path, verbose=False)
         if len(self.dataset) == 0:
             raise FileNotFoundError(f"No snapshot dataset files found in '{target_dataset_path}'. Generate dataset first.")
@@ -893,6 +895,8 @@ def export_route_html(snap_data, visited_indices, opt_indices, idx_to_id, output
     """Exports interactive Plotly 3D HTML visualization comparing simulated path vs Dijkstra optimal path with Earth texture."""
     import plotly.graph_objects as go
 
+    print("Exporting HTML visualization...")
+
     script_dir = os.path.dirname(os.path.abspath(__file__))
     project_root = os.path.dirname(script_dir)
     default_out_dir = os.path.join(project_root, "html_visualizations")
@@ -1193,12 +1197,12 @@ if __name__ == "__main__":
     parser.add_argument("--dir", "-d", type=str, required=True, help="Directory containing dataset files.")
     parser.add_argument("--src", type=str, default=None, help="Source satellite / node ID or index.")
     parser.add_argument("--dst", type=str, default=None, help="Destination satellite / node ID or index.")
-    parser.add_argument("--snap-idx", "-t",  type=int, default=0, help="Snapshot index in dataset to simulate.")
-    parser.add_argument("--max-hops", "--ttl", type=int, default=100, help="Maximum TTL/hops for packet walk.")
+    parser.add_argument("--snap-idx", "-t",  type=int, default=0, help="Snapshot index in dataset to simulate (default: 0).")
+    parser.add_argument("--max-hops", "--ttl", type=int, default=100, help="Maximum TTL/hops for packet walk (default: 100).")
     parser.add_argument("--routing-mode", "--mode", type=str, choices=["loose_pif", "strict_pif", "full_ipa"], default="loose_pif", help="Routing mode: 'loose_pif' (default, Proactive to IPA Fallback), 'strict_pif' (sticky fallback to NN model), or 'full_ipa' (always use NN model).")
     parser.add_argument("--allow-gs-relays", action=argparse.BooleanOptionalAction, default=False, help="Allow ground stations to act as intermediate relay hops (default: False)")
     parser.add_argument("--auto", action="store_true", help="Auto-play route walk to completion.")
-    parser.add_argument("--delay", type=float, default=0.5, help="Delay in seconds between steps during auto-play.")
+    parser.add_argument("--delay", type=float, default=0.5, help="Delay in seconds between steps during auto-play (default: 0.5).")
     parser.add_argument("--export-html", "--html", type=str, nargs='?', const="interactive_route.html", default=None, help="File name of the exported 3D Plotly HTML visualization of the simulated path.")
     args = parser.parse_args()
 
