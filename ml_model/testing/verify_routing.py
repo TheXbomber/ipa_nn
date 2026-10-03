@@ -314,7 +314,8 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
                         table_port < len(neighbors) and
                         table_port < len(if_states) and
                         if_states[table_port] == 1 and
-                        table_port != ingress_port
+                        table_port != ingress_port and
+                        (neighbors[table_port] not in visited[-4:])
                     )
 
                     use_model = False
@@ -403,10 +404,10 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
                         if ingress_port >= 0 and ingress_port < max_degree:
                             logits[ingress_port] = -float('inf')
 
-                        recent_visited = set(visited[-4:]) if len(visited) >= 4 else set(visited)
                         for idx_nbr, nbr in enumerate(neighbors[:max_degree]):
-                            if nbr in recent_visited and idx_nbr != ingress_port:
-                                logits[idx_nbr] -= 3.0
+                            if nbr in visited and idx_nbr != ingress_port:
+                                v_cnt = visited.count(nbr)
+                                logits[idx_nbr] -= 10.0 * v_cnt
 
                         for idx_nbr, nbr in enumerate(neighbors[:max_degree]):
                             is_nbr_gs = (data.x[nbr, 3].item() == 0.0) or (hasattr(data, "node_ids") and data.node_ids[nbr].startswith("gs_"))
@@ -492,7 +493,7 @@ if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description="Verify Hop-by-Hop and End-to-End Routing Accuracy.")
     parser.add_argument("--model", "--model-path", "-m", type=str, required=True, help="Path to Student MLP model checkpoint (.pt).")
-    parser.add_argument("--dir", "--dataset-dir", "-d", type=str, default="data", help="Path to dataset directory.")
+    parser.add_argument("--dir", "--dataset-dir", "-d", type=str, required=True, help="Path to dataset directory.")
     parser.add_argument("--max-hops", "--ttl", type=int, default=100, help="Maximum TTL/hops for packet walk.")
     parser.add_argument("--routing-mode", "--mode", type=str, default="loose_pif", choices=["loose_pif", "strict_pif", "full_ipa"], help="Routing mode: 'loose_pif' (table-first, return to table after failure), 'strict_pif' (table-first, stick to model after failure), 'full_ipa' (always use model).")
     parser.add_argument("--seed", type=int, default=None, help="Optional random seed for validation dataset split (default: None for random unseeded split).")

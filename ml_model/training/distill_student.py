@@ -114,7 +114,7 @@ if __name__ == "__main__":
     parser.add_argument("--dir", "-d", type=str, required=True, help="Directory containing dataset files.")
     parser.add_argument("--lr", type=float, default=1e-3, help="Learning rate for student optimization (default: 1e-3).")
     parser.add_argument("--temperature", "-t", type=float, default=4.0, help="Distillation soft softmax temperature T (default: 4.0).")
-    parser.add_argument("--alpha", "-a", type=float, default=0.1, help="Distillation loss weight alpha (soft vs hard) (default: 0.1).")
+    parser.add_argument("--alpha", "-a", type=float, default=0.4, help="Distillation loss weight alpha (soft vs hard) (default: 0.4).")
     parser.add_argument("--hidden-dim", type=int, default=64, help="Student MLP hidden dimension size (default: 64).")
     parser.add_argument("--in-features", type=int, default=33, choices=[21, 25, 33, 42], help="Number of per-hop input features (21=compact, 25=cartesian, 33=full clean, 42=enhanced, default: 33).")
     parser.add_argument("--teacher-model", "-i", type=str, required=True, help="Input path for trained GCN Teacher model checkpoint (.pt).")
