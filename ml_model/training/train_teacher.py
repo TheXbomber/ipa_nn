@@ -28,12 +28,13 @@ if __name__ == "__main__":
     parser.add_argument("--epochs", "-e", type=int, default=200, help="Number of training epochs (default: 200).")
     parser.add_argument("--patience", "-p", type=int, default=15, help="Number of epochs without validation accuracy improvement before early stopping (0 to disable, default: 15).")
     parser.add_argument("--dir", "-d", type=str, required=True, help="Directory containing dataset files.")
-    parser.add_argument("--model-type", type=str, default="gat", choices=["gat", "gcn"], help="Teacher model architecture: 'gat' (ResGATRouter) or 'gcn' (GCNRouter). Default: gat.")
+    parser.add_argument("--model-type", type=str, default="gcn", choices=["gat", "gcn"], help="Teacher model architecture: 'gat' (ResGATRouter) or 'gcn' (GCNRouter). Default: gcn.")
     parser.add_argument("--lr", type=float, default=1e-3, help="Learning rate (default: 1e-3).")
     parser.add_argument("--hidden-dim", type=int, default=256, help="GNN hidden dimension size (default: 256).")
     parser.add_argument("--heads", type=int, default=4, help="Number of GATv2 attention heads (default: 4).")
     parser.add_argument("--num-layers", type=int, default=6, help="Number of GNN layers (default: 6).")
     parser.add_argument("--output-model", "-o", type=str, default=None, help="Output name/path for trained Teacher model (.pt). Default: checkpoints/teacher_gatv2.pt")
+    parser.add_argument("--legacy-scale", action="store_true", help="Use legacy un-normalized scale features for training.")
     args = parser.parse_args()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -54,7 +55,7 @@ if __name__ == "__main__":
     data_dir = args.dir
 
     print(f"Loading dataset from: {data_dir}")
-    full_dataset = SatelliteDataset(data_dir)
+    full_dataset = SatelliteDataset(data_dir, normalize_scale=not args.legacy_scale)
     
     # Split dataset
     train_size = int(0.8 * len(full_dataset))

@@ -497,6 +497,7 @@ if __name__ == "__main__":
     parser.add_argument("--max-hops", "--ttl", type=int, default=100, help="Maximum TTL/hops for packet walk.")
     parser.add_argument("--routing-mode", "--mode", type=str, default="loose_pif", choices=["loose_pif", "strict_pif", "full_ipa"], help="Routing mode: 'loose_pif' (table-first, return to table after failure), 'strict_pif' (table-first, stick to model after failure), 'full_ipa' (always use model).")
     parser.add_argument("--seed", type=int, default=None, help="Optional random seed for validation dataset split (default: None for random unseeded split).")
+    parser.add_argument("--legacy-scale", action="store_true", help="Use legacy un-normalized scale features for evaluating pre-trained older checkpoints.")
     args = parser.parse_args()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -509,7 +510,7 @@ if __name__ == "__main__":
 
     data_dir = args.dir
     print(f"Loading test dataset from: {data_dir}")
-    full_dataset = SatelliteDataset(data_dir)
+    full_dataset = SatelliteDataset(data_dir, normalize_scale=not args.legacy_scale)
 
     train_size = int(0.8 * len(full_dataset))
     val_size = len(full_dataset) - train_size

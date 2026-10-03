@@ -119,6 +119,7 @@ if __name__ == "__main__":
     parser.add_argument("--in-features", type=int, default=33, choices=[21, 25, 33, 42], help="Number of per-hop input features (21=compact, 25=cartesian, 33=full clean, 42=enhanced, default: 33).")
     parser.add_argument("--teacher-model", "-i", type=str, required=True, help="Input path for trained GCN Teacher model checkpoint (.pt).")
     parser.add_argument("--output-model", "-o", type=str, default=None, help="Output name/path for distilled Student MLP model (.pt). Default: checkpoints/student_router.pt")
+    parser.add_argument("--legacy-scale", action="store_true", help="Use legacy un-normalized scale features for distillation training.")
     args = parser.parse_args()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -143,7 +144,7 @@ if __name__ == "__main__":
 
     data_dir = args.dir
     print(f"Loading datasets from: {data_dir}")
-    full_dataset = SatelliteDataset(data_dir)
+    full_dataset = SatelliteDataset(data_dir, normalize_scale=not args.legacy_scale)
         
     train_size = int(0.8 * len(full_dataset))
     val_size = len(full_dataset) - train_size

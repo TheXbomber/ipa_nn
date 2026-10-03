@@ -78,7 +78,7 @@ def compute_spherical_deltas(curr_pos: list, dst_pos: list) -> list:
     
     return [d_lat / math.pi, d_lon / math.pi]
 
-def convert_simulator_data_to_pyg(snap_dict: dict, routing_dict: dict, max_degree: int = 8, norm_radius: float = 7e6) -> Data:
+def convert_simulator_data_to_pyg(snap_dict: dict, routing_dict: dict, max_degree: int = 8, norm_radius: float = 7e6, normalize_scale: bool = True) -> Data:
     """
     Converts topology and routing JSON snapshot records into a PyTorch Geometric Data object
     compliant with the IPA per-hop feature formulation.
@@ -91,18 +91,25 @@ def convert_simulator_data_to_pyg(snap_dict: dict, routing_dict: dict, max_degre
     node_id_to_idx = {node_id: i for i, node_id in enumerate(nodes_dict.keys())}
     idx_to_node_id = {i: node_id for i, node_id in enumerate(nodes_dict.keys())}
 
-    # Dynamically compute max plane and sat_idx for robust feature scaling in [0.0, 1.0]
+    # Scale-invariant normalization parameters
     planes_list = [float(attrs["plane"]) for attrs in nodes_dict.values() if attrs.get("plane") is not None]
     sat_idxs_list = [float(attrs["sat_idx"]) for attrs in nodes_dict.values() if attrs.get("sat_idx") is not None]
     
-    max_plane = max(max_plane_val for max_plane_val in [max(planes_list) if planes_list else 1.0] if max_plane_val > 0)
-    max_sat_idx = max(max_sat_val for max_sat_val in [max(sat_idxs_list) if sat_idxs_list else 1.0] if max_sat_val > 0)
+    if normalize_scale:
+        radii = [math.sqrt(attrs["pos"][0]**2 + attrs["pos"][1]**2 + attrs["pos"][2]**2) for attrs in nodes_dict.values() if "pos" in attrs]
+        effective_radius = max(radii) if radii else norm_radius
+        max_plane = max(24.0, max(planes_list)) if planes_list else 24.0
+        max_sat_idx = max(40.0, max(sat_idxs_list)) if sat_idxs_list else 40.0
+    else:
+        effective_radius = norm_radius
+        max_plane = max(max_plane_val for max_plane_val in [max(planes_list) if planes_list else 1.0] if max_plane_val > 0)
+        max_sat_idx = max(max_sat_val for max_sat_val in [max(sat_idxs_list) if sat_idxs_list else 1.0] if max_sat_val > 0)
 
     # Construct Normalized Node Feature Matrix X [N, 6]
     node_features_map = {}
     features = []
     for node_id, attrs in nodes_dict.items():
-        pos = [p / norm_radius for p in attrs["pos"]]  # Normalized XYZ (-1.0 to +1.0)
+        pos = [p / effective_radius for p in attrs["pos"]]  # Normalized XYZ (-1.0 to +1.0)
         is_sat = 1.0 if attrs["type"] == "satellite" else 0.0
         plane = (float(attrs["plane"]) / max_plane) if attrs.get("plane") is not None else -0.1
         sat_idx = (float(attrs["sat_idx"]) / max_sat_idx) if attrs.get("sat_idx") is not None else -0.1
@@ -259,9 +266,10 @@ def convert_simulator_data_to_pyg(snap_dict: dict, routing_dict: dict, max_degre
     )
 
 class SatelliteDataset(Dataset):
-    def __init__(self, topo_path_or_dir: str, routing_path: str = None, verbose: bool = True):
+    def __init__(self, topo_path_or_dir: str, routing_path: str = None, verbose: bool = True, normalize_scale: bool = True):
         self.pyg_snapshots = []
         self.verbose = verbose
+        self.normalize_scale = normalize_scale
         
         if routing_path is not None:
             self._load_file_pair(topo_path_or_dir, routing_path)
@@ -320,7 +328,7 @@ class SatelliteDataset(Dataset):
                 if line_top.strip() and line_rout.strip():
                     snap_dict = json.loads(line_top.strip())
                     rout_dict = json.loads(line_rout.strip())
-                    data = convert_simulator_data_to_pyg(snap_dict, rout_dict)
+                    data = convert_simulator_data_to_pyg(snap_dict, rout_dict, normalize_scale=self.normalize_scale)
                     if data.y.size(0) > 0:
                         self.pyg_snapshots.append(data)
 
