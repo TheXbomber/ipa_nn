@@ -1,27 +1,5 @@
-import torch
 import os
 import sys
-
-script_dir = os.path.dirname(os.path.abspath(__file__))
-ml_model_dir = os.path.dirname(script_dir)
-project_root = os.path.dirname(ml_model_dir)
-src_dir = os.path.join(ml_model_dir, "src")
-
-for p in [project_root, ml_model_dir, src_dir, script_dir]:
-    if p not in sys.path:
-        sys.path.insert(0, p)
-
-try:
-    from src.student_model import MLPRouter
-except ImportError:
-    from student_model import MLPRouter
-
-try:
-    import onnxruntime
-    from onnxruntime.quantization import quantize_dynamic, QuantType
-    ORT_AVAILABLE = True
-except ImportError:
-    ORT_AVAILABLE = False
 
 if __name__ == "__main__":
     import argparse
@@ -30,6 +8,29 @@ if __name__ == "__main__":
     parser.add_argument("--output-onnx", "-ox", type=str, default=None, help="Output path for exported unquantized ONNX model (.onnx). Default: onnx_out/student_router.onnx")
     parser.add_argument("--output-quant", "-oq", type=str, default=None, help="Output path for quantized ONNX model (.onnx). Default: onnx_out/student_router_quant.onnx")
     args = parser.parse_args()
+
+    import torch
+
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    ml_model_dir = os.path.dirname(script_dir)
+    project_root = os.path.dirname(ml_model_dir)
+    src_dir = os.path.join(ml_model_dir, "src")
+
+    for p in [project_root, ml_model_dir, src_dir, script_dir]:
+        if p not in sys.path:
+            sys.path.insert(0, p)
+
+    try:
+        from src.student_model import MLPRouter
+    except ImportError:
+        from student_model import MLPRouter
+
+    try:
+        import onnxruntime
+        from onnxruntime.quantization import quantize_dynamic, QuantType
+        ORT_AVAILABLE = True
+    except ImportError:
+        ORT_AVAILABLE = False
 
     default_ckpt_dir = os.path.join(project_root, "checkpoints")
     default_onnx_dir = os.path.join(project_root, "onnx_out")

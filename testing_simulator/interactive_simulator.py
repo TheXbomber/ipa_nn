@@ -4,42 +4,6 @@ import math
 import argparse
 import time
 import glob
-import numpy as np
-import torch
-import torch.nn.functional as F
-import networkx as nx
-from torch.utils.data import DataLoader
-
-script_dir = os.path.dirname(os.path.abspath(__file__))
-project_root = os.path.dirname(script_dir)
-sat_sim_dir = os.path.join(project_root, "satellite_simulator")
-ml_model_dir = os.path.join(project_root, "ml_model")
-src_dir = os.path.join(ml_model_dir, "src")
-
-for path in [sat_sim_dir, project_root, ml_model_dir, src_dir, script_dir]:
-    if path not in sys.path:
-        sys.path.insert(0, path)
-
-try:
-    from ml_model.src.dataset import SatelliteDataset, collate_snapshots
-    from ml_model.src.student_model import MLPRouter
-    from ml_model.src.model import GCNRouter
-except ImportError:
-    try:
-        from src.dataset import SatelliteDataset, collate_snapshots
-        from src.student_model import MLPRouter
-        from src.model import GCNRouter
-    except ImportError:
-        from dataset import SatelliteDataset, collate_snapshots
-        from student_model import MLPRouter
-        from model import GCNRouter
-
-try:
-    import onnxruntime as ort
-    ORT_AVAILABLE = True
-except ImportError:
-    ORT_AVAILABLE = False
-
 
 def softmax_np(x):
     """Computes softmax over 1D numpy array handling -inf cleanly."""
@@ -1205,6 +1169,42 @@ if __name__ == "__main__":
     parser.add_argument("--delay", type=float, default=0.5, help="Delay in seconds between steps during auto-play (default: 0.5).")
     parser.add_argument("--export-html", "--html", type=str, nargs='?', const="interactive_route.html", default=None, help="File name of the exported 3D Plotly HTML visualization of the simulated path.")
     args = parser.parse_args()
+
+    import numpy as np
+    import torch
+    import torch.nn.functional as F
+    import networkx as nx
+    from torch.utils.data import DataLoader
+
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    project_root = os.path.dirname(script_dir)
+    sat_sim_dir = os.path.join(project_root, "satellite_simulator")
+    ml_model_dir = os.path.join(project_root, "ml_model")
+    src_dir = os.path.join(ml_model_dir, "src")
+
+    for path in [sat_sim_dir, project_root, ml_model_dir, src_dir, script_dir]:
+        if path not in sys.path:
+            sys.path.insert(0, path)
+
+    try:
+        from ml_model.src.dataset import SatelliteDataset, collate_snapshots
+        from ml_model.src.student_model import MLPRouter
+        from ml_model.src.model import GCNRouter
+    except ImportError:
+        try:
+            from src.dataset import SatelliteDataset, collate_snapshots
+            from src.student_model import MLPRouter
+            from src.model import GCNRouter
+        except ImportError:
+            from dataset import SatelliteDataset, collate_snapshots
+            from student_model import MLPRouter
+            from model import GCNRouter
+
+    try:
+        import onnxruntime as ort
+        ORT_AVAILABLE = True
+    except ImportError:
+        ORT_AVAILABLE = False
 
     simulator = InteractiveRoutingSimulator(
         dataset_dir=args.dir,

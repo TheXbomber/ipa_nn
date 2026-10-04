@@ -1,32 +1,17 @@
-import torch
-import torch.nn as nn
-import math
-import time
-from torch.utils.data import DataLoader
-import networkx as nx
 import os
 import sys
-from tqdm import tqdm
-
-script_dir = os.path.dirname(os.path.abspath(__file__))
-ml_model_dir = os.path.dirname(script_dir)
-project_root = os.path.dirname(ml_model_dir)
-src_dir = os.path.join(ml_model_dir, "src")
-
-for p in [project_root, ml_model_dir, src_dir, script_dir]:
-    if p not in sys.path:
-        sys.path.insert(0, p)
-
-try:
-    from src.student_model import MLPRouter
-    from src.model import GCNRouter, ResGATRouter
-    from src.dataset import SatelliteDataset, collate_snapshots
-except ImportError:
-    from student_model import MLPRouter
-    from model import GCNRouter, ResGATRouter
-    from dataset import SatelliteDataset, collate_snapshots
 
 def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, routing_mode="loose_pif"):
+    import torch
+    import math
+    import time
+    import networkx as nx
+    from tqdm import tqdm
+    try:
+        from src.model import GCNRouter, ResGATRouter
+    except ImportError:
+        from model import GCNRouter, ResGATRouter
+
     """
     Evaluates both dataset hop accuracy and simulates true end-to-end hop-by-hop IPA packet
     walks across the network graph matching Section V (Fig 3 & Fig 4) of Polverini et al.
@@ -499,6 +484,27 @@ if __name__ == "__main__":
     parser.add_argument("--seed", type=int, default=None, help="Optional random seed for validation dataset split (default: None for random unseeded split).")
     parser.add_argument("--legacy-scale", action="store_true", help="Use legacy un-normalized scale features for evaluating pre-trained older checkpoints.")
     args = parser.parse_args()
+
+    import torch
+    from torch.utils.data import DataLoader
+
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    ml_model_dir = os.path.dirname(script_dir)
+    project_root = os.path.dirname(ml_model_dir)
+    src_dir = os.path.join(ml_model_dir, "src")
+
+    for p in [project_root, ml_model_dir, src_dir, script_dir]:
+        if p not in sys.path:
+            sys.path.insert(0, p)
+
+    try:
+        from src.student_model import MLPRouter
+        from src.model import GCNRouter, ResGATRouter
+        from src.dataset import SatelliteDataset, collate_snapshots
+    except ImportError:
+        from student_model import MLPRouter
+        from model import GCNRouter, ResGATRouter
+        from dataset import SatelliteDataset, collate_snapshots
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"Using device: {device}")

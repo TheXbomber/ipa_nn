@@ -1,9 +1,6 @@
-import torch
-import torch.nn as nn
-import torch.nn.functional as F
-from torch.utils.data import DataLoader
 import os
 import sys
+import argparse
 
 script_dir = os.path.dirname(os.path.abspath(__file__))
 ml_model_dir = os.path.dirname(script_dir)
@@ -14,19 +11,13 @@ for p in [project_root, ml_model_dir, src_dir, script_dir]:
     if p not in sys.path:
         sys.path.insert(0, p)
 
-try:
-    from src.model import GCNRouter, ResGATRouter
-    from src.dataset import SatelliteDataset, collate_snapshots
-    from src.student_model import MLPRouter
-except ImportError:
-    from model import GCNRouter, ResGATRouter
-    from dataset import SatelliteDataset, collate_snapshots
-    from student_model import MLPRouter
-
 def distill_epoch(teacher, student, loader, optimizer, temperature, alpha, device, student_in_features=33):
     """
     Runs one epoch of knowledge distillation training for the student MLP.
     """
+    import torch
+    import torch.nn.functional as F
+
     teacher.eval()
     student.train()
     
@@ -73,11 +64,12 @@ def distill_epoch(teacher, student, loader, optimizer, temperature, alpha, devic
     avg_loss = total_loss / len(loader) if len(loader) > 0 else 0.0
     return avg_loss, acc
 
-@torch.no_grad()
 def evaluate_student(teacher, student, loader, device, student_in_features=33):
     """
     Evaluates both teacher and student models on the validation set.
     """
+    import torch
+
     teacher.eval()
     student.eval()
     
@@ -105,8 +97,6 @@ def evaluate_student(teacher, student, loader, device, student_in_features=33):
     teacher_acc = teacher_correct / total_samples if total_samples > 0 else 0.0
     return student_acc, teacher_acc
 
-import argparse
-
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Distill Knowledge from GCN Teacher to Student MLP.")
     parser.add_argument("--epochs", "-e", type=int, default=200, help="Number of distillation epochs (default: 200).")
@@ -121,6 +111,19 @@ if __name__ == "__main__":
     parser.add_argument("--output-model", "-o", type=str, default=None, help="Output name/path for distilled Student MLP model (.pt). Default: checkpoints/student_router.pt")
     parser.add_argument("--legacy-scale", action="store_true", help="Use legacy un-normalized scale features for distillation training.")
     args = parser.parse_args()
+
+    import torch
+    import torch.nn as nn
+    from torch.utils.data import DataLoader
+
+    try:
+        from src.model import GCNRouter, ResGATRouter
+        from src.dataset import SatelliteDataset, collate_snapshots
+        from src.student_model import MLPRouter
+    except ImportError:
+        from model import GCNRouter, ResGATRouter
+        from dataset import SatelliteDataset, collate_snapshots
+        from student_model import MLPRouter
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"Using device: {device}")

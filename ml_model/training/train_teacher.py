@@ -1,26 +1,5 @@
-import torch
-import torch.nn as nn
-from torch.utils.data import DataLoader
 import os
 import sys
-
-script_dir = os.path.dirname(os.path.abspath(__file__))
-ml_model_dir = os.path.dirname(script_dir)
-project_root = os.path.dirname(ml_model_dir)
-src_dir = os.path.join(ml_model_dir, "src")
-
-for p in [project_root, ml_model_dir, src_dir, script_dir]:
-    if p not in sys.path:
-        sys.path.insert(0, p)
-
-try:
-    from src.model import GCNRouter, ResGATRouter
-    from src.dataset import SatelliteDataset, collate_snapshots
-    from src.trainer import GCNTrainer
-except ImportError:
-    from model import GCNRouter, ResGATRouter
-    from dataset import SatelliteDataset, collate_snapshots
-    from trainer import GCNTrainer
 import argparse
 
 if __name__ == "__main__":
@@ -36,6 +15,28 @@ if __name__ == "__main__":
     parser.add_argument("--output-model", "-o", type=str, default=None, help="Output name/path for trained Teacher model (.pt). Default: checkpoints/teacher_gatv2.pt")
     parser.add_argument("--legacy-scale", action="store_true", help="Use legacy un-normalized scale features for training.")
     args = parser.parse_args()
+
+    import torch
+    import torch.nn as nn
+    from torch.utils.data import DataLoader
+
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    ml_model_dir = os.path.dirname(script_dir)
+    project_root = os.path.dirname(ml_model_dir)
+    src_dir = os.path.join(ml_model_dir, "src")
+
+    for p in [project_root, ml_model_dir, src_dir, script_dir]:
+        if p not in sys.path:
+            sys.path.insert(0, p)
+
+    try:
+        from src.model import GCNRouter, ResGATRouter
+        from src.dataset import SatelliteDataset, collate_snapshots
+        from src.trainer import GCNTrainer
+    except ImportError:
+        from model import GCNRouter, ResGATRouter
+        from dataset import SatelliteDataset, collate_snapshots
+        from trainer import GCNTrainer
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"Using device: {device}")

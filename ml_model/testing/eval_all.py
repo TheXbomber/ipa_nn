@@ -1,30 +1,6 @@
 import os
 import sys
 import argparse
-import torch
-import io
-
-script_dir = os.path.dirname(os.path.abspath(__file__))
-ml_model_dir = os.path.dirname(script_dir)
-project_root = os.path.dirname(ml_model_dir)
-src_dir = os.path.join(ml_model_dir, "src")
-
-for p in [project_root, ml_model_dir, src_dir, script_dir]:
-    if p not in sys.path:
-        sys.path.insert(0, p)
-
-try:
-    from src.student_model import MLPRouter
-    from src.model import GCNRouter, ResGATRouter
-    from src.dataset import SatelliteDataset, collate_snapshots
-    from verify_routing import verify_dataset_routing
-except ImportError:
-    from student_model import MLPRouter
-    from model import GCNRouter, ResGATRouter
-    from dataset import SatelliteDataset, collate_snapshots
-    from verify_routing import verify_dataset_routing
-
-from torch.utils.data import DataLoader
 
 def main():
     parser = argparse.ArgumentParser(description="Batch Evaluate Multiple Student MLP & Teacher GCN Models for Hop-by-Hop & End-to-End Routing.")
@@ -35,6 +11,30 @@ def main():
     parser.add_argument("--seed", type=int, default=None, help="Optional random seed for validation dataset split (default: None for random unseeded split).")
     parser.add_argument("--legacy-scale", action="store_true", help="Use legacy un-normalized scale features for evaluating pre-trained older checkpoints.")
     args = parser.parse_args()
+
+    import torch
+    import io
+    from torch.utils.data import DataLoader
+
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    ml_model_dir = os.path.dirname(script_dir)
+    project_root = os.path.dirname(ml_model_dir)
+    src_dir = os.path.join(ml_model_dir, "src")
+
+    for p in [project_root, ml_model_dir, src_dir, script_dir]:
+        if p not in sys.path:
+            sys.path.insert(0, p)
+
+    try:
+        from src.student_model import MLPRouter
+        from src.model import GCNRouter, ResGATRouter
+        from src.dataset import SatelliteDataset, collate_snapshots
+        from verify_routing import verify_dataset_routing
+    except ImportError:
+        from student_model import MLPRouter
+        from model import GCNRouter, ResGATRouter
+        from dataset import SatelliteDataset, collate_snapshots
+        from verify_routing import verify_dataset_routing
 
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
     print(f"Loading dataset from '{args.dir}' on device {device}...", flush=True)
