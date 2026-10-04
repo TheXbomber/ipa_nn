@@ -266,11 +266,16 @@ def convert_simulator_data_to_pyg(snap_dict: dict, routing_dict: dict, max_degre
     )
 
 class SatelliteDataset(Dataset):
-    def __init__(self, topo_path_or_dir: str, routing_path: str = None, verbose: bool = True, normalize_scale: bool = True):
+    def __init__(self, topo_path_or_dir, routing_path: str = None, verbose: bool = True, normalize_scale: bool = True):
         self.pyg_snapshots = []
         self.verbose = verbose
         self.normalize_scale = normalize_scale
         
+        entries = topo_path_or_dir if isinstance(topo_path_or_dir, (list, tuple)) else [topo_path_or_dir]
+        for entry in entries:
+            self._load_entry(entry, routing_path)
+
+    def _load_entry(self, topo_path_or_dir: str, routing_path: str = None):
         if routing_path is not None:
             self._load_file_pair(topo_path_or_dir, routing_path)
         else:
@@ -298,7 +303,7 @@ class SatelliteDataset(Dataset):
                     elif self.verbose:
                         print(f"Warning: Paired routing file '{r_file}' not found for '{t_file}'")
 
-                pair_iter = tqdm(valid_pairs, desc="Loading dataset files", unit="file") if (len(valid_pairs) > 1 and self.verbose) else valid_pairs
+                pair_iter = tqdm(valid_pairs, desc=f"Loading {os.path.basename(os.path.normpath(topo_path_or_dir))}", unit="file") if (len(valid_pairs) > 1 and self.verbose) else valid_pairs
                 for t_file, r_file in pair_iter:
                     self._load_file_pair(t_file, r_file)
             elif os.path.exists(topo_path_or_dir):

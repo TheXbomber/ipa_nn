@@ -27,7 +27,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Train GNN Router Teacher Model (GATv2 / GCN).")
     parser.add_argument("--epochs", "-e", type=int, default=200, help="Number of training epochs (default: 200).")
     parser.add_argument("--patience", "-p", type=int, default=15, help="Number of epochs without validation accuracy improvement before early stopping (0 to disable, default: 15).")
-    parser.add_argument("--dir", "-d", type=str, required=True, help="Directory containing dataset files.")
+    parser.add_argument("--dir", "-d", type=str, nargs="+", required=True, help="Space-separated directories or file paths containing dataset files.")
     parser.add_argument("--model-type", type=str, default="gcn", choices=["gat", "gcn"], help="Teacher model architecture: 'gat' (ResGATRouter) or 'gcn' (GCNRouter). Default: gcn.")
     parser.add_argument("--lr", type=float, default=1e-3, help="Learning rate (default: 1e-3).")
     parser.add_argument("--hidden-dim", type=int, default=256, help="GNN hidden dimension size (default: 256).")
