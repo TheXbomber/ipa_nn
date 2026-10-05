@@ -113,6 +113,88 @@ class RoutingSolver:
         Returns:
             List of hop records: dict with keys ('curr_node', 'dst_node', 'ingress_port', 'ttl_remaining', 'local_interface_states', 'next_hop', 'action')
         """
+        return hops_records
+
+    def _get_path(self, G_reduced: nx.Graph, source: str, target: str, cache: dict = None) -> list[str]:
+        """
+        Computes or retrieves shortest path from source to target on G_reduced.
+        If cache dict is provided, caches single_source_dijkstra_path from target
+        so that all nodes querying the same target on the same G_reduced instance use O(1) lookup.
+        """
+        if cache is not None:
+            cache_key = (id(G_reduced), target)
+            if cache_key not in cache:
+                try:
+                    cache[cache_key] = nx.single_source_dijkstra_path(G_reduced, target, weight='weight')
+                except Exception:
+                    cache[cache_key] = {}
+            paths_map = cache[cache_key]
+            if source in paths_map:
+                return list(reversed(paths_map[source]))
+            else:
+                raise nx.NetworkXNoPath(f"No path between {source} and {target}")
+        else:
+            return nx.dijkstra_path(G_reduced, source, target, weight='weight')
+
+    def _compute_simple_recovery_hops(self, G_reduced: nx.Graph, failed_set: set, source: str, target: str, ingress_node: str = None, max_ttl: int = 50, cache: dict = None) -> list[dict]:
+        if source not in G_reduced or target not in G_reduced:
+            return []
+        curr = source
+        visited = [curr]
+        rec_records = []
+        curr_ingress = ingress_node
+        ttl = max_ttl
+
+        while curr != target and ttl > 0:
+            neighbors = sorted(list(G_reduced.neighbors(curr)))
+            if not neighbors:
+                break
+            ingress_port = neighbors.index(curr_ingress) if (curr_ingress is not None and curr_ingress in neighbors) else -1
+            interface_states = [0 if frozenset({curr, nbr}) in failed_set else 1 for nbr in neighbors]
+
+            try:
+                path = self._get_path(G_reduced, curr, target, cache=cache)
+                if len(path) > 1 and frozenset({curr, path[1]}) not in failed_set:
+                    next_node = path[1]
+                    next_port = neighbors.index(next_node)
+                    action = "FORWARD"
+                else:
+                    next_node = None
+                    next_port = len(neighbors)
+                    action = "DROP"
+            except Exception:
+                next_node = None
+                next_port = len(neighbors)
+                action = "DROP"
+
+            rec_records.append({
+                'curr_node': curr,
+                'dst_node': target,
+                'ingress_port': ingress_port,
+                'ttl_remaining': ttl,
+                'max_ttl': max_ttl,
+                'neighbors': neighbors,
+                'interface_states': interface_states,
+                'next_hop_node': next_node,
+                'next_port': next_port,
+                'action': action
+            })
+
+            if action == "DROP" or next_node is None:
+                break
+            curr_ingress = curr
+            curr = next_node
+            ttl -= 1
+            if curr in visited:
+                break
+            visited.append(curr)
+        return rec_records
+
+    def solve_local_reroute(self, G: nx.Graph, failed_edges: set, source: str, target: str, max_ttl: int = 100, recovery_ratio: float = 0.0, prng=None, cache: dict = None) -> list[dict]:
+        """
+        Implements the LOCAL rerouting reference algorithm from the IPA paper with optional
+        off-path recovery trace sampling (DAgger-style detour augmentation).
+        """
         if source not in G or target not in G:
             return []
 
@@ -161,7 +243,7 @@ class RoutingSolver:
             next_port = len(neighbors) # Port index equal to degree means DROP
 
             try:
-                path = nx.dijkstra_path(G_reduced, curr, target, weight='weight')
+                path = self._get_path(G_reduced, curr, target, cache=cache)
                 if len(path) > 1:
                     candidate_next = path[1]
                     # Check if the candidate link is actually functional
@@ -172,8 +254,11 @@ class RoutingSolver:
                     else:
                         # Mark link as failed and attempt alternative locally reachable neighbor
                         encountered_failures.add(frozenset({curr, candidate_next}))
-                        G_reduced.remove_edge(curr, candidate_next)
-                        path_retry = nx.dijkstra_path(G_reduced, curr, target, weight='weight')
+                        if G_reduced is G:
+                            G_reduced = G.copy()
+                        if G_reduced.has_edge(curr, candidate_next):
+                            G_reduced.remove_edge(curr, candidate_next)
+                        path_retry = self._get_path(G_reduced, curr, target, cache=cache)
                         if len(path_retry) > 1 and frozenset({curr, path_retry[1]}) not in failed_set:
                             next_node = path_retry[1]
                             next_port = neighbors.index(next_node)
@@ -194,6 +279,15 @@ class RoutingSolver:
                 'action': action
             }
             hops_records.append(record)
+
+            # Optional Off-Path Recovery Sampling (Option 1 DAgger detours)
+            if recovery_ratio > 0.0 and action == "FORWARD" and next_node is not None and prng is not None:
+                if prng.random() < recovery_ratio:
+                    alt_nbrs = [nbr for idx_n, nbr in enumerate(neighbors) if interface_states[idx_n] == 1 and nbr != next_node and nbr != ingress_node]
+                    if alt_nbrs:
+                        detour_node = prng.choice(alt_nbrs)
+                        rec_hops = self._compute_simple_recovery_hops(G_reduced, failed_set, detour_node, target, ingress_node=curr, max_ttl=min(50, ttl_remaining), cache=cache)
+                        hops_records.extend(rec_hops)
 
             if action == "DROP" or next_node is None:
                 break

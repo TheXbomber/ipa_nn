@@ -1,19 +1,14 @@
 import os
+import sys
 import argparse
 import json
 import random
-import numpy as np
-from concurrent.futures import ProcessPoolExecutor, as_completed
-from src import (
-    WalkerDeltaConstellation,
-    GroundStation,
-    SatelliteRoutingSimulator
-)
 
-def load_ground_stations_from_json(json_path: str) -> list[GroundStation]:
+def load_ground_stations_from_json(json_path: str) -> list:
     """
     Loads ground stations from a JSON file containing an array of objects with id, lat, lon.
     """
+    from src import GroundStation
     with open(json_path, "r") as f:
         data = json.load(f)
     stations = []
@@ -25,10 +20,12 @@ def load_ground_stations_from_json(json_path: str) -> list[GroundStation]:
         stations.append(GroundStation(s_id, lat, lon, alt))
     return stations
 
-def generate_random_ground_stations(num_stations: int, seed: int = None) -> list[GroundStation]:
+def generate_random_ground_stations(num_stations: int, seed: int = None) -> list:
     """
     Generates a list of GroundStation objects distributed uniformly on the Earth's surface.
     """
+    import numpy as np
+    from src import GroundStation
     if seed is not None:
         rng = np.random.RandomState(seed)
     else:
@@ -86,6 +83,9 @@ def get_run_config(run_idx: int, args):
 
 def process_timestep_task(task_tuple):
     run_idx, t_idx, t, args = task_tuple
+    
+    import numpy as np
+    from src import WalkerDeltaConstellation, SatelliteRoutingSimulator
     
     T, P, F, inc, alt, ground_stations = get_run_config(run_idx, args)
     
@@ -157,12 +157,13 @@ def process_timestep_task(task_tuple):
     local_records = []
     nodes_list = list(G.nodes())
     num_nodes = len(nodes_list)
+    cache = {}
     if num_nodes > 1:
         for src in nodes_list:
             other_nodes = [n for n in nodes_list if n != src]
             targets = num_rng.choice(other_nodes, size=min(10, len(other_nodes)), replace=False)
             for dst in targets:
-                hops = simulator.routing_solver.solve_local_reroute(G, failed_set, src, dst)
+                hops = simulator.routing_solver.solve_local_reroute(G, failed_set, src, dst, recovery_ratio=getattr(args, 'recovery_ratio', 0.0), prng=prng, cache=cache)
                 local_records.extend(hops)
                 
     routing_tables = {}
@@ -177,7 +178,7 @@ def process_timestep_task(task_tuple):
     
     return run_idx, t_idx, json.dumps(top_record), json.dumps(rout_record)
 
-def save_run_dataset(run_idx: int, timesteps: list[float], timestep_records: dict, output_dir: str):
+def save_run_dataset(run_idx: int, timesteps: list[float], timestep_records: dict, output_dir: str, pbar=None):
     top_filename = f"topology_run{run_idx}.jsonl"
     rout_filename = f"routing_run{run_idx}.jsonl"
     
@@ -190,7 +191,11 @@ def save_run_dataset(run_idx: int, timesteps: list[float], timestep_records: dic
             f_top.write(top_json_str + "\n")
             f_rout.write(rout_json_str + "\n")
             
-    print(f" -> [Run {run_idx}] Saved: {top_filename} and {rout_filename}", flush=True)
+    msg = f" -> [Run {run_idx}] Saved: {top_filename} and {rout_filename}"
+    if pbar is not None:
+        pbar.write(msg)
+    else:
+        print(msg, flush=True)
 
 def main():
     default_workers = os.cpu_count() or 4
@@ -209,6 +214,7 @@ def main():
     parser.add_argument("--gsl-strategy", type=str, default="closest_k", choices=["closest", "closest_k", "all_visible"], help="Strategy for GSL connections ('closest', 'closest_k', or 'all_visible', default: 'closest_k').")
     parser.add_argument("--max-gsl-links", type=int, default=8, help="Maximum GSL links per Ground Station for closest_k strategy (default: 8).")
     parser.add_argument("--seed", type=int, default=42, help="Random seed for reproducibility (default: 42).")
+    parser.add_argument("--recovery-ratio", "--recovery", type=float, default=0.0, help="Fraction of hops to inject off-path detour recovery traces (default: 0.0, e.g. 0.2 for 20%% recovery traces).")
     parser.add_argument("--workers", "-w", type=int, default=default_workers, help=f"Number of parallel CPU worker processes (default: {default_workers}).")
     
     # Constellation parameters
@@ -220,6 +226,14 @@ def main():
     parser.add_argument("--altitude", "--alt", type=float, default=550.0, help="Altitude in km for fixed constellation (default: 550.0).")
     
     args = parser.parse_args()
+    
+    import numpy as np
+    from concurrent.futures import ProcessPoolExecutor, as_completed
+    try:
+        from tqdm import tqdm
+        TQDM_AVAILABLE = True
+    except ImportError:
+        TQDM_AVAILABLE = False
     
     os.makedirs(args.dir, exist_ok=True)
     
@@ -252,26 +266,37 @@ def main():
     run_records = {run_idx: {} for run_idx in range(1, args.runs + 1)}
     saved_runs = set()
     
+    pbar = tqdm(total=len(task_list), desc="Generating Timestep Snapshots", unit="task") if TQDM_AVAILABLE else None
+
     if num_workers > 1:
         with ProcessPoolExecutor(max_workers=num_workers) as executor:
             futures = [executor.submit(process_timestep_task, task) for task in task_list]
             for future in as_completed(futures):
                 run_idx, t_idx, top_str, rout_str = future.result()
                 run_records[run_idx][t_idx] = (top_str, rout_str)
-                print(f" [Step {t_idx+1}/{num_timesteps} of Run {run_idx}] Timestep {timesteps[t_idx]}s computed", flush=True)
+                if pbar is not None:
+                    pbar.update(1)
+                else:
+                    print(f" [Step {t_idx+1}/{num_timesteps} of Run {run_idx}] Timestep {timesteps[t_idx]}s computed", flush=True)
                 
                 # If all timesteps for this run have completed, save dataset files
                 if len(run_records[run_idx]) == num_timesteps and run_idx not in saved_runs:
-                    save_run_dataset(run_idx, timesteps, run_records[run_idx], args.dir)
+                    save_run_dataset(run_idx, timesteps, run_records[run_idx], args.dir, pbar=pbar)
                     saved_runs.add(run_idx)
     else:
         for task in task_list:
             run_idx, t_idx, top_str, rout_str = process_timestep_task(task)
             run_records[run_idx][t_idx] = (top_str, rout_str)
-            print(f" [Step {t_idx+1}/{num_timesteps} of Run {run_idx}] Timestep {timesteps[t_idx]}s computed", flush=True)
+            if pbar is not None:
+                pbar.update(1)
+            else:
+                print(f" [Step {t_idx+1}/{num_timesteps} of Run {run_idx}] Timestep {timesteps[t_idx]}s computed", flush=True)
             if len(run_records[run_idx]) == num_timesteps and run_idx not in saved_runs:
-                save_run_dataset(run_idx, timesteps, run_records[run_idx], args.dir)
+                save_run_dataset(run_idx, timesteps, run_records[run_idx], args.dir, pbar=pbar)
                 saved_runs.add(run_idx)
+
+    if pbar is not None:
+        pbar.close()
                 
     print("\n" + "=" * 70)
     print(f"Batch generation completed successfully! {args.runs} run(s) generated in '{args.dir}'.")
