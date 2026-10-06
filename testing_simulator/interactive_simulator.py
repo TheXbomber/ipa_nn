@@ -387,6 +387,45 @@ class InteractiveRoutingSimulator:
         print("="*75 + "\n")
 
         while True:
+            # Check Destination Arrival
+            if curr == dst_idx:
+                avg_inf_us = total_inf_time_us / max(1, inf_hops_count)
+                avg_inf_ms = avg_inf_us / 1000.0
+                
+                sim_dist_m = sum(full_topo_graph[u][v]['weight'] for u, v in zip(visited[:-1], visited[1:])) if len(visited) > 1 else 0.0
+                sim_dist_km = sim_dist_m / 1000.0
+                sim_latency_ms = (sim_dist_m / 299792458.0) * 1000.0
+
+                print("\n" + "*"*75)
+                print(f"🎉 SUCCESS! Destination '{idx_to_id[dst_idx]}' reached in {hop_count} hops.")
+                print(f"    Total Path Distance:  {sim_dist_km:.1f} km ({sim_latency_ms:.2f} ms propagation delay)")
+                print(f"    Avg Inference Speed:  {avg_inf_us:.2f} μs per hop ({avg_inf_ms:.3f} ms)")
+                try:
+                    active_g = get_active_graph()
+                    opt_p = nx.dijkstra_path(active_g, src_idx, dst_idx, weight='weight')
+                    opt_len = len(opt_p) - 1
+                    opt_dist_m = sum(active_g[u][v]['weight'] for u, v in zip(opt_p[:-1], opt_p[1:]))
+                    opt_dist_km = opt_dist_m / 1000.0
+                    opt_latency_ms = (opt_dist_m / 299792458.0) * 1000.0
+                    hop_stretch = float(hop_count) / float(opt_len) if opt_len > 0 else 1.0
+                    dist_stretch = sim_dist_m / opt_dist_m if opt_dist_m > 0 else 1.0
+
+                    print(f"    Optimal Shortest Path:{opt_len} hops ({opt_dist_km:.1f} km, {opt_latency_ms:.2f} ms)")
+                    print(f"    Hop Count Stretch:    {hop_stretch:.3f}x ({hop_count}/{opt_len} hops)")
+                    print(f"    Path Distance Stretch:{dist_stretch:.3f}x ({sim_dist_km:.1f} km / {opt_dist_km:.1f} km)")
+                except Exception:
+                    pass
+                print("*"*75 + "\n")
+
+                if export_html:
+                    try:
+                        active_g = get_active_graph()
+                        opt_p = nx.dijkstra_path(active_g, src_idx, dst_idx, weight='weight')
+                    except Exception:
+                        opt_p = []
+                    export_route_html(snap_data, visited, opt_p, idx_to_id, export_html, model_name=self.model_name, dataset_name=self.dataset_name, snap_idx=snap_idx, failed_edges=failed_set, routing_mode=current_mode, model_used_nodes=model_used_nodes)
+                break
+
             # Determine Neighbors from full topology
             raw_nbrs = list(full_topo_graph.neighbors(curr))
             is_curr_gs = idx_to_id[curr].startswith("gs_") or (hasattr(snap_data, "x") and snap_data.x[curr, 3].item() == 0.0)
@@ -590,38 +629,9 @@ class InteractiveRoutingSimulator:
                 table_port=table_port
             )
 
-            # Check Termination Conditions
-            if curr == dst_idx or port_selected == self.max_degree or ttl_remaining <= 0 or (len(visited) > 1 and visited.count(neighbors[port_selected] if port_selected < len(neighbors) else -1) >= 2):
-                if curr == dst_idx:
-                    avg_inf_us = total_inf_time_us / max(1, inf_hops_count)
-                    avg_inf_ms = avg_inf_us / 1000.0
-                    
-                    # Compute total physical path distance and latency for Simulated Path
-                    sim_dist_m = sum(full_topo_graph[u][v]['weight'] for u, v in zip(visited[:-1], visited[1:]))
-                    sim_dist_km = sim_dist_m / 1000.0
-                    sim_latency_ms = (sim_dist_m / 299792458.0) * 1000.0
-
-                    print("\n" + "*"*75)
-                    print(f"🎉 SUCCESS! Destination '{idx_to_id[dst_idx]}' reached in {hop_count} hops.")
-                    print(f"    Total Path Distance:  {sim_dist_km:.1f} km ({sim_latency_ms:.2f} ms propagation delay)")
-                    print(f"    Avg Inference Speed:  {avg_inf_us:.2f} μs per hop ({avg_inf_ms:.3f} ms)")
-                    try:
-                        active_g = get_active_graph()
-                        opt_p = nx.dijkstra_path(active_g, src_idx, dst_idx, weight='weight')
-                        opt_len = len(opt_p) - 1
-                        opt_dist_m = sum(active_g[u][v]['weight'] for u, v in zip(opt_p[:-1], opt_p[1:]))
-                        opt_dist_km = opt_dist_m / 1000.0
-                        opt_latency_ms = (opt_dist_m / 299792458.0) * 1000.0
-                        hop_stretch = float(hop_count) / float(opt_len) if opt_len > 0 else 1.0
-                        dist_stretch = sim_dist_m / opt_dist_m if opt_dist_m > 0 else 1.0
-
-                        print(f"    Optimal Shortest Path:{opt_len} hops ({opt_dist_km:.1f} km, {opt_latency_ms:.2f} ms)")
-                        print(f"    Hop Count Stretch:    {hop_stretch:.3f}x ({hop_count}/{opt_len} hops)")
-                        print(f"    Path Distance Stretch:{dist_stretch:.3f}x ({sim_dist_km:.1f} km / {opt_dist_km:.1f} km)")
-                    except Exception:
-                        pass
-                    print("*"*75 + "\n")
-                elif port_selected == self.max_degree:
+            # Check Termination Conditions (Packet Drop, TTL Exceeded, or Loop Detected)
+            if port_selected == self.max_degree or ttl_remaining <= 0 or (len(visited) > 1 and visited.count(neighbors[port_selected] if port_selected < len(neighbors) else -1) >= 2):
+                if port_selected == self.max_degree:
                     print("\n" + "!"*75)
                     print(f"🛑 PACKET DROPPED at Hop {hop_count} on Node '{idx_to_id[curr]}'. No viable forwarding port available.")
                     print("!"*75 + "\n")
