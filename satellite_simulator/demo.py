@@ -72,21 +72,34 @@ def load_existing_dataset(dataset_path: str):
                     sat_idx=data.get("sat_idx")
                 )
 
+            failed_set = set()
+            for fe in record.get("failed_edges", []):
+                if isinstance(fe, (list, tuple)) and len(fe) == 2:
+                    failed_set.add(frozenset({fe[0], fe[1]}))
+
             for edge in record.get("edges", []):
-                if edge.get("failed", False):
-                    continue
                 u = edge["source"]
                 v = edge["target"]
+                is_failed = edge.get("failed", False) or (frozenset({u, v}) in failed_set)
                 G.add_edge(
                     u, v,
                     type=edge.get("type", "intra_isl"),
                     weight=float(edge.get("weight", edge.get("distance", 0.0))),
-                    distance=float(edge.get("distance", 0.0))
+                    distance=float(edge.get("distance", 0.0)),
+                    failed=is_failed
                 )
 
+            # Ensure any additional failed_edges in record are added as failed edges in G
+            for fe in record.get("failed_edges", []):
+                if isinstance(fe, (list, tuple)) and len(fe) == 2:
+                    u, v = fe[0], fe[1]
+                    if u in G and v in G and not G.has_edge(u, v):
+                        G.add_edge(u, v, type="intra_isl", weight=float('inf'), distance=0.0, failed=True)
+
             ground_stations = [n for n, d in G.nodes(data=True) if d.get("type") == "ground_station"]
-            paths = routing_solver.solve_all_ground_station_pairs(G, ground_stations)
-            metrics = routing_solver.compute_network_metrics(G, ground_stations)
+            G_active = nx.subgraph_view(G, filter_edge=lambda u, v: not G[u][v].get("failed", False))
+            paths = routing_solver.solve_all_ground_station_pairs(G_active, ground_stations)
+            metrics = routing_solver.compute_network_metrics(G_active, ground_stations)
             metrics["time"] = t
             metrics_history.append(metrics)
 

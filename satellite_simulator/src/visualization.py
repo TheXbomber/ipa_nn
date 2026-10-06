@@ -534,27 +534,32 @@ def create_animated_3d_visualization(sim_results: dict[float, tuple[nx.Graph, li
     
     # Add static Ground Stations (Static Trace index 1)
     gs_positions = []
+    gs_node_ids = []
     gs_text = []
     for node, data in G_first.nodes(data=True):
         if data.get('type') == 'ground_station':
             pos = data['pos']
             gs_positions.append(pos)
+            gs_node_ids.append(node)
             gs_text.append(f"Ground Station: {node}")
             
     if gs_positions:
-        mx, my, mz, mi, mj, mk, num_verts = generate_3d_spheres(gs_positions, radius=150000.0, is_satellite=False)
+        mx, my, mz, mi, mj, mk, num_verts = generate_3d_spheres(gs_positions, radius=75000.0, is_satellite=False)
         gs_text_repeated = []
-        for txt in gs_text:
+        gs_customdata_repeated = []
+        for txt, nid in zip(gs_text, gs_node_ids):
             gs_text_repeated.extend([txt] * num_verts)
+            gs_customdata_repeated.extend([[nid]] * num_verts)
         fig.add_trace(go.Mesh3d(
             x=mx, y=my, z=mz, i=mi, j=mj, k=mk,
             color='#ff7043', opacity=0.95, flatshading=True,
-            text=gs_text_repeated, hoverinfo='text',
-            name='Ground Station',
+            text=gs_text_repeated, customdata=gs_customdata_repeated,
+            hoverinfo='text',
+            name='Ground Stations',
             showlegend=True
         ))
     
-    # Add static dummy traces for Legend (Static Traces indices 2-7)
+    # Add static dummy traces for Legend (Static Traces indices 2-8)
     fig.add_trace(go.Scatter3d(
         x=[None], y=[None], z=[None],
         mode='lines',
@@ -579,6 +584,15 @@ def create_animated_3d_visualization(sim_results: dict[float, tuple[nx.Graph, li
         line=dict(color='rgba(255, 215, 0, 0.5)', width=1.5),
         name='Ground-Sat Link (GSL)',
         legendgroup='gsl',
+        showlegend=True,
+        visible=True
+    ))
+    fig.add_trace(go.Scatter3d(
+        x=[None], y=[None], z=[None],
+        mode='lines',
+        line=dict(color='#ff1744', width=3.5),
+        name='Failed Links',
+        legendgroup='failed_links',
         showlegend=True,
         visible=True
     ))
@@ -611,8 +625,8 @@ def create_animated_3d_visualization(sim_results: dict[float, tuple[nx.Graph, li
         visible=True
     ))
     
-    num_static_traces = 8
-    K = 8  # Dynamic traces per timestep: Orbits, Intra, Inter, GSL, Satellites, RoutePath, RouteNodes, RouteArrows
+    num_static_traces = 9
+    K = 9  # Dynamic traces per timestep: Orbits, Intra, Inter, GSL, FailedLinks, Satellites, RoutePath, RouteNodes, RouteArrows
     
     try:
         from tqdm import tqdm
@@ -690,6 +704,7 @@ def create_animated_3d_visualization(sim_results: dict[float, tuple[nx.Graph, li
             'inter_isl': {'x': [], 'y': [], 'z': []},
             'gsl': {'x': [], 'y': [], 'z': []}
         }
+        failed_trace = {'x': [], 'y': [], 'z': [], 'hover': []}
         
         highlight_trace = {'x': [], 'y': [], 'z': []}
         highlight_edges = set()
@@ -701,6 +716,20 @@ def create_animated_3d_visualization(sim_results: dict[float, tuple[nx.Graph, li
             pos_u = G.nodes[u]['pos']
             pos_v = G.nodes[v]['pos']
             
+            if data.get('failed', False):
+                lbl = f"BROKEN LINK: {u} <-> {v}"
+                num_dashes = 20
+                for k in range(num_dashes):
+                    t0 = k / num_dashes
+                    t1 = (k + 0.55) / num_dashes
+                    sub1 = pos_u + t0 * (pos_v - pos_u)
+                    sub2 = pos_u + t1 * (pos_v - pos_u)
+                    failed_trace['x'].extend([sub1[0], sub2[0], None])
+                    failed_trace['y'].extend([sub1[1], sub2[1], None])
+                    failed_trace['z'].extend([sub1[2], sub2[2], None])
+                    failed_trace['hover'].extend([lbl, lbl, None])
+                continue
+
             edge_key = frozenset([u, v])
             if edge_key in highlight_edges:
                 highlight_trace['x'].extend([pos_u[0], pos_v[0], None])
@@ -749,8 +778,22 @@ def create_animated_3d_visualization(sim_results: dict[float, tuple[nx.Graph, li
             visible=is_visible
         ))
         
+        # Failed Links
+        fig.add_trace(go.Scatter3d(
+            x=failed_trace['x'], y=failed_trace['y'], z=failed_trace['z'],
+            mode='lines',
+            line=dict(color='#ff1744', width=3.5),
+            name='Failed Links',
+            legendgroup='failed_links',
+            showlegend=False,
+            hovertext=failed_trace['hover'],
+            hoverinfo='text',
+            visible=is_visible
+        ))
+
         # Satellites (Mesh3d)
         sat_positions = []
+        sat_node_ids = []
         sat_text = []
         
         highlight_nodes_info = []
@@ -771,17 +814,21 @@ def create_animated_3d_visualization(sim_results: dict[float, tuple[nx.Graph, li
                 
             if node_type == 'satellite':
                 sat_positions.append(pos)
+                sat_node_ids.append(node)
                 sat_text.append(f"Satellite: {node}<br>Plane: {data['plane']}<br>Index: {data['sat_idx']}")
                 
         if sat_positions:
-            sx, sy, sz, si, sj, sk, num_verts = generate_3d_spheres(sat_positions, radius=50000.0, is_satellite=True)
+            sx, sy, sz, si, sj, sk, num_verts = generate_3d_spheres(sat_positions, radius=55000.0, is_satellite=True)
             sat_text_repeated = []
-            for txt in sat_text:
+            sat_customdata_repeated = []
+            for txt, nid in zip(sat_text, sat_node_ids):
                 sat_text_repeated.extend([txt] * num_verts)
+                sat_customdata_repeated.extend([[nid]] * num_verts)
             fig.add_trace(go.Mesh3d(
                 x=sx, y=sy, z=sz, i=si, j=sj, k=sk,
-                color='#64b5f6', opacity=0.9, flatshading=True,
-                text=sat_text_repeated, hoverinfo='text',
+                color='#64b5f6', opacity=0.95, flatshading=True,
+                text=sat_text_repeated, customdata=sat_customdata_repeated,
+                hoverinfo='text',
                 name='Satellite',
                 visible=is_visible
             ))
@@ -814,7 +861,7 @@ def create_animated_3d_visualization(sim_results: dict[float, tuple[nx.Graph, li
             hx, hy, hz, hi, hj, hk = [], [], [], [], [], []
             highlight_text_repeated = []
             for h_idx, (pos, is_sat, txt) in enumerate(highlight_nodes_info):
-                cur_x, cur_y, cur_z, cur_i, cur_j, cur_k, num_verts = generate_3d_spheres([pos], radius=150000.0 if is_sat else 180000.0, is_satellite=is_sat)
+                cur_x, cur_y, cur_z, cur_i, cur_j, cur_k, num_verts = generate_3d_spheres([pos], radius=75000.0 if is_sat else 90000.0, is_satellite=is_sat)
                 shift = h_idx * num_verts
                 hx.extend(cur_x)
                 hy.extend(cur_y)
@@ -956,6 +1003,7 @@ def create_animated_3d_visualization(sim_results: dict[float, tuple[nx.Graph, li
         margin=dict(r=0, l=0, b=0, t=50)
     )
     
+    fig._network_graph = G_first
     return fig
 
 def inject_hover_highlight_script(html_content: str, G: nx.Graph) -> str:

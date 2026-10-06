@@ -48,7 +48,7 @@ class InteractiveRoutingSimulator:
 
         print(f"Loading dataset from {target_dataset_path}...")
 
-        self.dataset = SatelliteDataset(target_dataset_path, verbose=False)
+        self.dataset = SatelliteDataset(target_dataset_path, verbose=True)
         if len(self.dataset) == 0:
             raise FileNotFoundError(f"No snapshot dataset files found in '{target_dataset_path}'. Generate dataset first.")
 
