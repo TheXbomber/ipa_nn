@@ -614,8 +614,14 @@ def create_animated_3d_visualization(sim_results: dict[float, tuple[nx.Graph, li
     num_static_traces = 8
     K = 8  # Dynamic traces per timestep: Orbits, Intra, Inter, GSL, Satellites, RoutePath, RouteNodes, RouteArrows
     
+    try:
+        from tqdm import tqdm
+        timestep_iter = tqdm(sorted_t, desc="Generating 3D Visualization Frames", unit="frame")
+    except ImportError:
+        timestep_iter = sorted_t
+
     # Generate all traces for all timesteps
-    for idx, t in enumerate(sorted_t):
+    for idx, t in enumerate(timestep_iter):
         G, paths = sim_results[t]
         is_visible = (idx == 0)
         
