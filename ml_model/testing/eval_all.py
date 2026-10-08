@@ -8,6 +8,7 @@ def main():
     parser.add_argument("--models", "-m", type=str, nargs="+", required=True, help="Space-separated paths to Student/Teacher model checkpoints (.pt).")
     parser.add_argument("--max-hops", "--ttl", type=int, default=100, help="Maximum TTL/hops for packet walk simulation (default: 100).")
     parser.add_argument("--routing-mode", "--mode", type=str, default="loose_pif", choices=["loose_pif", "strict_pif", "full_ipa"], help="Routing mode: 'loose_pif' (table-first, return to table after failure), 'strict_pif' (table-first, stick to model after failure), 'full_ipa' (always use model).")
+    parser.add_argument("--target-destination", "--target-dst", type=str, default=None, help="Target a specific destination node ID (e.g. 'Sydney', 'Tokyo'). If set or auto-detected, end-to-end evaluation will target this destination.")
     parser.add_argument("--seed", type=int, default=None, help="Optional random seed for validation dataset split (default: None for random unseeded split).")
     parser.add_argument("--legacy-scale", action="store_true", help="Use legacy un-normalized scale features for evaluating pre-trained older checkpoints.")
     args = parser.parse_args()
@@ -93,7 +94,7 @@ def main():
         old_stdout = sys.stdout
         sys.stdout = io.StringIO()
         try:
-            verify_dataset_routing(model, loader, device, max_hops=args.max_hops, max_degree=num_ports - 1, routing_mode=args.routing_mode)
+            verify_dataset_routing(model, loader, device, max_hops=args.max_hops, max_degree=num_ports - 1, routing_mode=args.routing_mode, target_destination=args.target_destination)
             out = sys.stdout.getvalue()
         finally:
             sys.stdout = old_stdout

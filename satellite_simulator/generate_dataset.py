@@ -85,6 +85,7 @@ def process_timestep_task(task_tuple):
     run_idx, t_idx, t, args = task_tuple
     
     import numpy as np
+    import networkx as nx
     from src import WalkerDeltaConstellation, SatelliteRoutingSimulator
     
     T, P, F, inc, alt, ground_stations = get_run_config(run_idx, args)
@@ -113,11 +114,94 @@ def process_timestep_task(task_tuple):
         prng = random
         num_rng = np.random
         
+    nodes_list = list(G.nodes())
+    target_dst = None
+    if getattr(args, 'target_destination', None):
+        target_str = str(args.target_destination).strip()
+        match = [n for n in nodes_list if str(n).lower() == target_str.lower()]
+        if match:
+            target_dst = match[0]
+        else:
+            match_sub = [n for n in nodes_list if target_str.lower() in str(n).lower()]
+            if match_sub:
+                target_dst = match_sub[0]
+            else:
+                target_dst = args.target_destination
+
     num_failures = prng.randint(0, args.max_failures)
     all_edges = list(G.edges())
+    failure_strategy = getattr(args, 'failure_strategy', 'random')
+    
     if all_edges and num_failures > 0:
-        selected_indices = num_rng.choice(len(all_edges), size=min(num_failures, len(all_edges)), replace=False)
-        failed_edges = [all_edges[idx] for idx in selected_indices]
+        if failure_strategy in ('targeted', 'hybrid'):
+            active_path_edges = set()
+            if target_dst is not None and target_dst in G:
+                try:
+                    all_paths = nx.single_target_dijkstra_path(G, target_dst, weight='weight')
+                    for src_node, p in all_paths.items():
+                        for i in range(len(p) - 1):
+                            u, v = p[i], p[i+1]
+                            if G.has_edge(u, v):
+                                active_path_edges.add((u, v) if u < v else (v, u))
+                except Exception:
+                    pass
+            
+            if not active_path_edges:
+                gs_nodes = [n for n, d in G.nodes(data=True) if d.get('type') == 'ground_station']
+                if len(gs_nodes) >= 2:
+                    for i in range(len(gs_nodes)):
+                        for j in range(i + 1, len(gs_nodes)):
+                            try:
+                                p = nx.shortest_path(G, gs_nodes[i], gs_nodes[j], weight='weight')
+                                for k in range(len(p) - 1):
+                                    u, v = p[k], p[k+1]
+                                    if G.has_edge(u, v):
+                                        active_path_edges.add((u, v) if u < v else (v, u))
+                            except nx.NetworkXNoPath:
+                                continue
+                else:
+                    sample_nodes = list(G.nodes())
+                    for _ in range(min(30, len(sample_nodes))):
+                        s_pair = num_rng.choice(sample_nodes, size=2, replace=False)
+                        try:
+                            p = nx.shortest_path(G, s_pair[0], s_pair[1], weight='weight')
+                            for k in range(len(p) - 1):
+                                u, v = p[k], p[k+1]
+                                if G.has_edge(u, v):
+                                    active_path_edges.add((u, v) if u < v else (v, u))
+                        except nx.NetworkXNoPath:
+                            continue
+
+            active_candidates = [e for e in all_edges if (e[0], e[1]) in active_path_edges or (e[1], e[0]) in active_path_edges]
+            
+            if failure_strategy == 'targeted' and active_candidates:
+                if len(active_candidates) >= num_failures:
+                    failed_indices = num_rng.choice(len(active_candidates), size=num_failures, replace=False)
+                    failed_edges = [active_candidates[idx] for idx in failed_indices]
+                else:
+                    failed_edges = list(active_candidates)
+                    remaining = [e for e in all_edges if e not in failed_edges]
+                    needed = num_failures - len(failed_edges)
+                    if remaining and needed > 0:
+                        rem_indices = num_rng.choice(len(remaining), size=min(needed, len(remaining)), replace=False)
+                        failed_edges.extend([remaining[idx] for idx in rem_indices])
+            elif failure_strategy == 'hybrid' and active_candidates:
+                num_targeted = max(1, num_failures // 2)
+                num_targeted = min(num_targeted, len(active_candidates))
+                t_indices = num_rng.choice(len(active_candidates), size=num_targeted, replace=False)
+                failed_edges = [active_candidates[idx] for idx in t_indices]
+                
+                remaining = [e for e in all_edges if e not in failed_edges]
+                needed = num_failures - len(failed_edges)
+                if remaining and needed > 0:
+                    r_indices = num_rng.choice(len(remaining), size=min(needed, len(remaining)), replace=False)
+                    failed_edges.extend([remaining[idx] for idx in r_indices])
+            else:
+                selected_indices = num_rng.choice(len(all_edges), size=min(num_failures, len(all_edges)), replace=False)
+                failed_edges = [all_edges[idx] for idx in selected_indices]
+        else:
+            selected_indices = num_rng.choice(len(all_edges), size=min(num_failures, len(all_edges)), replace=False)
+            failed_edges = [all_edges[idx] for idx in selected_indices]
     else:
         failed_edges = []
         
@@ -155,13 +239,18 @@ def process_timestep_task(task_tuple):
     
     # Export Hop-by-Hop LOCAL Rerouting Dataset
     local_records = []
-    nodes_list = list(G.nodes())
     num_nodes = len(nodes_list)
     cache = {}
     if num_nodes > 1:
         for src in nodes_list:
-            other_nodes = [n for n in nodes_list if n != src]
-            targets = num_rng.choice(other_nodes, size=min(10, len(other_nodes)), replace=False)
+            if target_dst is not None and target_dst in G:
+                if src == target_dst:
+                    continue
+                targets = [target_dst]
+            else:
+                other_nodes = [n for n in nodes_list if n != src]
+                targets = num_rng.choice(other_nodes, size=min(10, len(other_nodes)), replace=False)
+                
             for dst in targets:
                 hops = simulator.routing_solver.solve_local_reroute(G, failed_set, src, dst, recovery_ratio=getattr(args, 'recovery_ratio', 0.0), prng=prng, cache=cache)
                 local_records.extend(hops)
@@ -215,6 +304,8 @@ def main():
     parser.add_argument("--max-gsl-links", type=int, default=8, help="Maximum GSL links per Ground Station for closest_k strategy (default: 8).")
     parser.add_argument("--seed", type=int, default=42, help="Random seed for reproducibility (default: 42).")
     parser.add_argument("--recovery-ratio", "--recovery", type=float, default=0.0, help="Fraction of hops to inject off-path detour recovery traces (default: 0.0, e.g. 0.2 for 20%% recovery traces).")
+    parser.add_argument("--target-destination", "--target-dst", type=str, default=None, help="Target a specific destination node ID (e.g. 'Tokyo', 'London', 'gs_1'). If specified, all generated hop records in dataset will target this single destination.")
+    parser.add_argument("--failure-strategy", type=str, default="random", choices=["random", "targeted", "hybrid"], help="Strategy for link failure generation: 'random' (uniform across graph), 'targeted' (specifically along calculated active shortest paths), or 'hybrid' (mix of targeted and random).")
     parser.add_argument("--workers", "-w", type=int, default=default_workers, help=f"Number of parallel CPU worker processes (default: {default_workers}).")
     
     # Constellation parameters
@@ -260,6 +351,11 @@ def main():
     else:
         print(f"Constellation Geometry: Random Walker configuration per run")
     print(f"Simulation parameters: Duration = {args.duration}s, Step = {args.step}s ({num_timesteps} steps/run), Max ISL = {args.max_isl/1000.0:.0f}km, Strategy = {args.inter_plane_strategy}")
+    if args.target_destination:
+        print(f"Target Destination: Single destination mode targeting '{args.target_destination}'")
+    else:
+        print(f"Target Destination: Random destination sampling across graph")
+    print(f"Failure Strategy: '{args.failure_strategy}' (max failures = {args.max_failures})")
     print("=" * 70)
     
     # Store records per run: run_idx -> {t_idx: (top_rec, rout_rec)}

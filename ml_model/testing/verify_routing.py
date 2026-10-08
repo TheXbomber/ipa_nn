@@ -1,7 +1,7 @@
 import os
 import sys
 
-def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, routing_mode="loose_pif"):
+def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, routing_mode="loose_pif", target_destination=None):
     import torch
     import math
     import time
@@ -108,7 +108,26 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
 
             # Extract true End-to-End Ground Station (gs_src -> gs_dst) traffic pairs
             gs_nodes = [i for i in range(num_nodes) if (data.x[i, 3].item() == 0.0) or (has_node_ids and not idx_to_id[i].startswith("sat_"))]
-            distinct_pairs = [(gs1, gs2) for gs1 in gs_nodes for gs2 in gs_nodes if gs1 != gs2][:100]
+            
+            # Resolve target destination if specified or auto-detect from dataset sample dst_idx
+            target_dst_idx = None
+            if target_destination is not None and has_node_ids:
+                target_str = str(target_destination).strip().lower()
+                for idx, nid in idx_to_id.items():
+                    if str(nid).lower() == target_str or target_str in str(nid).lower():
+                        target_dst_idx = idx
+                        break
+
+            if target_dst_idx is None and hasattr(data, 'dst_idx') and data.dst_idx.numel() > 0:
+                unique_dsts = torch.unique(data.dst_idx).tolist()
+                if len(unique_dsts) == 1:
+                    target_dst_idx = unique_dsts[0]
+
+            if target_dst_idx is not None:
+                all_sources = gs_nodes if gs_nodes else list(range(num_nodes))
+                distinct_pairs = [(src, target_dst_idx) for src in all_sources if src != target_dst_idx][:100]
+            else:
+                distinct_pairs = [(gs1, gs2) for gs1 in gs_nodes for gs2 in gs_nodes if gs1 != gs2][:100]
             # Subgraph excluding all Ground Stations (ISL mesh only)
             g_sat_only = full_topo_graph.copy()
             gs_nodes = []
@@ -481,6 +500,7 @@ if __name__ == "__main__":
     parser.add_argument("--dir", "--dataset-dir", "-d", type=str, nargs="+", required=True, help="Space-separated directories or file paths containing dataset files.")
     parser.add_argument("--max-hops", "--ttl", type=int, default=100, help="Maximum TTL/hops for packet walk.")
     parser.add_argument("--routing-mode", "--mode", type=str, default="loose_pif", choices=["loose_pif", "strict_pif", "full_ipa"], help="Routing mode: 'loose_pif' (table-first, return to table after failure), 'strict_pif' (table-first, stick to model after failure), 'full_ipa' (always use model).")
+    parser.add_argument("--target-destination", "--target-dst", type=str, default=None, help="Target a specific destination node ID (e.g. 'Sydney', 'Tokyo'). If set or auto-detected, end-to-end evaluation will target this destination.")
     parser.add_argument("--seed", type=int, default=None, help="Optional random seed for validation dataset split (default: None for random unseeded split).")
     parser.add_argument("--legacy-scale", action="store_true", help="Use legacy un-normalized scale features for evaluating pre-trained older checkpoints.")
     args = parser.parse_args()
@@ -561,4 +581,4 @@ if __name__ == "__main__":
     model.load_state_dict(student_state)
     model.eval()
 
-    verify_dataset_routing(model, val_loader, device, max_hops=args.max_hops, routing_mode=args.routing_mode)
+    verify_dataset_routing(model, val_loader, device, max_hops=args.max_hops, routing_mode=args.routing_mode, target_destination=args.target_destination)
