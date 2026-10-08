@@ -252,7 +252,7 @@ def process_timestep_task(task_tuple):
                 targets = num_rng.choice(other_nodes, size=min(10, len(other_nodes)), replace=False)
                 
             for dst in targets:
-                hops = simulator.routing_solver.solve_local_reroute(G, failed_set, src, dst, recovery_ratio=getattr(args, 'recovery_ratio', 0.0), prng=prng, cache=cache)
+                hops = simulator.routing_solver.solve_local_reroute(G, failed_set, src, dst, cache=cache)
                 local_records.extend(hops)
                 
     routing_tables = {}
@@ -303,15 +303,14 @@ def main():
     parser.add_argument("--gsl-strategy", type=str, default="closest_k", choices=["closest", "closest_k", "all_visible"], help="Strategy for GSL connections ('closest', 'closest_k', or 'all_visible', default: 'closest_k').")
     parser.add_argument("--max-gsl-links", type=int, default=8, help="Maximum GSL links per Ground Station for closest_k strategy (default: 8).")
     parser.add_argument("--seed", type=int, default=42, help="Random seed for reproducibility (default: 42).")
-    parser.add_argument("--recovery-ratio", "--recovery", type=float, default=0.0, help="Fraction of hops to inject off-path detour recovery traces (default: 0.0, e.g. 0.2 for 20%% recovery traces).")
     parser.add_argument("--target-destination", "--target-dst", type=str, default=None, help="Target a specific destination node ID (e.g. 'Tokyo', 'London', 'gs_1'). If specified, all generated hop records in dataset will target this single destination.")
-    parser.add_argument("--failure-strategy", type=str, default="random", choices=["random", "targeted", "hybrid"], help="Strategy for link failure generation: 'random' (uniform across graph), 'targeted' (specifically along calculated active shortest paths), or 'hybrid' (mix of targeted and random).")
+    parser.add_argument("--failure-strategy", type=str, default="targeted", choices=["random", "targeted", "hybrid"], help="Strategy for link failure generation: 'random' (uniform across graph), 'targeted' (specifically along calculated active shortest paths, default), or 'hybrid' (mix of targeted and random).")
     parser.add_argument("--workers", "-w", type=int, default=default_workers, help=f"Number of parallel CPU worker processes (default: {default_workers}).")
     
     # Constellation parameters
     parser.add_argument("--fixed-constellation", action=argparse.BooleanOptionalAction, default=True, help="Use fixed constellation geometry across runs (default: True). Use --no-fixed-constellation for random per run.")
-    parser.add_argument("--num-sats", "--sats", type=int, default=100, help="Total number of satellites T for fixed constellation (default: 100).")
-    parser.add_argument("--planes", type=int, default=10, help="Number of orbital planes P for fixed constellation (default: 10).")
+    parser.add_argument("--num-sats", "--sats", type=int, default=960, help="Total number of satellites T for fixed constellation (default: 960).")
+    parser.add_argument("--planes", type=int, default=40, help="Number of orbital planes P for fixed constellation (default: 40).")
     parser.add_argument("--phasing", type=int, default=1, help="Phasing parameter F for fixed constellation (default: 1).")
     parser.add_argument("--inclination", "--inc", type=float, default=53.0, help="Inclination in degrees for fixed constellation (default: 53.0).")
     parser.add_argument("--altitude", "--alt", type=float, default=550.0, help="Altitude in km for fixed constellation (default: 550.0).")
