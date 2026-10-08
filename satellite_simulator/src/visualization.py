@@ -1171,14 +1171,14 @@ def inject_hover_highlight_script(html_content: str, G: nx.Graph) -> str:
                 hud.style.display = "none";
             });
 
-            // 2. Click: Toggle selection on click (with 1000ms debounce for same node to prevent double-fire unselect)
+            // 2. Click: Toggle selection on click (with 2000ms debounce for same node to prevent double-fire unselect)
             gd.on('plotly_click', function(data) {
                 if (!data || !data.points || data.points.length === 0) return;
                 var clickedNodeId = extractNodeId(data.points[0]);
                 if (!clickedNodeId || !nodeInfo[clickedNodeId]) return;
 
                 var now = Date.now();
-                if (clickedNodeId === lastClickedNodeId && (now - lastClickTime) < 1000) {
+                if (clickedNodeId === lastClickedNodeId && (now - lastClickTime) < 2000) {
                     return; // Ignore rapid double-fire from mouseup event
                 }
                 lastClickTime = now;

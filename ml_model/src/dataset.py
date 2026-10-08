@@ -78,7 +78,7 @@ def compute_spherical_deltas(curr_pos: list, dst_pos: list) -> list:
     
     return [d_lat / math.pi, d_lon / math.pi]
 
-def convert_simulator_data_to_pyg(snap_dict: dict, routing_dict: dict, max_degree: int = 8, norm_radius: float = 7e6, normalize_scale: bool = True) -> Data:
+def convert_simulator_data_to_pyg(snap_dict: dict, routing_dict: dict, max_degree: int = 8, norm_radius: float = 7e6, normalize_scale: bool = False) -> Data:
     """
     Converts topology and routing JSON snapshot records into a PyTorch Geometric Data object
     compliant with the IPA per-hop feature formulation.
@@ -266,7 +266,7 @@ def convert_simulator_data_to_pyg(snap_dict: dict, routing_dict: dict, max_degre
     )
 
 class SatelliteDataset(Dataset):
-    def __init__(self, topo_path_or_dir, routing_path: str = None, verbose: bool = True, normalize_scale: bool = True):
+    def __init__(self, topo_path_or_dir, routing_path: str = None, verbose: bool = True, normalize_scale: bool = False):
         self.pyg_snapshots = []
         self.verbose = verbose
         self.normalize_scale = normalize_scale

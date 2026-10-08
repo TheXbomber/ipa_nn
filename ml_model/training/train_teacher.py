@@ -13,7 +13,7 @@ if __name__ == "__main__":
     parser.add_argument("--heads", type=int, default=4, help="Number of GATv2 attention heads (default: 4).")
     parser.add_argument("--num-layers", type=int, default=6, help="Number of GNN layers (default: 6).")
     parser.add_argument("--output-model", "-o", type=str, default=None, help="Output name/path for trained Teacher model (.pt). Default: checkpoints/teacher_gatv2.pt")
-    parser.add_argument("--legacy-scale", action="store_true", help="Use legacy un-normalized scale features for training.")
+    parser.add_argument("--normalize-scale", action="store_true", help="Use scale-invariant normalized features (default: False, uses legacy scale).")
     args = parser.parse_args()
 
     import torch
@@ -56,7 +56,7 @@ if __name__ == "__main__":
     data_dir = args.dir
 
     print(f"Loading dataset from: {data_dir}")
-    full_dataset = SatelliteDataset(data_dir, normalize_scale=not args.legacy_scale)
+    full_dataset = SatelliteDataset(data_dir, normalize_scale=args.normalize_scale)
     
     # Split dataset
     train_size = int(0.8 * len(full_dataset))
