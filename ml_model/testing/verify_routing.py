@@ -31,6 +31,8 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
     # End-to-end routing metrics
     total_routes = 0
     successful_routes = 0
+    reachable_routes = 0
+    reachable_successful_routes = 0
     exact_path_matches = 0
     loop_routes = 0
     faulty_interface_routes = 0
@@ -268,6 +270,10 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
 
             for src, dst in distinct_pairs:
                 total_routes += 1
+                is_physically_reachable = nx.has_path(active_g, src, dst)
+                if is_physically_reachable:
+                    reachable_routes += 1
+
                 curr = src
                 visited = [curr]
                 ingress_node = None
@@ -440,6 +446,8 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
 
                     if next_node == dst:
                         successful_routes += 1
+                        if is_physically_reachable:
+                            reachable_successful_routes += 1
                         full_path = visited + [dst]
                         try:
                             opt_p = nx.dijkstra_path(nx_graph, src, dst, weight='weight')
@@ -469,6 +477,7 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
 
     acc = (correct_hops / total_samples * 100.0) if total_samples > 0 else 0.0
     route_success_acc = (successful_routes / max(1, total_routes) * 100.0)
+    reachable_deliv_acc = (reachable_successful_routes / max(1, reachable_routes) * 100.0) if reachable_routes > 0 else 0.0
     avg_stretch = (sum(path_stretches) / len(path_stretches)) if path_stretches else 1.0
     avg_inf_us = (total_inf_time_s / max(1, total_inf_hops)) * 1e6
     avg_inf_ms = avg_inf_us / 1000.0
@@ -484,7 +493,9 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
     print("-"*60)
     print("End-to-End Traffic Path Evaluation:")
     print(f"  Total Simulated Routes:         {total_routes}")
-    print(f"  Successful Delivery Rate:       {successful_routes} / {total_routes} ({route_success_acc:.2f}%)")
+    print(f"  Physically Reachable Routes:    {reachable_routes} / {total_routes} ({(reachable_routes/max(1,total_routes))*100.0:.2f}%)")
+    print(f"  Reachable Path Delivery Rate:   {reachable_successful_routes} / {max(1, reachable_routes)} ({reachable_deliv_acc:.2f}%)")
+    print(f"  Overall Delivery Rate:          {successful_routes} / {total_routes} ({route_success_acc:.2f}%)")
     print(f"  Exact Path Match Rate:          {exact_path_matches} / {total_routes} ({exact_match_acc:.2f}%)")
     print(f"  Average Path Stretch Factor:    {avg_stretch:.3f}x")
     print(f"  Routing Loop Rate:              {loop_routes} ({loop_routes/max(1,total_routes)*100:.2f}%)")
