@@ -553,6 +553,9 @@ class InteractiveRoutingSimulator:
 
     def run_interactive_session(self, snap_idx=0, src=None, dst=None, auto_play=False, delay=0.5, export_html=None, multi_snap=False, num_snaps=None):
         """Runs the interactive hop-by-hop simulator loop for a selected route."""
+        if multi_snap and not export_html:
+            export_html = "interactive_route.html"
+
         snap_data = self.dataset[snap_idx]
         num_nodes = snap_data.x.size(0)
         node_ids = getattr(snap_data, 'node_ids', [f"node_{i}" for i in range(num_nodes)])
@@ -629,25 +632,30 @@ class InteractiveRoutingSimulator:
         ingress_node = None
         ttl_remaining = self.max_hops
         hop_count = 0
-        current_auto = auto_play
+        current_auto = True if multi_snap else auto_play
+        current_delay = 0.0 if multi_snap else delay
         total_inf_time_us = 0.0
         inf_hops_count = 0
 
         print("\n" + "="*75)
         print("          IPA INTERACTIVE HOP-BY-HOP ROUTING SIMULATOR")
         print("="*75)
-        print(f"Snapshot Index: {snap_idx} | Total Satellites: {num_nodes} | Mode: {current_mode}")
+        if not multi_snap:
+            print(f"Snapshot Index: {snap_idx} | Total Satellites: {num_nodes} | Mode: {current_mode}")
+        else:
+            print(f"Total Satellites: {num_nodes} | Mode: {current_mode}")
         print(f"Source Node:      {idx_to_id[src_idx]} (idx: {src_idx})")
         print(f"Destination Node: {idx_to_id[dst_idx]} (idx: {dst_idx})")
-        try:
-            active_g = get_active_graph()
-            opt_path = nx.dijkstra_path(active_g, src_idx, dst_idx, weight='weight')
-            opt_dist_km = sum(active_g[u][v]['weight'] for u, v in zip(opt_path[:-1], opt_path[1:])) / 1000.0
-            opt_latency_ms = (opt_dist_km * 1000.0 / 299792458.0) * 1000.0
-            print(f"Theoretical Optimal Path (Min Distance): {len(opt_path)-1} hops ({opt_dist_km:.1f} km, {opt_latency_ms:.2f} ms latency)")
-            print(f"  Path: {' -> '.join([idx_to_id[n] for n in opt_path])}")
-        except Exception:
-            print("Theoretical Optimal Path: N/A (Graph Disconnected)")
+        if not multi_snap:
+            try:
+                active_g = get_active_graph()
+                opt_path = nx.dijkstra_path(active_g, src_idx, dst_idx, weight='weight')
+                opt_dist_km = sum(active_g[u][v]['weight'] for u, v in zip(opt_path[:-1], opt_path[1:])) / 1000.0
+                opt_latency_ms = (opt_dist_km * 1000.0 / 299792458.0) * 1000.0
+                print(f"Theoretical Optimal Path (Min Distance): {len(opt_path)-1} hops ({opt_dist_km:.1f} km, {opt_latency_ms:.2f} ms latency)")
+                print(f"  Path: {' -> '.join([idx_to_id[n] for n in opt_path])}")
+            except Exception:
+                print("Theoretical Optimal Path: N/A (Graph Disconnected)")
         print("="*75 + "\n")
 
         while True:
@@ -660,26 +668,27 @@ class InteractiveRoutingSimulator:
                 sim_dist_km = sim_dist_m / 1000.0
                 sim_latency_ms = (sim_dist_m / 299792458.0) * 1000.0
 
-                print("\n" + "*"*75)
-                print(f"🎉 SUCCESS! Destination '{idx_to_id[dst_idx]}' reached in {hop_count} hops.")
-                print(f"    Total Path Distance:  {sim_dist_km:.1f} km ({sim_latency_ms:.2f} ms propagation delay)")
-                print(f"    Avg Inference Speed:  {avg_inf_us:.2f} μs per hop ({avg_inf_ms:.3f} ms)")
-                try:
-                    active_g = get_active_graph()
-                    opt_p = nx.dijkstra_path(active_g, src_idx, dst_idx, weight='weight')
-                    opt_len = len(opt_p) - 1
-                    opt_dist_m = sum(active_g[u][v]['weight'] for u, v in zip(opt_p[:-1], opt_p[1:]))
-                    opt_dist_km = opt_dist_m / 1000.0
-                    opt_latency_ms = (opt_dist_m / 299792458.0) * 1000.0
-                    hop_stretch = float(hop_count) / float(opt_len) if opt_len > 0 else 1.0
-                    dist_stretch = sim_dist_m / opt_dist_m if opt_dist_m > 0 else 1.0
+                if not multi_snap:
+                    print("\n" + "*"*75)
+                    print(f"🎉 SUCCESS! Destination '{idx_to_id[dst_idx]}' reached in {hop_count} hops.")
+                    print(f"    Total Path Distance:  {sim_dist_km:.1f} km ({sim_latency_ms:.2f} ms propagation delay)")
+                    print(f"    Avg Inference Speed:  {avg_inf_us:.2f} μs per hop ({avg_inf_ms:.3f} ms)")
+                    try:
+                        active_g = get_active_graph()
+                        opt_p = nx.dijkstra_path(active_g, src_idx, dst_idx, weight='weight')
+                        opt_len = len(opt_p) - 1
+                        opt_dist_m = sum(active_g[u][v]['weight'] for u, v in zip(opt_p[:-1], opt_p[1:]))
+                        opt_dist_km = opt_dist_m / 1000.0
+                        opt_latency_ms = (opt_dist_m / 299792458.0) * 1000.0
+                        hop_stretch = float(hop_count) / float(opt_len) if opt_len > 0 else 1.0
+                        dist_stretch = sim_dist_m / opt_dist_m if opt_dist_m > 0 else 1.0
 
-                    print(f"    Optimal Shortest Path:{opt_len} hops ({opt_dist_km:.1f} km, {opt_latency_ms:.2f} ms)")
-                    print(f"    Hop Count Stretch:    {hop_stretch:.3f}x ({hop_count}/{opt_len} hops)")
-                    print(f"    Path Distance Stretch:{dist_stretch:.3f}x ({sim_dist_km:.1f} km / {opt_dist_km:.1f} km)")
-                except Exception:
-                    pass
-                print("*"*75 + "\n")
+                        print(f"    Optimal Shortest Path:{opt_len} hops ({opt_dist_km:.1f} km, {opt_latency_ms:.2f} ms)")
+                        print(f"    Hop Count Stretch:    {hop_stretch:.3f}x ({hop_count}/{opt_len} hops)")
+                        print(f"    Path Distance Stretch:{dist_stretch:.3f}x ({sim_dist_km:.1f} km / {opt_dist_km:.1f} km)")
+                    except Exception:
+                        pass
+                    print("*"*75 + "\n")
 
                 if export_html:
                     try:
@@ -819,45 +828,47 @@ class InteractiveRoutingSimulator:
                 selection_type = "MATCH-ACTION TABLE ROUTE"
                 hop_inf_us = 0.0
 
-            # Print Hop Dashboard Panel
-            self._render_dashboard(
-                hop_count=hop_count,
-                ttl_remaining=ttl_remaining,
-                curr_node_id=idx_to_id[curr],
-                curr_idx=curr,
-                dst_node_id=idx_to_id[dst_idx],
-                dst_idx=dst_idx,
-                visited_history=[idx_to_id[n] for n in visited],
-                neighbors=neighbors,
-                idx_to_id=idx_to_id,
-                if_states=if_states,
-                raw_logits=raw_logits,
-                masked_logits=masked_logits,
-                probabilities=probabilities,
-                mask_reasons=mask_reasons,
-                port_selected=port_selected,
-                selection_type=selection_type,
-                max_degree=self.max_degree,
-                hop_inf_us=hop_inf_us,
-                routing_mode=current_mode,
-                sticky_model_active=sticky_model_active,
-                table_port=table_port
-            )
+            # Print Hop Dashboard Panel (suppressed when multi_snap is active)
+            if not multi_snap:
+                self._render_dashboard(
+                    hop_count=hop_count,
+                    ttl_remaining=ttl_remaining,
+                    curr_node_id=idx_to_id[curr],
+                    curr_idx=curr,
+                    dst_node_id=idx_to_id[dst_idx],
+                    dst_idx=dst_idx,
+                    visited_history=[idx_to_id[n] for n in visited],
+                    neighbors=neighbors,
+                    idx_to_id=idx_to_id,
+                    if_states=if_states,
+                    raw_logits=raw_logits,
+                    masked_logits=masked_logits,
+                    probabilities=probabilities,
+                    mask_reasons=mask_reasons,
+                    port_selected=port_selected,
+                    selection_type=selection_type,
+                    max_degree=self.max_degree,
+                    hop_inf_us=hop_inf_us,
+                    routing_mode=current_mode,
+                    sticky_model_active=sticky_model_active,
+                    table_port=table_port
+                )
 
             # Check Termination Conditions (Packet Drop, TTL Exceeded, or Loop Detected)
             if port_selected == self.max_degree or ttl_remaining <= 0 or (len(visited) > 1 and visited.count(neighbors[port_selected] if port_selected < len(neighbors) else -1) >= 2):
-                if port_selected == self.max_degree:
-                    print("\n" + "!"*75)
-                    print(f"🛑 PACKET DROPPED at Hop {hop_count} on Node '{idx_to_id[curr]}'. No viable forwarding port available.")
-                    print("!"*75 + "\n")
-                elif ttl_remaining <= 0:
-                    print("\n" + "!"*75)
-                    print(f"⏱️ TTL EXCEEDED (Max Hops {self.max_hops} reached). Packet dropped.")
-                    print("!"*75 + "\n")
-                else:
-                    print("\n" + "!"*75)
-                    print(f"🔄 ROUTING LOOP DETECTED! Next node was visited multiple times.")
-                    print("!"*75 + "\n")
+                if not multi_snap:
+                    if port_selected == self.max_degree:
+                        print("\n" + "!"*75)
+                        print(f"🛑 PACKET DROPPED at Hop {hop_count} on Node '{idx_to_id[curr]}'. No viable forwarding port available.")
+                        print("!"*75 + "\n")
+                    elif ttl_remaining <= 0:
+                        print("\n" + "!"*75)
+                        print(f"⏱️ TTL EXCEEDED (Max Hops {self.max_hops} reached). Packet dropped.")
+                        print("!"*75 + "\n")
+                    else:
+                        print("\n" + "!"*75)
+                        print(f"🔄 ROUTING LOOP DETECTED! Next node was visited multiple times.")
+                        print("!"*75 + "\n")
 
                 if export_html:
                     try:
@@ -872,7 +883,8 @@ class InteractiveRoutingSimulator:
 
             # Handle Controls / User Prompts
             if current_auto:
-                time.sleep(delay)
+                if current_delay > 0:
+                    time.sleep(current_delay)
                 user_cmd = ""
             else:
                 prompt_msg = "\n[Commands: Enter (step) | a (auto) | t (routing table) | f (fail port) | m (change mode) | v (input vector) | r (reset) | q (quit)] > "
@@ -1124,7 +1136,8 @@ if __name__ == "__main__":
     parser.add_argument("--allow-gs-relays", action=argparse.BooleanOptionalAction, default=False, help="Allow ground stations to act as intermediate relay hops (default: False)")
     parser.add_argument("--auto", action="store_true", help="Auto-play route walk to completion.")
     parser.add_argument("--delay", type=float, default=0.5, help="Delay in seconds between steps during auto-play (default: 0.5).")
-    parser.add_argument("--export-html", "--html", type=str, nargs='?', const="interactive_route.html", default=None, help="File name of the exported 3D Plotly HTML visualization of the simulated path.")
+    parser.add_argument("--visualization", "--viz", "--export-html", "--html", dest="visualization", type=str, nargs='?', const="interactive_route.html", default="interactive_route.html", help="Generate interactive 3D HTML visualization (default: 'interactive_route.html'). Pass a custom filename (e.g. --html test.html) or --no-visualization to skip.")
+    parser.add_argument("--no-visualization", "--no-viz", "--no-html", dest="visualization", action="store_const", const=None, help="Skip generating HTML visualization.")
     parser.add_argument("--multi-snap", "--all-snaps", action="store_true", help="Evaluate route and export multi-snapshot slider in HTML visualization across dataset snapshots.")
     parser.add_argument("--num-snaps", type=int, default=None, help="Number of snapshots to simulate for multi-snapshot slider (default: all available snapshots).")
     parser.add_argument("--run-idx", "--run", type=int, default=0, help="Run index to load from multi-run dataset directory (default: 0).")
@@ -1177,13 +1190,17 @@ if __name__ == "__main__":
         allow_gs_relays=args.allow_gs_relays
     )
 
+    export_html_target = args.visualization
+    if args.multi_snap and not export_html_target:
+        export_html_target = "interactive_route.html"
+
     simulator.run_interactive_session(
         snap_idx=args.snap_idx,
         src=args.src,
         dst=args.dst,
         auto_play=args.auto,
         delay=args.delay,
-        export_html=args.export_html,
+        export_html=export_html_target,
         multi_snap=args.multi_snap,
         num_snaps=args.num_snaps
     )
