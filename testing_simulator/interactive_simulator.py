@@ -866,11 +866,7 @@ def build_3d_arrowheads(positions, indices, color, name_prefix, idx_to_id):
 
 
 def export_route_html(snap_data, visited_indices, opt_indices, idx_to_id, output_path="interactive_route.html", model_name=None, dataset_name=None, snap_idx=0, failed_edges=None, routing_mode=None, model_used_nodes=None):
-    """Exports interactive Plotly 3D HTML visualization comparing simulated path vs Dijkstra optimal path with Earth texture."""
-    import plotly.graph_objects as go
-
-    print("Exporting HTML visualization...")
-
+    """Exports interactive Plotly 3D HTML visualization using the unified shared visualization engine."""
     script_dir = os.path.dirname(os.path.abspath(__file__))
     project_root = os.path.dirname(script_dir)
     default_out_dir = os.path.join(project_root, "html_visualizations")
@@ -878,290 +874,24 @@ def export_route_html(snap_data, visited_indices, opt_indices, idx_to_id, output
     if not os.path.isabs(output_path) and os.path.dirname(output_path) == "":
         output_path = os.path.join(default_out_dir, output_path)
 
-    os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
-
     try:
-        try:
-            from src.visualization import generate_earth_sphere, generate_3d_spheres, export_visualization_html
-        except ImportError:
-            from satellite_simulator.src.visualization import generate_earth_sphere, generate_3d_spheres, export_visualization_html
-        x_e, y_e, z_e, texture, colorscale = generate_earth_sphere(width=1024, height=512)
-    except Exception as e:
-        print(f"Warning: Could not load 3D Earth texture ({e}). Using default sphere.")
-        x_e, y_e, z_e, texture, colorscale = None, None, None, None, None
+        from src.visualization import export_route_html as _export_route_html
+    except ImportError:
+        from satellite_simulator.src.visualization import export_route_html as _export_route_html
 
-    node_positions = (snap_data.x[:, :3] * 7e6).numpy()
-    is_gs = (snap_data.x[:, 3] == 0.0).numpy() if snap_data.x.size(1) > 3 else np.array([idx_to_id[i].startswith("gs_") for i in range(len(snap_data.x))])
-    gs_pos = node_positions[is_gs]
-    gs_ids = [idx_to_id[i] for i in range(len(snap_data.x)) if is_gs[i]]
-
-    # Extract failed edges if present
-    id_to_idx = {nid: i for i, nid in idx_to_id.items()}
-    if failed_edges is None:
-        failed_edges = getattr(snap_data, 'failed_edges', [])
-
-    failed_idx_pairs = set()
-    if failed_edges:
-        for item in failed_edges:
-            if isinstance(item, (set, frozenset, list, tuple)) and len(item) == 2:
-                u, v = list(item)
-                u_idx = id_to_idx.get(u, u) if isinstance(u, str) else u
-                v_idx = id_to_idx.get(v, v) if isinstance(v, str) else v
-                if isinstance(u_idx, int) and isinstance(v_idx, int):
-                    failed_idx_pairs.add(frozenset({u_idx, v_idx}))
-
-    traces = []
-
-    # Earth 3D Surface with Texture
-    if x_e is not None and texture is not None:
-        traces.append(go.Surface(
-            x=x_e, y=y_e, z=z_e,
-            surfacecolor=texture,
-            colorscale=colorscale,
-            showscale=False,
-            opacity=1.0,
-            name='Earth',
-            hoverinfo='skip',
-            lighting=dict(ambient=0.6, diffuse=0.8, roughness=0.9, specular=0.2)
-        ))
-    else:
-        # Fallback colored sphere
-        u = np.linspace(0, 2 * np.pi, 50)
-        v = np.linspace(0, np.pi, 50)
-        r_earth = 6371000.0  # meters
-        x_earth = r_earth * np.outer(np.cos(u), np.sin(v))
-        y_earth = r_earth * np.outer(np.sin(u), np.sin(v))
-        z_earth = r_earth * np.outer(np.ones(np.size(u)), np.cos(v))
-        traces.append(go.Surface(
-            x=x_earth, y=y_earth, z=z_earth,
-            colorscale=[[0, '#0d1b2a'], [0.5, '#1b263b'], [1.0, '#415a77']],
-            showscale=False, hoverinfo='none', opacity=0.85
-        ))
-
-    model_node_set = set(model_used_nodes) if model_used_nodes else set()
-    std_sat_indices = [i for i in range(len(snap_data.x)) if not is_gs[i] and i not in model_node_set]
-    model_sat_indices = [i for i in range(len(snap_data.x)) if not is_gs[i] and i in model_node_set]
-
-    # Standard Satellites (Blue 3D Mesh spheres)
-    if std_sat_indices:
-        sat_pos = node_positions[std_sat_indices]
-        sat_ids = [idx_to_id[i] for i in std_sat_indices]
-        if generate_3d_spheres is not None:
-            sx, sy, sz, si, sj, sk, num_verts = generate_3d_spheres(sat_pos, radius=55000.0, is_satellite=True)
-            sat_text_repeated = []
-            sat_customdata_repeated = []
-            for txt in sat_ids:
-                sat_text_repeated.extend([f"Satellite: {txt}"] * num_verts)
-                sat_customdata_repeated.extend([[txt]] * num_verts)
-            traces.append(go.Mesh3d(
-                x=sx, y=sy, z=sz, i=si, j=sj, k=sk,
-                color='#64b5f6', opacity=0.95, flatshading=True,
-                text=sat_text_repeated, customdata=sat_customdata_repeated,
-                hoverinfo='text',
-                name='Satellites (Table Mode)'
-            ))
-
-    # Model Rerouted Satellites (Green 3D Mesh spheres, standard 55,000m radius)
-    if model_sat_indices:
-        model_sat_pos = node_positions[model_sat_indices]
-        model_sat_ids = [idx_to_id[i] for i in model_sat_indices]
-        if generate_3d_spheres is not None:
-            mx, my, mz, mi, mj, mk, num_verts = generate_3d_spheres(model_sat_pos, radius=55000.0, is_satellite=True)
-            model_text_repeated = []
-            model_customdata_repeated = []
-            for txt in model_sat_ids:
-                model_text_repeated.extend([f"Satellite (Model Forwarded): {txt}"] * num_verts)
-                model_customdata_repeated.extend([[txt]] * num_verts)
-            traces.append(go.Mesh3d(
-                x=mx, y=my, z=mz, i=mi, j=mj, k=mk,
-                color='#00ff66', opacity=0.95, flatshading=True,
-                text=model_text_repeated, customdata=model_customdata_repeated,
-                hoverinfo='text',
-                name=f'Satellites (Model Forwarded: {len(model_sat_indices)})'
-            ))
-
-    # Ground Stations (3D Mesh spheres with per-vertex customdata for instant hover detection across entire sphere)
-    if len(gs_pos) > 0:
-        if generate_3d_spheres is not None:
-            gx, gy, gz, gi, gj, gk, num_verts = generate_3d_spheres(gs_pos, radius=75000.0, is_satellite=False)
-            gs_text_repeated = []
-            gs_customdata_repeated = []
-            for txt in gs_ids:
-                gs_text_repeated.extend([f"Ground Station: {txt}"] * num_verts)
-                gs_customdata_repeated.extend([[txt]] * num_verts)
-            traces.append(go.Mesh3d(
-                x=gx, y=gy, z=gz, i=gi, j=gj, k=gk,
-                color='#ff7043', opacity=0.95, flatshading=True,
-                text=gs_text_repeated, customdata=gs_customdata_repeated,
-                hoverinfo='text',
-                name='Ground Stations'
-            ))
-
-    # Active ISL Links
-    edges = snap_data.edge_index.t().tolist()
-    edge_x, edge_y, edge_z = [], [], []
-    for u_n, v_n in edges:
-        if frozenset({u_n, v_n}) in failed_idx_pairs:
-            continue
-        p1, p2 = node_positions[u_n], node_positions[v_n]
-        edge_x.extend([p1[0], p2[0], None])
-        edge_y.extend([p1[1], p2[1], None])
-        edge_z.extend([p1[2], p2[2], None])
-
-    traces.append(go.Scatter3d(
-        x=edge_x, y=edge_y, z=edge_z,
-        mode='lines',
-        line=dict(color='rgba(135, 206, 250, 0.25)', width=1),
-        name='Active ISLs',
-        hoverinfo='none'
-    ))
-
-    # Failed / Broken ISL Links (Red lines with hover details)
-    if failed_idx_pairs:
-        failed_x, failed_y, failed_z = [], [], []
-        failed_hover_text = []
-        num_dashes = 25     # Frequency of dashes
-        for pair in failed_idx_pairs:
-            u_n, v_n = list(pair)
-            if 0 <= u_n < len(node_positions) and 0 <= v_n < len(node_positions):
-                p1, p2 = node_positions[u_n], node_positions[v_n]
-                label = f"BROKEN LINK: {idx_to_id[u_n]} <-> {idx_to_id[v_n]}"
-                for k in range(num_dashes):
-                    t0 = k / num_dashes
-                    t1 = (k + 0.55) / num_dashes
-                    sub1 = p1 + t0 * (p2 - p1)
-                    sub2 = p1 + t1 * (p2 - p1)
-                    failed_x.extend([sub1[0], sub2[0], None])
-                    failed_y.extend([sub1[1], sub2[1], None])
-                    failed_z.extend([sub1[2], sub2[2], None])
-                    failed_hover_text.extend([label, label, None])
-
-        traces.append(go.Scatter3d(
-            x=failed_x, y=failed_y, z=failed_z,
-            mode='lines',
-            line=dict(color='#ff1744', width=4),
-            name=f'Failed Links ({len(failed_idx_pairs)})',
-            hovertext=failed_hover_text,
-            hoverinfo='text'
-        ))
-
-    # Dijkstra Optimal Path (Solid Yellow Line)
-    if opt_indices and len(opt_indices) > 1:
-        opt_x = [node_positions[n][0] for n in opt_indices]
-        opt_y = [node_positions[n][1] for n in opt_indices]
-        opt_z = [node_positions[n][2] for n in opt_indices]
-        opt_dist_m = sum(np.linalg.norm(node_positions[u] - node_positions[v]) for u, v in zip(opt_indices[:-1], opt_indices[1:]))
-        opt_dist_km = opt_dist_m / 1000.0
-        opt_latency_ms = (opt_dist_m / 299792458.0) * 1000.0
-        traces.append(go.Scatter3d(
-            x=opt_x, y=opt_y, z=opt_z,
-            mode='lines+markers',
-            line=dict(color='#ffd600', width=5),
-            marker=dict(size=6, color='#ffd600'),
-            name=f'Optimal Path ({len(opt_indices)-1} hops, {opt_dist_km:.1f} km, {opt_latency_ms:.2f} ms)',
-            hovertext=[f"Opt Hop {i}: {idx_to_id[n]}" for i, n in enumerate(opt_indices)],
-            hoverinfo='text'
-        ))
-
-        # Directional Arrow Wings for Optimal Path
-        opt_arrow_trace = build_3d_arrowheads(node_positions, opt_indices, '#ffd600', 'Optimal Path', idx_to_id)
-        if opt_arrow_trace:
-            traces.append(opt_arrow_trace)
-
-    # Neural IPA Simulated Path
-    if visited_indices and len(visited_indices) > 1:
-        sim_x = [node_positions[n][0] for n in visited_indices]
-        sim_y = [node_positions[n][1] for n in visited_indices]
-        sim_z = [node_positions[n][2] for n in visited_indices]
-        sim_dist_m = sum(np.linalg.norm(node_positions[u] - node_positions[v]) for u, v in zip(visited_indices[:-1], visited_indices[1:]))
-        sim_dist_km = sim_dist_m / 1000.0
-        sim_latency_ms = (sim_dist_m / 299792458.0) * 1000.0
-        sim_label = f"Simulated Path ({routing_mode})" if routing_mode else "Neural IPA Path"
-
-        # Color node markers: Green (#00e676) for nodes where Model was used, Cyan (#00ffcc) for Table nodes
-        marker_colors = []
-        hover_notes = []
-        for i, n in enumerate(visited_indices):
-            if model_used_nodes is not None and n in model_used_nodes:
-                marker_colors.append('#00e676')  # Green for Model decision
-                hover_notes.append(f"Hop {i:02d}: {idx_to_id[n]} [FORWARDED BY MODEL]")
-            else:
-                marker_colors.append('#00ffcc')  # Cyan/Blue for Table decision
-                hover_notes.append(f"Hop {i:02d}: {idx_to_id[n]} [FORWARDED BY MATCH-ACTION TABLE]")
-
-        traces.append(go.Scatter3d(
-            x=sim_x, y=sim_y, z=sim_z,
-            mode='lines+markers',
-            line=dict(color='#00ffcc', width=7),
-            marker=dict(size=8, color=marker_colors),
-            name=f'{sim_label} ({len(visited_indices)-1} hops, {sim_dist_km:.1f} km, {sim_latency_ms:.2f} ms)',
-            hovertext=hover_notes,
-            hoverinfo='text'
-        ))
-
-        # Directional Arrow Wings for Simulated Path
-        sim_arrow_trace = build_3d_arrowheads(node_positions, visited_indices, '#00ffcc', 'Simulated Path', idx_to_id)
-        if sim_arrow_trace:
-            traces.append(sim_arrow_trace)
-
-    src_name = idx_to_id[visited_indices[0]] if visited_indices else "Source"
-    dst_name = idx_to_id[visited_indices[-1]] if visited_indices else "Destination"
-
-    fig = go.Figure(data=traces)
-    max_range = 7e6 * 1.5
-
-    dataset_subtitle = f"Dataset: <b>{dataset_name}</b> | " if dataset_name else ""
-    model_subtitle = f"Model: <b>{model_name}</b> | " if model_name else ""
-    mode_subtitle = f"Routing Mode: <b>{routing_mode}</b> | " if routing_mode else ""
-    title_text = (
-        f"IPA Neural Routing Path Visualization: {src_name} → {dst_name}<br>"
-        f"<span style='font-size: 13px; color: #cbd5e1; font-weight: normal;'>"
-        f"{dataset_subtitle}{model_subtitle}{mode_subtitle}Snapshot Index: <b>{snap_idx}</b>"
-        f"</span>"
+    return _export_route_html(
+        snap_data=snap_data,
+        visited_indices=visited_indices,
+        opt_indices=opt_indices,
+        idx_to_id=idx_to_id,
+        output_path=output_path,
+        model_name=model_name,
+        dataset_name=dataset_name,
+        snap_idx=snap_idx,
+        failed_edges=failed_edges,
+        routing_mode=routing_mode,
+        model_used_nodes=model_used_nodes
     )
-
-    fig.update_layout(
-        title=dict(
-            text=title_text,
-            x=0.5, y=0.96, font=dict(color='white', size=18), xanchor='center'
-        ),
-        paper_bgcolor='#0b0f19',
-        plot_bgcolor='#0b0f19',
-        showlegend=True,
-        legend=dict(font=dict(color='white'), bgcolor='rgba(11, 15, 25, 0.7)', x=0.02, y=0.95),
-        scene=dict(
-            xaxis=dict(showbackground=False, showgrid=False, zeroline=False, showticklabels=False, title='', range=[-max_range, max_range]),
-            yaxis=dict(showbackground=False, showgrid=False, zeroline=False, showticklabels=False, title='', range=[-max_range, max_range]),
-            zaxis=dict(showbackground=False, showgrid=False, zeroline=False, showticklabels=False, title='', range=[-max_range, max_range]),
-            camera=dict(
-                up=dict(x=0, y=0, z=1),
-                center=dict(x=0, y=0, z=0),
-                eye=dict(x=1.2, y=1.2, z=0.8)
-            )
-        ),
-        margin=dict(r=0, l=0, b=0, t=50)
-    )
-
-    # Reconstruct NetworkX Graph for interactive node hover link highlighting
-    import networkx as nx
-    topo_graph = nx.Graph()
-    for idx, pos in enumerate(node_positions):
-        nid = idx_to_id[idx]
-        is_sat_node = not is_gs[idx]
-        if is_sat_node:
-            parts = nid.split("_")
-            plane = int(parts[1]) if len(parts) >= 2 and parts[1].isdigit() else None
-            sat_idx = int(parts[2]) if len(parts) >= 3 and parts[2].isdigit() else None
-            topo_graph.add_node(nid, type="satellite", pos=pos, plane=plane, sat_idx=sat_idx)
-        else:
-            topo_graph.add_node(nid, type="ground_station", pos=pos)
-
-    for u_n, v_n in edges:
-        if frozenset({u_n, v_n}) not in failed_idx_pairs:
-            topo_graph.add_edge(idx_to_id[u_n], idx_to_id[v_n])
-
-    export_visualization_html(fig, output_path, G=topo_graph)
-    print(f"📊 Exported Textured 3D HTML Path Visualization to: '{os.path.abspath(output_path)}'")
 
 
 if __name__ == "__main__":

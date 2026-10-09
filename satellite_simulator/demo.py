@@ -117,15 +117,15 @@ def main(
     gs_1="London", gs_2="Tokyo", stations_file=None,
     duration=1800.0, step=60.0,
     min_elevation=25.0, inter_plane_strategy='closest', gsl_strategy='all_visible',
-    export_dataset=True, visualization=True, load_dataset=None
+    export_dataset=True, visualization=True, load_dataset=None,
+    viz_time=0.0
 ):
     import pandas as pd
     from src import (
         WalkerDeltaConstellation,
         GroundStation,
         SatelliteRoutingSimulator,
-        create_animated_3d_visualization,
-        export_visualization_html
+        export_route_html
     )
 
     print("=" * 60)
@@ -207,17 +207,37 @@ def main(
     # Generate a 3D HTML visualization
     if visualization:
         highlight_pair = (gs_1, gs_2)
-        print(f"\nGenerating 3D interactive visualization with timestep slider for {highlight_pair[0]} <-> {highlight_pair[1]}...")
+        print(f"\nGenerating 3D interactive visualization for {highlight_pair[0]} <-> {highlight_pair[1]}...")
         
-        fig = create_animated_3d_visualization(
-            sim_results=sim_results,
-            highlight_pair=highlight_pair,
-            title="Satellite Network Routing Simulation"
-        )
+        sorted_t = sorted(sim_results.keys())
+        t_viz = sorted_t[0] if sorted_t else 0.0
+        if viz_time is not None and sorted_t:
+            t_viz = min(sorted_t, key=lambda x: abs(x - viz_time))
+            
+        G, paths = sim_results[t_viz]
         
+        # Determine highlighted path
+        current_path = None
+        for p in paths:
+            if (p['src'] == gs_1 and p['dst'] == gs_2) or (p['src'] == gs_2 and p['dst'] == gs_1):
+                if p['path'] is not None:
+                    current_path = p['path']
+                break
+        if current_path is None:
+            connected = [p for p in paths if p['path'] is not None]
+            if connected:
+                current_path = connected[0]['path']
+                highlight_pair = (connected[0]['src'], connected[0]['dst'])
+                
         viz_path = "satellite_network_simulation.html"
-        export_visualization_html(fig, viz_path)
-        print(f"3D Animated Visualization saved as: {os.path.abspath(viz_path)}")
+        title = f"Satellite Constellation Simulation (t={t_viz:.0f}s): {highlight_pair[0]} ↔ {highlight_pair[1]}"
+        export_route_html(
+            G=G,
+            route_path=current_path,
+            output_path=viz_path,
+            title=title
+        )
+        print(f"3D Interactive Visualization saved as: {os.path.abspath(viz_path)}")
     else:
         print("\nSkipping 3D visualization generation (--no-visualization).")
         
@@ -241,6 +261,7 @@ if __name__ == "__main__":
     parser.add_argument("--max-gsl-links", type=int, default=8, help="Maximum GSL links per Ground Station for closest_k strategy (default: 8)")
     parser.add_argument("--export-dataset", action=argparse.BooleanOptionalAction, default=True, help="Export topology and routing dataset JSONL files (default: True). Use --no-export-dataset to skip.")
     parser.add_argument("--visualization", "--viz", dest="visualization", action=argparse.BooleanOptionalAction, default=True, help="Generate interactive 3D HTML visualization (default: True). Use --no-visualization to skip.")
+    parser.add_argument("--viz-time", type=float, default=0.0, help="Timestep in seconds to visualize in 3D HTML output (default: 0.0s).")
     parser.add_argument("--load-dataset", "--load-dir", dest="load_dataset", type=str, default=None, help="Path to an existing dataset directory or topology_dataset.jsonl file to load instead of generating a new simulation.")
     
     args = parser.parse_args()
@@ -260,7 +281,8 @@ if __name__ == "__main__":
         gsl_strategy=args.gsl_strategy,
         export_dataset=args.export_dataset,
         visualization=args.visualization,
-        load_dataset=args.load_dataset
+        load_dataset=args.load_dataset,
+        viz_time=args.viz_time
     )
 
 
