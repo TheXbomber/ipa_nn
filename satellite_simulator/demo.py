@@ -225,7 +225,8 @@ def main(
             sim_results=sim_results,
             highlight_pair=highlight_pair,
             output_path=viz_path,
-            title=title
+            title=title,
+            show_progress=True
         )
         print(f"3D Animated Visualization saved as: {os.path.abspath(viz_path)}")
     else:

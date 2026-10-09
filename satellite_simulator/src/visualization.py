@@ -1712,7 +1712,8 @@ def export_route_html(
     highlight_pair: tuple[str, str] = None,
     frames: list[dict] = None,
     hop_decisions: dict = None,
-    loop_info: dict = None
+    loop_info: dict = None,
+    show_progress: bool = True
 ):
     """
     Exports interactive Plotly 3D HTML visualization comparing simulated / active path
@@ -2056,9 +2057,16 @@ def export_route_html(
         showlegend=has_model_sats
     ))
 
-    # Dynamic Traces: Exactly 8 traces per frame
+    # Dynamic Traces: Exactly 10 traces per frame
+    frame_iter = frames_list
+    if show_progress and len(frames_list) > 1:
+        try:
+            from tqdm import tqdm
+            frame_iter = tqdm(frames_list, desc="Generating 3D Visualization", unit="frame")
+        except ImportError:
+            frame_iter = frames_list
 
-    for k, f in enumerate(frames_list):
+    for k, f in enumerate(frame_iter):
         is_cur = (k == active_idx)
         pos = f['node_positions']
         f_idx_to_id = f['idx_to_id']
