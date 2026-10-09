@@ -1116,6 +1116,22 @@ def inject_hover_highlight_script(html_content: str, G: nx.Graph = None, frames:
                         f_inf[str(nid_str)]['hop_decision'] = dec
                     else:
                         f_inf[str(nid_str)] = {'type': 'Satellite', 'hop_decision': dec}
+            f_loop = f.get('loop_info') if isinstance(f, dict) else None
+            if f_loop:
+                det_nid = str(f_loop.get('detected_at_id', ''))
+                tgt_nid = str(f_loop.get('target_id', ''))
+                if det_nid:
+                    if det_nid in f_inf:
+                        f_inf[det_nid]['loop_info'] = f_loop
+                        f_inf[det_nid]['is_loop_detector'] = True
+                    else:
+                        f_inf[det_nid] = {'type': 'Satellite', 'loop_info': f_loop, 'is_loop_detector': True}
+                if tgt_nid:
+                    if tgt_nid in f_inf:
+                        f_inf[tgt_nid]['loop_info'] = f_loop
+                        f_inf[tgt_nid]['is_loop_target'] = True
+                    else:
+                        f_inf[tgt_nid] = {'type': 'Satellite', 'loop_info': f_loop, 'is_loop_target': True}
             frames_adjacency.append(f_adj)
             frames_info.append(f_inf)
         node_adjacency = frames_adjacency[0]
@@ -1155,7 +1171,7 @@ def inject_hover_highlight_script(html_content: str, G: nx.Graph = None, frames:
                 if (gd.layout && gd.layout.sliders && gd.layout.sliders.length > 0 && typeof gd.layout.sliders[0].active === 'number') {
                     return gd.layout.sliders[0].active;
                 }
-                var K_dynamic = 8;
+                var K_dynamic = 10;
                 var num_static = 5;
                 for (var j = 0; j < window.FRAMES_ADJACENCY.length; j++) {
                     var trIdx = num_static + j * K_dynamic;
@@ -1236,8 +1252,30 @@ def inject_hover_highlight_script(html_content: str, G: nx.Graph = None, frames:
                 var typeIcon = (info.type === 'Satellite') ? '🛰️' : '📡';
                 var planeStr = (info.plane !== null && info.plane !== undefined) ? (" | Plane " + info.plane + " #" + info.sat_idx) : "";
                 var statusBadge = isClicked ? "<span style='background:rgba(255,0,255,0.25); color:#ff77ff; border:1px solid #ff00ff; border-radius:4px; padding:1px 6px; font-size:11px; margin-left:8px;'>SELECTED</span>" : "";
+                if (info.is_loop_detector) {
+                    statusBadge += "<span style='background:rgba(239,68,68,0.25); color:#ff1744; border:1px solid #ef4444; border-radius:4px; padding:1px 6px; font-size:11px; margin-left:6px; font-weight:bold;'>LOOP DETECTED</span>";
+                } else if (info.is_loop_target) {
+                    statusBadge += "<span style='background:rgba(239,68,68,0.25); color:#ff5252; border:1px solid #ef4444; border-radius:4px; padding:1px 6px; font-size:11px; margin-left:6px; font-weight:bold;'>LOOP TARGET</span>";
+                }
                 var closeBtn = isClicked ? "<button id='hud-close-btn' title='Close highlight' style='position:absolute; top:10px; right:10px; background:rgba(255,255,255,0.08); border:1px solid rgba(255,255,255,0.2); border-radius:5px; color:#cbd5e1; font-size:15px; font-weight:bold; line-height:1; width:22px; height:22px; cursor:pointer; display:flex; align-items:center; justify-content:center; transition:all 0.15s ease;' onmouseover='this.style.color=\"#ffffff\";this.style.background=\"rgba(239,68,68,0.5)\";this.style.borderColor=\"#ef4444\";' onmouseout='this.style.color=\"#cbd5e1\";this.style.background=\"rgba(255,255,255,0.08)\";this.style.borderColor=\"rgba(255,255,255,0.2)\";'>&times;</button>" : "";
                 var titlePad = isClicked ? "padding-right:26px;" : "";
+
+                var loopBanner = "";
+                if (info.loop_info) {
+                    var l = info.loop_info;
+                    var priorText = (l.prior_hops && l.prior_hops.length > 0) ? ("prior: " + l.prior_hops.map(function(h){ return "H" + h; }).join(", ")) : "re-visited";
+                    if (info.is_loop_detector) {
+                        loopBanner = "<div style='background:rgba(239,68,68,0.22); border:1.5px solid #ef4444; border-radius:6px; padding:8px 12px; margin-bottom:10px; color:#fee2e2; font-size:12px; line-height:1.45;'>" +
+                            "<div style='color:#ff1744; font-weight:bold; font-size:12.5px; margin-bottom:3px;'>⚠️ ROUTING LOOP DETECTED HERE</div>" +
+                            "<div>Forwarded packet to <b style='color:#fca5a5;'>" + (l.target_id || ("node_" + l.target_idx)) + "</b> (Hop " + l.hop_count + "), but this node was already visited at <b>" + priorText + "</b>. Forwarding aborted to prevent endless cycling.</div>" +
+                            "</div>";
+                    } else if (info.is_loop_target) {
+                        loopBanner = "<div style='background:rgba(239,68,68,0.22); border:1.5px solid #ef4444; border-radius:6px; padding:8px 12px; margin-bottom:10px; color:#fee2e2; font-size:12px; line-height:1.45;'>" +
+                            "<div style='color:#ff1744; font-weight:bold; font-size:12.5px; margin-bottom:3px;'>🔄 RE-VISITED NODE (LOOP TARGET)</div>" +
+                            "<div>Incoming loop edge from <b style='color:#fca5a5;'>" + (l.detected_at_id || ("node_" + l.detected_at_idx)) + "</b> at Hop " + l.hop_count + ". This node was previously visited at <b>" + priorText + "</b>.</div>" +
+                            "</div>";
+                    }
+                }
 
                 var decHtml = "";
                 var hasHopDecision = false;
@@ -1277,11 +1315,16 @@ def inject_hover_highlight_script(html_content: str, G: nx.Graph = None, frames:
                                 for (var pI = 0; pI < dec.ports.length; pI++) {
                                     var pt = dec.ports[pI];
                                     var isSel = pt.is_selected;
-                                    var rowBg = isSel ? "background:rgba(56,189,248,0.18); border-left:3px solid #38bdf8;" : "border-bottom:1px solid rgba(255,255,255,0.03);";
+                                    var isLoopTrigger = Boolean(info.is_loop_detector && isSel && (dIdx === decList.length - 1));
+                                    var rowBg = isLoopTrigger ? "background:rgba(239,68,68,0.28); border-left:3px solid #ff1744;" : (isSel ? "background:rgba(56,189,248,0.18); border-left:3px solid #38bdf8;" : "border-bottom:1px solid rgba(255,255,255,0.03);");
                                     var linkColor = (pt.status === 'UP') ? "#4ade80" : ((pt.status === 'DOWN') ? "#f87171" : "#64748b");
                                     var linkText = (pt.status === 'UP') ? "UP" : ((pt.status === 'DOWN') ? "DOWN" : "-");
-                                    var nbrColor = isSel ? "#38bdf8; font-weight:bold" : "#cbd5e1";
-                                    var actColor = isSel ? "#38bdf8; font-weight:bold" : (pt.is_table ? "#60a5fa" : ((pt.status === 'DOWN') ? "#f87171" : "#94a3b8"));
+                                    var nbrColor = isLoopTrigger ? "#fca5a5; font-weight:bold" : (isSel ? "#38bdf8; font-weight:bold" : "#cbd5e1");
+                                    var actColor = isLoopTrigger ? "#ff1744; font-weight:bold" : (isSel ? "#38bdf8; font-weight:bold" : (pt.is_table ? "#60a5fa" : ((pt.status === 'DOWN') ? "#f87171" : "#94a3b8")));
+                                    var actText = pt.action;
+                                    if (isLoopTrigger) {
+                                        actText += " <span style='background:#ef4444; color:#ffffff; border-radius:3px; padding:1px 4px; font-size:9.5px; font-weight:bold; margin-left:3px;'>LOOP TRIGGER</span>";
+                                    }
 
                                     decHtml += "<tr style='" + rowBg + "'>";
                                     decHtml += "<td style='padding:2px 5px; color:#e2e8f0; font-family:monospace;'>Port " + pt.port + "</td>";
@@ -1289,7 +1332,7 @@ def inject_hover_highlight_script(html_content: str, G: nx.Graph = None, frames:
                                     decHtml += "<td style='padding:2px 5px; text-align:center; color:" + linkColor + "; font-weight:bold; font-size:10px;'>" + linkText + "</td>";
                                     decHtml += "<td style='padding:2px 5px; text-align:right; color:#94a3b8; font-family:monospace;'>" + pt.raw_logit + "</td>";
                                     decHtml += "<td style='padding:2px 5px; text-align:right; color:" + (isSel ? "#4ade80; font-weight:bold" : "#e2e8f0") + "; font-family:monospace;'>" + pt.prob + "</td>";
-                                    decHtml += "<td style='padding:2px 5px; color:" + actColor + "; font-size:10px;'>" + pt.action + "</td>";
+                                    decHtml += "<td style='padding:2px 5px; color:" + actColor + "; font-size:10px;'>" + actText + "</td>";
                                     decHtml += "</tr>";
                                 }
                                 decHtml += "</tbody></table>";
@@ -1299,7 +1342,7 @@ def inject_hover_highlight_script(html_content: str, G: nx.Graph = None, frames:
                     }
                 }
 
-                if (hasHopDecision) {
+                if (hasHopDecision || info.loop_info) {
                     hud.style.minWidth = "420px";
                     hud.style.maxWidth = "540px";
                     hud.style.maxHeight = "85vh";
@@ -1315,6 +1358,7 @@ def inject_hover_highlight_script(html_content: str, G: nx.Graph = None, frames:
                 hud.style.pointerEvents = isClicked ? "auto" : "none";
                 hud.innerHTML = closeBtn +
                                 "<div style='color:#38bdf8; font-weight:bold; font-size:14px; border-bottom:1px solid rgba(255,255,255,0.12); padding-bottom:5px; margin-bottom:6px; " + titlePad + "'>" + typeIcon + " " + nodeId + statusBadge + "</div>" +
+                                loopBanner +
                                 "<div><span style='color:#94a3b8;'>Type:</span> <span style='color:#facc15; font-weight:bold;'>" + (info.type || 'Node') + planeStr + "</span></div>" +
                                 "<div><span style='color:#94a3b8;'>Position:</span> <span style='color:#e2e8f0;'>" + (info.lat_lon || 'N/A') + "</span></div>" +
                                 "<div><span style='color:#94a3b8;'>Connected Links:</span> <span style='color:#4ade80; font-weight:bold;'>" + links.length + " links</span></div>" +
@@ -1568,7 +1612,7 @@ def build_3d_arrowheads(positions, indices, color='#00ffcc', name_prefix='Active
     )
 
 
-def format_path_metrics_desc(node_positions, visited_indices, opt_indices=None, is_delivered=None):
+def format_path_metrics_desc(node_positions, visited_indices, opt_indices=None, is_delivered=None, loop_info=None):
     """
     Computes hops, length (km), and latency (ms) for active and optimal paths,
     as well as distance stretch and hop stretch. Returns a formatted HTML string.
@@ -1588,6 +1632,21 @@ def format_path_metrics_desc(node_positions, visited_indices, opt_indices=None, 
             p_v = node_positions[v]
             d += float(np.linalg.norm(p_u - p_v))
         return d
+
+    if loop_info:
+        det_name = loop_info.get('detected_at_id', f"node_{loop_info.get('detected_at_idx')}")
+        tgt_name = loop_info.get('target_id', f"node_{loop_info.get('target_idx')}")
+        h_count = loop_info.get('hop_count', (len(visited_indices) - 1) if has_vis else '')
+        prior = loop_info.get('prior_hops', [])
+        prior_str = f" (prior: {', '.join(f'H{p}' for p in prior)})" if prior else ""
+        loop_str = f"<b style='color:#ff1744;'>🔄 Loop at Hop {h_count}: {det_name} → {tgt_name}{prior_str}</b>"
+        if has_opt:
+            opt_hops = len(opt_indices) - 1
+            opt_dist_m = _get_path_dist_m(opt_indices)
+            opt_dist_km = opt_dist_m / 1000.0
+            opt_lat_ms = (opt_dist_m / 299792458.0) * 1000.0
+            return f"{loop_str} | Opt: <b>{opt_hops} hops ({opt_dist_km:.1f} km, {opt_lat_ms:.2f} ms)</b>"
+        return loop_str
 
     if not has_vis:
         if has_opt:
@@ -1652,7 +1711,8 @@ def export_route_html(
     sim_results: dict[float, tuple[nx.Graph, list[dict]]] = None,
     highlight_pair: tuple[str, str] = None,
     frames: list[dict] = None,
-    hop_decisions: dict = None
+    hop_decisions: dict = None,
+    loop_info: dict = None
 ):
     """
     Exports interactive Plotly 3D HTML visualization comparing simulated / active path
@@ -1796,7 +1856,7 @@ def export_route_html(
             
             p_desc = f.get('desc', "")
             if not p_desc:
-                p_desc = format_path_metrics_desc(node_positions, vis, opt_p)
+                p_desc = format_path_metrics_desc(node_positions, vis, opt_p, loop_info=f.get('loop_info'))
 
             frames_list.append({
                 'node_positions': node_positions,
@@ -1812,7 +1872,8 @@ def export_route_html(
                 'desc': p_desc,
                 'slider_prefix': "Snapshot: ",
                 'snap_idx': s_idx,
-                'hop_decisions': f.get('hop_decisions', {})
+                'hop_decisions': f.get('hop_decisions', {}),
+                'loop_info': f.get('loop_info')
             })
     else:
         # Single snapshot
@@ -1879,7 +1940,7 @@ def export_route_html(
             mode_sub = f"Routing Mode: <b>{routing_mode}</b> | " if routing_mode else ""
             base_title = f"Satellite Network Route Visualization: {src_name} → {dst_name}<br><span style='font-size: 13px; color: #cbd5e1; font-weight: normal;'>{dataset_sub}{model_sub}{mode_sub}Snapshot Index: <b>{snap_idx}</b></span>"
 
-        p_desc = format_path_metrics_desc(node_positions, vis, opt_i)
+        p_desc = format_path_metrics_desc(node_positions, vis, opt_i, loop_info=loop_info)
 
         frames_list.append({
             'node_positions': node_positions,
@@ -1894,7 +1955,8 @@ def export_route_html(
             'label': f"Snapshot {snap_idx}",
             'desc': p_desc,
             'slider_prefix': "Snapshot: ",
-            'hop_decisions': hop_decisions or {}
+            'hop_decisions': hop_decisions or {},
+            'loop_info': loop_info
         })
 
     traces = []
@@ -2194,6 +2256,50 @@ def export_route_html(
         else:
             traces.append(go.Mesh3d(x=[], y=[], z=[], i=[], j=[], k=[], visible=is_cur, showlegend=False))
 
+        # D9. Routing Loop Closing Edge & Markers (Red line + diamond markers)
+        f_loop = f.get('loop_info')
+        if f_loop:
+            det_idx = f_loop['detected_at_idx']
+            tgt_idx = f_loop['target_idx']
+            det_id = f_loop.get('detected_at_id', f_idx_to_id.get(det_idx, f"node_{det_idx}"))
+            tgt_id = f_loop.get('target_id', f_idx_to_id.get(tgt_idx, f"node_{tgt_idx}"))
+            h_count = f_loop.get('hop_count', '')
+            prior = f_loop.get('prior_hops', [])
+            prior_str = f"prior: {', '.join(f'H{p}' for p in prior)}" if prior else "prior visit"
+
+            lx = [pos[det_idx][0], pos[tgt_idx][0]]
+            ly = [pos[det_idx][1], pos[tgt_idx][1]]
+            lz = [pos[det_idx][2], pos[tgt_idx][2]]
+            l_notes = [
+                f"🔄 LOOP DETECTOR: {det_id} (Hop {h_count})",
+                f"🔄 LOOP TARGET: {tgt_id} (Re-visited! {prior_str})"
+            ]
+            traces.append(go.Scatter3d(
+                x=lx, y=ly, z=lz,
+                mode='lines+markers',
+                line=dict(color='#ff1744', width=8),
+                marker=dict(size=12, color=['#ff1744', '#ff5252'], symbol='diamond', line=dict(color='#ffffff', width=2)),
+                name='Routing Loop',
+                legendgroup='routing_loop',
+                showlegend=(k == active_idx),
+                hovertext=l_notes,
+                hoverinfo='text',
+                visible=is_cur
+            ))
+
+            # D10. Routing Loop Direction Arrowhead
+            loop_arrow = build_3d_arrowheads(pos, [det_idx, tgt_idx], '#ff1744', 'Routing Loop', f_idx_to_id)
+            if loop_arrow:
+                loop_arrow.visible = is_cur
+                loop_arrow.showlegend = False
+                loop_arrow.legendgroup = 'routing_loop'
+                traces.append(loop_arrow)
+            else:
+                traces.append(go.Mesh3d(x=[], y=[], z=[], i=[], j=[], k=[], visible=is_cur, showlegend=False))
+        else:
+            traces.append(go.Scatter3d(x=[], y=[], z=[], mode='lines+markers', name='Routing Loop', legendgroup='routing_loop', showlegend=False, visible=is_cur))
+            traces.append(go.Mesh3d(x=[], y=[], z=[], i=[], j=[], k=[], visible=is_cur, showlegend=False))
+
     # Final Trace: Hovered Links trace (Hot magenta beam, drawn last to always render on top of paths and arrowheads)
     traces.append(go.Scatter3d(
         x=[None],
@@ -2214,7 +2320,7 @@ def export_route_html(
     sliders_layout = []
     if num_frames > 1:
         sliders_steps = []
-        K_dynamic = 8
+        K_dynamic = 10
         num_static = 5
         total_dynamic = num_frames * K_dynamic
 
@@ -2233,7 +2339,7 @@ def export_route_html(
             # 3: Satellites Circle Marker (f_has_sats)
             # 4: Model Satellites Circle Marker (f_has_model)
             # Dynamic traces showlegend:
-            # 8 per frame (all False except current frame's active links, failed links, opt path, active route)
+            # 10 per frame
             # Plus 1 final entry for Hovered Links (False)
             showlegend_mask = [False, False, has_gs, f_has_sats, f_has_model] + [False] * total_dynamic + [False]
             base_idx = num_static + j * K_dynamic
@@ -2245,6 +2351,8 @@ def export_route_html(
             showlegend_mask[base_idx + 5] = False  # Optimal Arrows
             showlegend_mask[base_idx + 6] = bool(f['visited_indices'] and len(f['visited_indices']) > 1)  # Active Route
             showlegend_mask[base_idx + 7] = False  # Active Arrows
+            showlegend_mask[base_idx + 8] = bool(f.get('loop_info'))  # Routing Loop
+            showlegend_mask[base_idx + 9] = False  # Routing Loop Arrows
 
             step_title = (
                 f"<b>{base_title}</b><br>"

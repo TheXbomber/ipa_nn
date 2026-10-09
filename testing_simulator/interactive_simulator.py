@@ -341,7 +341,7 @@ class InteractiveRoutingSimulator:
         inp_tensor = torch.tensor(feat_vector_list, dtype=torch.float32).unsqueeze(0)
         return inp_tensor, feat_vector_list, ingress_port
 
-    def _format_desc(self, snap_data, visited, opt_path, dst_idx):
+    def _format_desc(self, snap_data, visited, opt_path, dst_idx, loop_info=None):
         try:
             from src.visualization import format_path_metrics_desc
         except ImportError:
@@ -349,7 +349,7 @@ class InteractiveRoutingSimulator:
         coords_m = snap_data.x[:, :3] * 7e6
         node_pos_np = coords_m.cpu().numpy() if hasattr(coords_m, 'cpu') else np.array(coords_m)
         is_deliv = (len(visited) > 1 and visited[-1] == dst_idx)
-        return format_path_metrics_desc(node_pos_np, visited, opt_path, is_delivered=is_deliv)
+        return format_path_metrics_desc(node_pos_np, visited, opt_path, is_delivered=is_deliv, loop_info=loop_info)
 
     def simulate_path_for_snapshot(self, snap_idx, src, dst, routing_mode=None):
         """Simulates autonomous hop-by-hop packet walk on a snapshot without interactive prompts."""
@@ -403,6 +403,7 @@ class InteractiveRoutingSimulator:
         sticky_model_active = False
         hop_count = 0
         hop_decisions = {}
+        loop_info = None
 
         while len(visited) <= self.max_hops and curr != dst_idx:
             raw_nbrs = list(full_topo_graph.neighbors(curr))
@@ -532,6 +533,15 @@ class InteractiveRoutingSimulator:
                 break
             next_node = neighbors[port_selected]
             if visited.count(next_node) >= 2:
+                loop_info = {
+                    'detected_at_idx': int(curr),
+                    'detected_at_id': str(idx_to_id[curr]),
+                    'target_idx': int(next_node),
+                    'target_id': str(idx_to_id[next_node]),
+                    'prior_hops': [int(i) for i, n in enumerate(visited) if n == next_node],
+                    'hop_count': int(hop_count),
+                    'port_selected': int(port_selected)
+                }
                 break
             
             ingress_node = curr
@@ -545,7 +555,7 @@ class InteractiveRoutingSimulator:
         except Exception:
             opt_path = []
 
-        desc = self._format_desc(snap_data, visited, opt_path, dst_idx)
+        desc = self._format_desc(snap_data, visited, opt_path, dst_idx, loop_info=loop_info)
 
         return {
             'snap_data': snap_data,
@@ -557,7 +567,8 @@ class InteractiveRoutingSimulator:
             'model_used_nodes': model_used_nodes,
             'label': f"Snapshot {snap_idx}",
             'desc': desc,
-            'hop_decisions': hop_decisions
+            'hop_decisions': hop_decisions,
+            'loop_info': loop_info
         }
 
     def _build_hop_decision(self, hop_count, curr_node_id, dst_node_id, routing_mode,
@@ -649,7 +660,7 @@ class InteractiveRoutingSimulator:
             'ports': ports_info
         }
 
-    def _export_session_html(self, snap_data, visited, opt_p, idx_to_id, export_html, snap_idx, failed_set, current_mode, model_used_nodes, multi_snap=False, num_snaps=None, src_idx=None, dst_idx=None, hop_decisions=None):
+    def _export_session_html(self, snap_data, visited, opt_p, idx_to_id, export_html, snap_idx, failed_set, current_mode, model_used_nodes, multi_snap=False, num_snaps=None, src_idx=None, dst_idx=None, hop_decisions=None, loop_info=None):
         if not export_html:
             return
         if multi_snap and len(self.dataset) > 1:
@@ -667,7 +678,7 @@ class InteractiveRoutingSimulator:
             for s_i in snap_iter:
                 if s_i == snap_idx:
                     # Exactly match interactive session for this snapshot (including any user-injected failures)
-                    desc = self._format_desc(snap_data, visited, opt_p, dst_idx)
+                    desc = self._format_desc(snap_data, visited, opt_p, dst_idx, loop_info=loop_info)
 
                     frames.append({
                         'snap_data': snap_data,
@@ -679,14 +690,15 @@ class InteractiveRoutingSimulator:
                         'model_used_nodes': model_used_nodes,
                         'label': f"Snapshot {snap_idx}",
                         'desc': desc,
-                        'hop_decisions': hop_decisions or {}
+                        'hop_decisions': hop_decisions or {},
+                        'loop_info': loop_info
                     })
                 else:
                     f = self.simulate_path_for_snapshot(s_i, src_name, dst_name, routing_mode=current_mode)
                     frames.append(f)
             export_route_html(frames=frames, output_path=export_html, model_name=self.model_name, dataset_name=self.dataset_name, snap_idx=snap_idx, routing_mode=current_mode)
         else:
-            export_route_html(snap_data, visited, opt_p, idx_to_id, export_html, model_name=self.model_name, dataset_name=self.dataset_name, snap_idx=snap_idx, failed_edges=failed_set, routing_mode=current_mode, model_used_nodes=model_used_nodes, hop_decisions=hop_decisions)
+            export_route_html(snap_data, visited, opt_p, idx_to_id, export_html, model_name=self.model_name, dataset_name=self.dataset_name, snap_idx=snap_idx, failed_edges=failed_set, routing_mode=current_mode, model_used_nodes=model_used_nodes, hop_decisions=hop_decisions, loop_info=loop_info)
 
     def run_interactive_session(self, snap_idx=0, src=None, dst=None, auto_play=False, delay=0.5, export_html=None, multi_snap=False, num_snaps=None):
         """Runs the interactive hop-by-hop simulator loop for a selected route."""
@@ -770,6 +782,7 @@ class InteractiveRoutingSimulator:
         ttl_remaining = self.max_hops
         hop_count = 0
         hop_decisions = {}
+        loop_info = None
         current_auto = True if multi_snap else auto_play
         current_delay = 0.0 if multi_snap else delay
         total_inf_time_us = 0.0
@@ -834,7 +847,7 @@ class InteractiveRoutingSimulator:
                         opt_p = nx.dijkstra_path(active_g, src_idx, dst_idx, weight='weight')
                     except Exception:
                         opt_p = []
-                    self._export_session_html(snap_data, visited, opt_p, idx_to_id, export_html, snap_idx, failed_set, current_mode, model_used_nodes, multi_snap=multi_snap, num_snaps=num_snaps, src_idx=src_idx, dst_idx=dst_idx, hop_decisions=hop_decisions)
+                    self._export_session_html(snap_data, visited, opt_p, idx_to_id, export_html, snap_idx, failed_set, current_mode, model_used_nodes, multi_snap=multi_snap, num_snaps=num_snaps, src_idx=src_idx, dst_idx=dst_idx, hop_decisions=hop_decisions, loop_info=None)
                 break
 
             # Determine Neighbors from full topology
@@ -1015,7 +1028,21 @@ class InteractiveRoutingSimulator:
                 )
 
             # Check Termination Conditions (Packet Drop, TTL Exceeded, or Loop Detected)
-            if port_selected == self.max_degree or ttl_remaining <= 0 or (len(visited) > 1 and visited.count(neighbors[port_selected] if port_selected < len(neighbors) else -1) >= 2):
+            is_loop = False
+            if port_selected < len(neighbors) and visited.count(neighbors[port_selected]) >= 2:
+                is_loop = True
+                target_node = neighbors[port_selected]
+                loop_info = {
+                    'detected_at_idx': int(curr),
+                    'detected_at_id': str(idx_to_id[curr]),
+                    'target_idx': int(target_node),
+                    'target_id': str(idx_to_id[target_node]),
+                    'prior_hops': [int(i) for i, n in enumerate(visited) if n == target_node],
+                    'hop_count': int(hop_count),
+                    'port_selected': int(port_selected)
+                }
+
+            if port_selected == self.max_degree or ttl_remaining <= 0 or is_loop:
                 if not multi_snap:
                     if port_selected == self.max_degree:
                         print("\n" + "!"*75)
@@ -1036,7 +1063,7 @@ class InteractiveRoutingSimulator:
                         opt_p = nx.dijkstra_path(active_g, src_idx, dst_idx, weight='weight')
                     except Exception:
                         opt_p = []
-                    self._export_session_html(snap_data, visited, opt_p, idx_to_id, export_html, snap_idx, failed_set, current_mode, model_used_nodes, multi_snap=multi_snap, num_snaps=num_snaps, src_idx=src_idx, dst_idx=dst_idx, hop_decisions=hop_decisions)
+                    self._export_session_html(snap_data, visited, opt_p, idx_to_id, export_html, snap_idx, failed_set, current_mode, model_used_nodes, multi_snap=multi_snap, num_snaps=num_snaps, src_idx=src_idx, dst_idx=dst_idx, hop_decisions=hop_decisions, loop_info=loop_info)
                 break
 
             next_node = neighbors[port_selected]
@@ -1058,7 +1085,7 @@ class InteractiveRoutingSimulator:
                         opt_p = nx.dijkstra_path(active_g, src_idx, dst_idx, weight='weight')
                     except Exception:
                         opt_p = []
-                    self._export_session_html(snap_data, visited, opt_p, idx_to_id, export_html, snap_idx, failed_set, current_mode, model_used_nodes, multi_snap=multi_snap, num_snaps=num_snaps, src_idx=src_idx, dst_idx=dst_idx, hop_decisions=hop_decisions)
+                    self._export_session_html(snap_data, visited, opt_p, idx_to_id, export_html, snap_idx, failed_set, current_mode, model_used_nodes, multi_snap=multi_snap, num_snaps=num_snaps, src_idx=src_idx, dst_idx=dst_idx, hop_decisions=hop_decisions, loop_info=loop_info)
                 break
             elif user_cmd == 'a' or user_cmd == 'auto':
                 current_auto = True
@@ -1096,6 +1123,7 @@ class InteractiveRoutingSimulator:
                 ttl_remaining = self.max_hops
                 hop_count = 0
                 hop_decisions = {}
+                loop_info = None
                 current_auto = False
                 sticky_model_active = False
                 print(f"\nReset packet walk to source '{idx_to_id[src_idx]}'.")
