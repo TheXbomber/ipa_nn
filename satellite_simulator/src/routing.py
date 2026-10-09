@@ -96,25 +96,6 @@ class RoutingSolver:
                 
         return results
 
-    def solve_local_reroute(self, G: nx.Graph, failed_edges: set, source: str, target: str, max_ttl: int = 100) -> list:
-        """
-        Implements the LOCAL rerouting reference algorithm from the IPA paper.
-        A packet traverses the network hop-by-hop. At each node, if a failure is encountered
-        on the ideal shortest path, the node recomputes the shortest path on the reduced graph
-        (excluding links known to be failed locally or encountered so far).
-        
-        Args:
-            G: Full baseline network topology (NetworkX Graph).
-            failed_edges: Set of frozenset({u, v}) or tuple(u, v) edges that are failed in the network.
-            source: Node ID of the source.
-            target: Node ID of the target.
-            max_ttl: Maximum time to live (max hops).
-            
-        Returns:
-            List of hop records: dict with keys ('curr_node', 'dst_node', 'ingress_port', 'ttl_remaining', 'local_interface_states', 'next_hop', 'action')
-        """
-        return hops_records
-
     def _get_path(self, G_reduced: nx.Graph, source: str, target: str, cache: dict = None) -> list[str]:
         """
         Computes or retrieves shortest path from source to target on G_reduced.

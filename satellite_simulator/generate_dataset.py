@@ -325,6 +325,41 @@ def main():
     except ImportError:
         TQDM_AVAILABLE = False
     
+    # Auto-resolve ground stations file if not specified
+    if args.stations_file is None:
+        possible_paths = [
+            "ground_stations.json",
+            os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "ground_stations.json"),
+            os.path.join(os.path.dirname(os.path.abspath(__file__)), "ground_stations.json")
+        ]
+        for p in possible_paths:
+            if os.path.exists(p):
+                if args.target_destination:
+                    try:
+                        with open(p, "r") as f_check:
+                            gs_data = json.load(f_check)
+                        if any(str(item.get("id", "")).lower() == str(args.target_destination).lower() for item in gs_data):
+                            args.stations_file = os.path.abspath(p)
+                            break
+                    except Exception:
+                        pass
+                else:
+                    args.stations_file = os.path.abspath(p)
+                    break
+
+    # Pre-flight check: verify target_destination exists
+    if args.target_destination:
+        _, _, _, _, _, sample_gs = get_run_config(1, args)
+        gs_ids = [gs.station_id for gs in sample_gs]
+        target_str = str(args.target_destination).strip().lower()
+        found = any(gs.lower() == target_str or target_str in gs.lower() for gs in gs_ids)
+        if not found:
+            raise ValueError(
+                f"Target destination '{args.target_destination}' was not found in ground stations!\n"
+                f"Available ground stations: {gs_ids}\n"
+                f"Please provide the path to ground stations via --stations <path/to/ground_stations.json>."
+            )
+
     os.makedirs(args.dir, exist_ok=True)
     
     timesteps = list(np.arange(0.0, args.duration, args.step))
@@ -364,7 +399,8 @@ def main():
     pbar = tqdm(total=len(task_list), desc="Generating Timestep Snapshots", unit="task") if TQDM_AVAILABLE else None
 
     if num_workers > 1:
-        with ProcessPoolExecutor(max_workers=num_workers) as executor:
+        executor = ProcessPoolExecutor(max_workers=num_workers)
+        try:
             futures = [executor.submit(process_timestep_task, task) for task in task_list]
             for future in as_completed(futures):
                 run_idx, t_idx, top_str, rout_str = future.result()
@@ -378,6 +414,20 @@ def main():
                 if len(run_records[run_idx]) == num_timesteps and run_idx not in saved_runs:
                     save_run_dataset(run_idx, timesteps, run_records[run_idx], args.dir, pbar=pbar)
                     saved_runs.add(run_idx)
+        except KeyboardInterrupt:
+            if pbar is not None:
+                pbar.close()
+            print("\n[!] Simulation interrupted by user. Terminating worker processes...", flush=True)
+            import signal
+            for pid in list(getattr(executor, '_processes', {}).keys()):
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except Exception:
+                    pass
+            executor.shutdown(wait=False, cancel_futures=True)
+            sys.exit(130)
+        finally:
+            executor.shutdown(wait=False, cancel_futures=True)
     else:
         for task in task_list:
             run_idx, t_idx, top_str, rout_str = process_timestep_task(task)
