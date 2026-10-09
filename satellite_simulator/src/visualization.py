@@ -575,10 +575,20 @@ def create_animated_3d_visualization(sim_results: dict[float, tuple[nx.Graph, li
             text=gs_text_repeated, customdata=gs_customdata_repeated,
             hoverinfo='text',
             name='Ground Stations',
-            showlegend=True
+            legendgroup='ground_stations',
+            showlegend=False
         ))
     
-    # Add static dummy traces for Legend (Static Traces indices 2-8)
+    # Add static dummy traces for Legend (Static Traces indices 2-9)
+    fig.add_trace(go.Scatter3d(
+        x=[None], y=[None], z=[None],
+        mode='markers',
+        marker=dict(size=8, color='#ff7043', symbol='circle'),
+        name='Ground Stations',
+        legendgroup='ground_stations',
+        showlegend=bool(gs_positions),
+        visible=True
+    ))
     fig.add_trace(go.Scatter3d(
         x=[None], y=[None], z=[None],
         mode='lines',
@@ -618,7 +628,7 @@ def create_animated_3d_visualization(sim_results: dict[float, tuple[nx.Graph, li
     fig.add_trace(go.Scatter3d(
         x=[None], y=[None], z=[None],
         mode='markers',
-        marker=dict(size=4, color='#64b5f6', opacity=0.9),
+        marker=dict(size=8, color='#64b5f6', symbol='circle'),
         name='Satellite',
         legendgroup='satellite',
         showlegend=True,
@@ -637,14 +647,14 @@ def create_animated_3d_visualization(sim_results: dict[float, tuple[nx.Graph, li
     fig.add_trace(go.Scatter3d(
         x=[None], y=[None], z=[None],
         mode='markers',
-        marker=dict(size=7.5, color='#00ffcc', opacity=1.0, line=dict(color='white', width=1.2)),
+        marker=dict(size=8, color='#00ffcc', symbol='circle', line=dict(color='white', width=1.2)),
         name='Route Node',
         legendgroup='route_node',
         showlegend=True,
         visible=True
     ))
     
-    # Add static Hovered Links trace (Static Trace index 9)
+    # Add static Hovered Links trace (Static Trace index 10)
     fig.add_trace(go.Scatter3d(
         x=[None], y=[None], z=[None],
         mode='lines',
@@ -655,7 +665,7 @@ def create_animated_3d_visualization(sim_results: dict[float, tuple[nx.Graph, li
         showlegend=False
     ))
     
-    num_static_traces = 10
+    num_static_traces = 11
     K = 9  # Dynamic traces per timestep: Orbits, Intra, Inter, GSL, FailedLinks, Satellites, RoutePath, RouteNodes, RouteArrows
     
     try:
@@ -860,10 +870,12 @@ def create_animated_3d_visualization(sim_results: dict[float, tuple[nx.Graph, li
                 text=sat_text_repeated, customdata=sat_customdata_repeated,
                 hoverinfo='text',
                 name='Satellite',
+                legendgroup='satellite',
+                showlegend=False,
                 visible=is_visible
             ))
         else:
-            fig.add_trace(go.Mesh3d(x=[], y=[], z=[], i=[], j=[], k=[], visible=is_visible))
+            fig.add_trace(go.Mesh3d(x=[], y=[], z=[], i=[], j=[], k=[], visible=is_visible, legendgroup='satellite', showlegend=False))
             
         # Route Path (Highlighted links)
         if highlight_trace['x'] and current_path and len(current_path) >= 2:
@@ -908,10 +920,12 @@ def create_animated_3d_visualization(sim_results: dict[float, tuple[nx.Graph, li
                 color='#00ffcc', opacity=1.0, flatshading=True,
                 text=highlight_text_repeated, customdata=highlight_customdata_repeated, hoverinfo='text',
                 name='Route Node',
+                legendgroup='route_node',
+                showlegend=False,
                 visible=is_visible
             ))
         else:
-            fig.add_trace(go.Mesh3d(x=[], y=[], z=[], i=[], j=[], k=[], visible=is_visible))
+            fig.add_trace(go.Mesh3d(x=[], y=[], z=[], i=[], j=[], k=[], visible=is_visible, legendgroup='route_node', showlegend=False))
             
         # Route Arrows (Mesh3d 3D Arrowheads)
         if current_path and len(current_path) >= 2:
@@ -1023,7 +1037,7 @@ def create_animated_3d_visualization(sim_results: dict[float, tuple[nx.Graph, li
             active=active_idx,
             yanchor="top",
             xanchor="left",
-            currentvalue={"font": {"size": 15, "color": "white"}, "prefix": "Timestep: ", "visible": True, "xanchor": "right"},
+            currentvalue={"visible": False},
             transition={"duration": 300, "easing": "cubic-in-out"},
             pad={"b": 10, "t": 50},
             len=0.9,
@@ -1135,7 +1149,7 @@ def inject_hover_highlight_script(html_content: str, G: nx.Graph = None, frames:
                     return gd.layout.sliders[0].active;
                 }
                 var K_dynamic = 8;
-                var num_static = 3;
+                var num_static = 5;
                 for (var j = 0; j < window.FRAMES_ADJACENCY.length; j++) {
                     var trIdx = num_static + j * K_dynamic;
                     if (trIdx < gd.data.length && gd.data[trIdx].visible === true) {
@@ -1242,6 +1256,14 @@ def inject_hover_highlight_script(html_content: str, G: nx.Graph = None, frames:
                 }
             }
 
+            function elevateCoords(p, offsetMeters) {
+                if (!p || p.length < 3) return p;
+                var r = Math.sqrt(p[0]*p[0] + p[1]*p[1] + p[2]*p[2]);
+                if (r === 0) return p;
+                var s = (r + offsetMeters) / r;
+                return [p[0] * s, p[1] * s, p[2] * s];
+            }
+
             function applyLinkHighlight(nodeId) {
                 var hx = [null], hy = [null], hz = [null];
                 var nodeAdjacency = getActiveAdjacency();
@@ -1249,9 +1271,10 @@ def inject_hover_highlight_script(html_content: str, G: nx.Graph = None, frames:
                     var links = nodeAdjacency[nodeId];
                     if (links.length > 0) {
                         hx = []; hy = []; hz = [];
+                        var radialOffset = 35000.0; // 35 km outward radial elevation to cleanly overlay active routes and 3D arrowheads
                         for (var i = 0; i < links.length; i++) {
-                            var p1 = links[i][0];
-                            var p2 = links[i][1];
+                            var p1 = elevateCoords(links[i][0], radialOffset);
+                            var p2 = elevateCoords(links[i][1], radialOffset);
                             hx.push(p1[0], p2[0], null);
                             hy.push(p1[1], p2[1], null);
                             hz.push(p1[2], p2[2], null);
@@ -1841,26 +1864,13 @@ def export_route_html(
             text=gs_text_repeated, customdata=gs_customdata_repeated,
             hoverinfo='text',
             name='Ground Stations',
-            showlegend=True
+            legendgroup='ground_stations',
+            showlegend=False
         ))
     else:
-        traces.append(go.Mesh3d(x=[], y=[], z=[], i=[], j=[], k=[], showlegend=False))
+        traces.append(go.Mesh3d(x=[], y=[], z=[], i=[], j=[], k=[], showlegend=False, legendgroup='ground_stations'))
 
-    # Static Trace 2: Hovered Links trace (Magenta placeholder)
-    r_bound = EARTH_RADIUS * 1.5
-    traces.append(go.Scatter3d(
-        x=[-r_bound, r_bound, None],
-        y=[-r_bound, r_bound, None],
-        z=[-r_bound, r_bound, None],
-        mode='lines',
-        line=dict(color='#ff00ff', width=9),
-        name='Hovered Links',
-        hoverinfo='skip',
-        visible=True,
-        showlegend=False
-    ))
-
-    # Dynamic Traces: Exactly 8 traces per frame
+    # Active index resolution for initial legend display
     num_frames = len(frames_list)
     active_idx = 0
     if snap_idx is not None and num_frames > 1:
@@ -1869,6 +1879,43 @@ def export_route_html(
             active_idx = matching_indices[0]
         elif 0 <= snap_idx < num_frames:
             active_idx = snap_idx
+
+    f_init = frames_list[active_idx]
+    has_gs = len(gs_positions) > 0
+    has_sats = any(not f_init['is_gs'][i] and i not in f_init['model_used_nodes'] for i in range(len(f_init['node_positions'])))
+    has_model_sats = any(not f_init['is_gs'][i] and i in f_init['model_used_nodes'] for i in range(len(f_init['node_positions'])))
+
+    # Static Trace 2: Ground Stations Legend Marker (Circle)
+    traces.append(go.Scatter3d(
+        x=[None], y=[None], z=[None],
+        mode='markers',
+        marker=dict(size=8, color='#ff7043', symbol='circle'),
+        name='Ground Stations',
+        legendgroup='ground_stations',
+        showlegend=has_gs
+    ))
+
+    # Static Trace 3: Satellites Legend Marker (Circle)
+    traces.append(go.Scatter3d(
+        x=[None], y=[None], z=[None],
+        mode='markers',
+        marker=dict(size=8, color='#64b5f6', symbol='circle'),
+        name='Satellites',
+        legendgroup='satellites',
+        showlegend=has_sats
+    ))
+
+    # Static Trace 4: Satellites (Model Forwarded) Legend Marker (Circle)
+    traces.append(go.Scatter3d(
+        x=[None], y=[None], z=[None],
+        mode='markers',
+        marker=dict(size=8, color='#00ff66', symbol='circle'),
+        name='Satellites (Model Forwarded)',
+        legendgroup='model_satellites',
+        showlegend=has_model_sats
+    ))
+
+    # Dynamic Traces: Exactly 8 traces per frame
 
     for k, f in enumerate(frames_list):
         is_cur = (k == active_idx)
@@ -1951,11 +1998,11 @@ def export_route_html(
                 hoverinfo='text',
                 name='Satellites',
                 legendgroup='satellites',
-                showlegend=(k == active_idx),
+                showlegend=False,
                 visible=is_cur
             ))
         else:
-            traces.append(go.Mesh3d(x=[], y=[], z=[], i=[], j=[], k=[], visible=is_cur, showlegend=False))
+            traces.append(go.Mesh3d(x=[], y=[], z=[], i=[], j=[], k=[], visible=is_cur, showlegend=False, legendgroup='satellites'))
 
         # D4. Model Forwarded Satellites (Green 3D Mesh spheres)
         model_sat_idx = [i for i in range(len(pos)) if not f_is_gs[i] and i in f_model_nodes]
@@ -1976,11 +2023,11 @@ def export_route_html(
                 hoverinfo='text',
                 name='Satellites (Model Forwarded)',
                 legendgroup='model_satellites',
-                showlegend=(k == active_idx),
+                showlegend=False,
                 visible=is_cur
             ))
         else:
-            traces.append(go.Mesh3d(x=[], y=[], z=[], i=[], j=[], k=[], visible=is_cur, showlegend=False))
+            traces.append(go.Mesh3d(x=[], y=[], z=[], i=[], j=[], k=[], visible=is_cur, showlegend=False, legendgroup='model_satellites'))
 
         # D5. Optimal Path (Yellow line + markers)
         if f_opt and len(f_opt) > 1:
@@ -2068,6 +2115,19 @@ def export_route_html(
         else:
             traces.append(go.Mesh3d(x=[], y=[], z=[], i=[], j=[], k=[], visible=is_cur, showlegend=False))
 
+    # Final Trace: Hovered Links trace (Hot magenta beam, drawn last to always render on top of paths and arrowheads)
+    traces.append(go.Scatter3d(
+        x=[None],
+        y=[None],
+        z=[None],
+        mode='lines',
+        line=dict(color='#ff00ff', width=12),
+        name='Hovered Links',
+        hoverinfo='skip',
+        visible=True,
+        showlegend=False
+    ))
+
     # 4. Create Layout & Multi-Snapshot Slider
     fig = go.Figure(data=traces)
     max_range = 7e6 * 1.5
@@ -2076,20 +2136,32 @@ def export_route_html(
     if num_frames > 1:
         sliders_steps = []
         K_dynamic = 8
-        num_static = 3
+        num_static = 5
         total_dynamic = num_frames * K_dynamic
 
         for j, f in enumerate(frames_list):
-            visibility = [True] * num_static + [False] * total_dynamic
+            visibility = [True] * num_static + [False] * total_dynamic + [True]
             for offset in range(K_dynamic):
                 visibility[num_static + j * K_dynamic + offset] = True
 
-            showlegend_mask = [False, True, False] + [False] * total_dynamic
+            f_has_sats = any(not f['is_gs'][i] and i not in f['model_used_nodes'] for i in range(len(f['node_positions'])))
+            f_has_model = any(not f['is_gs'][i] and i in f['model_used_nodes'] for i in range(len(f['node_positions'])))
+
+            # Static traces showlegend:
+            # 0: Earth (False)
+            # 1: GS Mesh (False)
+            # 2: GS Circle Marker (has_gs)
+            # 3: Satellites Circle Marker (f_has_sats)
+            # 4: Model Satellites Circle Marker (f_has_model)
+            # Dynamic traces showlegend:
+            # 8 per frame (all False except current frame's active links, failed links, opt path, active route)
+            # Plus 1 final entry for Hovered Links (False)
+            showlegend_mask = [False, False, has_gs, f_has_sats, f_has_model] + [False] * total_dynamic + [False]
             base_idx = num_static + j * K_dynamic
             showlegend_mask[base_idx + 0] = True  # Active Links
             showlegend_mask[base_idx + 1] = bool(f['failed_idx_pairs'])  # Failed Links
-            showlegend_mask[base_idx + 2] = any(not f['is_gs'][i] and i not in f['model_used_nodes'] for i in range(len(f['node_positions'])))  # Satellites
-            showlegend_mask[base_idx + 3] = any(not f['is_gs'][i] and i in f['model_used_nodes'] for i in range(len(f['node_positions'])))  # Model Satellites
+            showlegend_mask[base_idx + 2] = False  # Satellites Mesh (handled by static marker trace 3)
+            showlegend_mask[base_idx + 3] = False  # Model Satellites Mesh (handled by static marker trace 4)
             showlegend_mask[base_idx + 4] = bool(f['opt_indices'] and len(f['opt_indices']) > 1)  # Optimal Path
             showlegend_mask[base_idx + 5] = False  # Optimal Arrows
             showlegend_mask[base_idx + 6] = bool(f['visited_indices'] and len(f['visited_indices']) > 1)  # Active Route
@@ -2111,12 +2183,11 @@ def export_route_html(
             )
             sliders_steps.append(step_item)
 
-        prefix_str = frames_list[0]['slider_prefix']
         sliders_layout = [dict(
             active=active_idx,
             yanchor="top",
             xanchor="left",
-            currentvalue={"font": {"size": 15, "color": "white"}, "prefix": prefix_str, "visible": True, "xanchor": "right"},
+            currentvalue={"visible": False},
             transition={"duration": 300, "easing": "cubic-in-out"},
             pad={"b": 10, "t": 50},
             len=0.9,
