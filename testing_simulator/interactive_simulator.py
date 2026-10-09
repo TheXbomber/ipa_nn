@@ -18,7 +18,7 @@ def softmax_np(x):
 
 
 class InteractiveRoutingSimulator:
-    def __init__(self, dataset_dir, model_path=None, onnx_path=None, max_hops=100, max_degree=8, snap_idx=0, routing_mode="loose_pif", allow_gs_relays=True):
+    def __init__(self, dataset_dir, model_path=None, onnx_path=None, max_hops=100, max_degree=8, snap_idx=0, run_idx=0, routing_mode="loose_pif", allow_gs_relays=True):
         self.dataset_dir = dataset_dir
         self.max_hops = max_hops
         self.max_degree = max_degree
@@ -43,8 +43,8 @@ class InteractiveRoutingSimulator:
             
             if topo_files:
                 num_avail_files = len(topo_files)
-                selected_idx = snap_idx if (isinstance(snap_idx, int) and 0 <= snap_idx < len(topo_files)) else 0
-                target_dataset_path = topo_files[selected_idx]
+                selected_run = run_idx if (isinstance(run_idx, int) and 0 <= run_idx < len(topo_files)) else 0
+                target_dataset_path = topo_files[selected_run]
 
         print(f"Loading dataset from {target_dataset_path}...")
 
@@ -53,7 +53,7 @@ class InteractiveRoutingSimulator:
             raise FileNotFoundError(f"No snapshot dataset files found in '{target_dataset_path}'. Generate dataset first.")
 
         if is_dir_mode and num_avail_files > 1:
-            print(f"Fast-load: loaded '{os.path.basename(target_dataset_path)}' ({len(self.dataset)} snapshot(s) from {num_avail_files} available in '{dataset_dir}')")
+            print(f"Fast-load: loaded '{os.path.basename(target_dataset_path)}' (run {selected_run+1} of {num_avail_files}, containing {len(self.dataset)} snapshot(s) from '{dataset_dir}')")
         else:
             print(f"Loaded dataset file '{os.path.basename(target_dataset_path)}' ({len(self.dataset)} snapshot(s)).")
         self.dataset_name = os.path.basename(os.path.normpath(dataset_dir))
@@ -286,8 +286,275 @@ class InteractiveRoutingSimulator:
         print(f"Displaying {len(entries)} Ground Station destination entry/entries (out of {num_nodes-1} total network nodes).")
         print("=" * 85)
         input("\nPress Enter to return to simulator step-through...")
+    def _compute_input_tensor(self, snap_data, curr, dst_idx, ingress_node, neighbors, if_states, coords_m):
+        """Computes the exact feature vector and PyTorch tensor required by the model architecture."""
+        ingress_port = neighbors.index(ingress_node) if (ingress_node is not None and ingress_node in neighbors) else -1
+        ingress_norm = float(ingress_port + 1) / float(self.max_degree + 1)
 
-    def run_interactive_session(self, snap_idx=0, src=None, dst=None, auto_play=False, delay=0.5, export_html=None):
+        curr_feat = snap_data.x[curr].tolist()
+        dst_feat = snap_data.x[dst_idx].tolist()
+
+        rel_vec = [dst_feat[0] - curr_feat[0], dst_feat[1] - curr_feat[1], dst_feat[2] - curr_feat[2]]
+        rel_dist = (rel_vec[0]**2 + rel_vec[1]**2 + rel_vec[2]**2) ** 0.5
+
+        feat_vector_list = list(if_states) + [ingress_norm] + curr_feat + dst_feat
+        fc1_mod = getattr(self.pytorch_model, 'fc1', None)
+        in_feat = getattr(fc1_mod, 'in_features', 33) if fc1_mod is not None else 33
+        if in_feat >= 25:
+            feat_vector_list += rel_vec + [rel_dist]
+        if in_feat >= 33:
+            curr_pos_m = [curr_feat[0] * 7e6, curr_feat[1] * 7e6, curr_feat[2] * 7e6]
+            dst_pos_m = [dst_feat[0] * 7e6, dst_feat[1] * 7e6, dst_feat[2] * 7e6]
+            nbr_positions_m = [[snap_data.x[nbr, 0].item() * 7e6, snap_data.x[nbr, 1].item() * 7e6, snap_data.x[nbr, 2].item() * 7e6] for nbr in neighbors[:self.max_degree]]
+            
+            dx, dy, dz = dst_pos_m[0] - curr_pos_m[0], dst_pos_m[1] - curr_pos_m[1], dst_pos_m[2] - curr_pos_m[2]
+            d_norm = (dx**2 + dy**2 + dz**2)**0.5 + 1e-6
+            ux_d, uy_d, uz_d = dx / d_norm, dy / d_norm, dz / d_norm
+            
+            cosines = []
+            for p in range(self.max_degree):
+                if p < len(nbr_positions_m):
+                    xn, yn, zn = nbr_positions_m[p][0], nbr_positions_m[p][1], nbr_positions_m[p][2]
+                    vx, vy, vz = xn - curr_pos_m[0], yn - curr_pos_m[1], zn - curr_pos_m[2]
+                    v_norm = (vx**2 + vy**2 + vz**2)**0.5 + 1e-6
+                    cosines.append(float((vx * ux_d + vy * uy_d + vz * uz_d) / v_norm))
+                else:
+                    cosines.append(-1.0)
+            feat_vector_list += cosines
+        if in_feat >= 42:
+            d_curr = ((dst_pos_m[0] - curr_pos_m[0])**2 + (dst_pos_m[1] - curr_pos_m[1])**2 + (dst_pos_m[2] - curr_pos_m[2])**2)**0.5 + 1e-6
+            progress = []
+            for p in range(self.max_degree):
+                if p < len(nbr_positions_m):
+                    xn, yn, zn = nbr_positions_m[p][0], nbr_positions_m[p][1], nbr_positions_m[p][2]
+                    d_nbr = ((dst_pos_m[0] - xn)**2 + (dst_pos_m[1] - yn)**2 + (dst_pos_m[2] - zn)**2)**0.5
+                    progress.append(float((d_curr - d_nbr) / d_curr))
+                else:
+                    progress.append(0.0)
+            feat_vector_list += progress
+
+            p_curr = curr_feat[4] if len(curr_feat) > 4 else -0.1
+            p_dst = dst_feat[4] if len(dst_feat) > 4 else -0.1
+            rel_plane = abs(p_dst - p_curr) if (p_curr >= 0.0 and p_dst >= 0.0) else 0.0
+            feat_vector_list.append(float(rel_plane))
+
+        inp_tensor = torch.tensor(feat_vector_list, dtype=torch.float32).unsqueeze(0)
+        return inp_tensor, feat_vector_list, ingress_port
+
+    def simulate_path_for_snapshot(self, snap_idx, src, dst, routing_mode=None):
+        """Simulates autonomous hop-by-hop packet walk on a snapshot without interactive prompts."""
+        snap_data = self.dataset[snap_idx]
+        num_nodes = snap_data.x.size(0)
+        node_ids = getattr(snap_data, 'node_ids', [f"node_{i}" for i in range(num_nodes)])
+        id_to_idx = {nid: i for i, nid in enumerate(node_ids)}
+        idx_to_id = {i: nid for i, nid in enumerate(node_ids)}
+
+        src_idx = id_to_idx.get(src, src if isinstance(src, int) else 0)
+        dst_idx = id_to_idx.get(dst, dst if isinstance(dst, int) else num_nodes - 1)
+
+        failed_edges_snap = getattr(snap_data, 'failed_edges', [])
+        failed_set = set(frozenset(e) for e in failed_edges_snap)
+
+        coords_m = snap_data.x[:, :3] * 7e6
+        full_topo_graph = nx.Graph()
+        full_topo_graph.add_nodes_from(range(num_nodes))
+        for u, v in snap_data.edge_index.t().tolist():
+            pu, pv = coords_m[u], coords_m[v]
+            dist_m = float(torch.norm(pu - pv).item())
+            full_topo_graph.add_edge(u, v, weight=dist_m)
+        for edge_pair in failed_set:
+            u, v = list(edge_pair)
+            if 0 <= u < num_nodes and 0 <= v < num_nodes:
+                pu, pv = coords_m[u], coords_m[v]
+                dist_m = float(torch.norm(pu - pv).item())
+                full_topo_graph.add_edge(u, v, weight=dist_m)
+
+        def get_active_graph():
+            active_g = full_topo_graph.copy()
+            for edge_pair in failed_set:
+                u, v = list(edge_pair)
+                if active_g.has_edge(u, v):
+                    active_g.remove_edge(u, v)
+            if not self.allow_gs_relays:
+                gs_indices = [i for i, nid in enumerate(node_ids) if nid.startswith("gs_") or (hasattr(snap_data, "x") and snap_data.x[i, 3].item() == 0.0)]
+                for g_idx in gs_indices:
+                    if g_idx != src_idx and g_idx != dst_idx:
+                        if active_g.has_node(g_idx):
+                            active_g.remove_node(g_idx)
+            return active_g
+
+        match_action_table = self._build_match_action_table(full_topo_graph, num_nodes, id_to_idx, idx_to_id, coords_m=coords_m, snap_data=snap_data)
+        
+        mode = routing_mode or self.routing_mode
+        curr = src_idx
+        visited = [curr]
+        model_used_nodes = set()
+        ingress_node = None
+        sticky_model_active = False
+
+        while len(visited) <= self.max_hops and curr != dst_idx:
+            raw_nbrs = list(full_topo_graph.neighbors(curr))
+            is_curr_gs = idx_to_id[curr].startswith("gs_") or (hasattr(snap_data, "x") and snap_data.x[curr, 3].item() == 0.0)
+            if is_curr_gs:
+                curr_pos = coords_m[curr][:3]
+                raw_nbrs.sort(key=lambda nbr: float(torch.norm(coords_m[nbr][:3] - curr_pos).item()))
+            else:
+                raw_nbrs.sort(key=lambda nbr: idx_to_id[nbr])
+            neighbors = raw_nbrs
+
+            if_states = [0 if frozenset({curr, nbr}) in failed_set else 1 for nbr in neighbors[:self.max_degree]]
+            if len(if_states) < self.max_degree:
+                if_states += [0] * (self.max_degree - len(if_states))
+
+            ingress_port = neighbors.index(ingress_node) if (ingress_node is not None and ingress_node in neighbors) else -1
+
+            # Forwarding decision matching run_interactive_session exactly
+            table_port = match_action_table.get(dst_idx, {}).get(curr, self.max_degree)
+            
+            is_table_disallowed = False
+            if not self.allow_gs_relays and table_port < len(neighbors):
+                tbl_nbr = neighbors[table_port]
+                is_tbl_gs = (snap_data.x[tbl_nbr, 3].item() == 0.0) or idx_to_id[tbl_nbr].startswith("gs_")
+                if is_tbl_gs and tbl_nbr != dst_idx:
+                    is_table_disallowed = True
+
+            use_model = False
+            if mode in ["full_ipa", "always_model"]:
+                use_model = True
+            elif mode in ["strict_pif", "sticky_model"] and sticky_model_active:
+                use_model = True
+            else:
+                if (table_port >= self.max_degree or 
+                    table_port >= len(if_states) or 
+                    if_states[table_port] == 0 or 
+                    table_port == ingress_port or 
+                    is_table_disallowed):
+                    use_model = True
+                    if mode in ["strict_pif", "sticky_model"]:
+                        sticky_model_active = True
+
+            if use_model:
+                if curr != dst_idx:
+                    model_used_nodes.add(curr)
+                inp_tensor, feat_vector, _ = self._compute_input_tensor(
+                    snap_data, curr, dst_idx, ingress_node, neighbors, if_states, coords_m
+                )
+                if self.use_onnx:
+                    raw_logits = self.onnx_session.run([self.onnx_output_name], {self.onnx_input_name: inp_tensor.numpy().astype(np.float32)})[0][0]
+                elif self.is_gcn:
+                    curr_t = torch.tensor([curr], dtype=torch.long, device=self.device)
+                    dst_t = torch.tensor([dst_idx], dtype=torch.long, device=self.device)
+                    with torch.no_grad():
+                        raw_logits = self.pytorch_model(snap_data.x.to(self.device), snap_data.edge_index.to(self.device), curr_t, dst_t)[0].cpu().numpy()
+                else:
+                    with torch.no_grad():
+                        raw_logits = self.pytorch_model(inp_tensor.to(self.device))[0].cpu().numpy()
+
+                masked_logits = raw_logits.copy()
+                if 0 <= ingress_port < self.max_degree:
+                    masked_logits[ingress_port] = -float('inf')
+                for idx_nbr, nbr in enumerate(neighbors[:self.max_degree]):
+                    if nbr in visited and idx_nbr != ingress_port:
+                        masked_logits[idx_nbr] -= 10.0 * visited.count(nbr)
+                if not self.allow_gs_relays:
+                    for idx_nbr, nbr in enumerate(neighbors[:self.max_degree]):
+                        if ((snap_data.x[nbr, 3].item() == 0.0) or idx_to_id[nbr].startswith("gs_")) and nbr != dst_idx:
+                            masked_logits[idx_nbr] = -float('inf')
+                for idx_nbr, st in enumerate(if_states[:self.max_degree]):
+                    if st == 0:
+                        masked_logits[idx_nbr] = -float('inf')
+
+                sorted_ports = np.argsort(-masked_logits)
+                valid_ports = [p for p in sorted_ports if masked_logits[p] > -1e8 and p < len(neighbors)]
+                if valid_ports:
+                    port_selected = valid_ports[0]
+                else:
+                    port_selected = self.max_degree
+            else:
+                port_selected = table_port
+            
+            if port_selected >= len(neighbors) or port_selected == self.max_degree:
+                break
+            next_node = neighbors[port_selected]
+            if visited.count(next_node) >= 2:
+                break
+            
+            ingress_node = curr
+            curr = next_node
+            visited.append(curr)
+
+        try:
+            active_g = get_active_graph()
+            opt_path = nx.dijkstra_path(active_g, src_idx, dst_idx, weight='weight')
+        except Exception:
+            opt_path = []
+
+        desc = ""
+        if len(visited) > 1 and visited[-1] == dst_idx:
+            sim_dist_m = sum(full_topo_graph[u][v]['weight'] for u, v in zip(visited[:-1], visited[1:]))
+            lat_ms = (sim_dist_m / 299792458.0) * 1000.0
+            desc = f"{idx_to_id[src_idx]} → {idx_to_id[dst_idx]} | <b>{len(visited)-1} hops, {sim_dist_m/1000.0:.1f} km, {lat_ms:.2f} ms</b>"
+        else:
+            desc = f"{idx_to_id[src_idx]} → {idx_to_id[dst_idx]} | <b style='color:#ff5252;'>Undelivered / Dropped</b>"
+
+        return {
+            'snap_data': snap_data,
+            'visited_indices': visited,
+            'opt_indices': opt_path,
+            'idx_to_id': idx_to_id,
+            'snap_idx': snap_idx,
+            'failed_edges': list(failed_set),
+            'model_used_nodes': model_used_nodes,
+            'label': f"Snapshot {snap_idx}",
+            'desc': desc
+        }
+
+    def _export_session_html(self, snap_data, visited, opt_p, idx_to_id, export_html, snap_idx, failed_set, current_mode, model_used_nodes, multi_snap=False, num_snaps=None, src_idx=None, dst_idx=None):
+        if not export_html:
+            return
+        if multi_snap and len(self.dataset) > 1:
+            num_eval = min(num_snaps or len(self.dataset), len(self.dataset))
+            src_name = idx_to_id.get(src_idx, str(src_idx))
+            dst_name = idx_to_id.get(dst_idx, str(dst_idx))
+            print(f"\nEvaluating route '{src_name}' → '{dst_name}' across {num_eval} snapshots for multi-snapshot slider...")
+            frames = []
+            try:
+                from tqdm import tqdm
+                snap_iter = tqdm(range(num_eval), desc="Simulating snapshots", unit="snap")
+            except ImportError:
+                snap_iter = range(num_eval)
+
+            for s_i in snap_iter:
+                if s_i == snap_idx:
+                    # Exactly match interactive session for this snapshot (including any user-injected failures)
+                    coords_m = snap_data.x[:, :3] * 7e6
+                    desc = ""
+                    if len(visited) > 1 and visited[-1] == dst_idx:
+                        sim_dist_m = sum(float(torch.norm(coords_m[u] - coords_m[v]).item()) for u, v in zip(visited[:-1], visited[1:]))
+                        lat_ms = (sim_dist_m / 299792458.0) * 1000.0
+                        desc = f"{src_name} → {dst_name} | <b>{len(visited)-1} hops, {sim_dist_m/1000.0:.1f} km, {lat_ms:.2f} ms</b>"
+                    else:
+                        desc = f"{src_name} → {dst_name} | <b style='color:#ff5252;'>Undelivered / Dropped</b>"
+
+                    frames.append({
+                        'snap_data': snap_data,
+                        'visited_indices': visited,
+                        'opt_indices': opt_p,
+                        'idx_to_id': idx_to_id,
+                        'snap_idx': snap_idx,
+                        'failed_edges': list(failed_set),
+                        'model_used_nodes': model_used_nodes,
+                        'label': f"Snapshot {snap_idx}",
+                        'desc': desc
+                    })
+                else:
+                    f = self.simulate_path_for_snapshot(s_i, src_name, dst_name, routing_mode=current_mode)
+                    frames.append(f)
+            export_route_html(frames=frames, output_path=export_html, model_name=self.model_name, dataset_name=self.dataset_name, snap_idx=snap_idx, routing_mode=current_mode)
+        else:
+            export_route_html(snap_data, visited, opt_p, idx_to_id, export_html, model_name=self.model_name, dataset_name=self.dataset_name, snap_idx=snap_idx, failed_edges=failed_set, routing_mode=current_mode, model_used_nodes=model_used_nodes)
+
+    def run_interactive_session(self, snap_idx=0, src=None, dst=None, auto_play=False, delay=0.5, export_html=None, multi_snap=False, num_snaps=None):
         """Runs the interactive hop-by-hop simulator loop for a selected route."""
         snap_data = self.dataset[snap_idx]
         num_nodes = snap_data.x.size(0)
@@ -423,7 +690,7 @@ class InteractiveRoutingSimulator:
                         opt_p = nx.dijkstra_path(active_g, src_idx, dst_idx, weight='weight')
                     except Exception:
                         opt_p = []
-                    export_route_html(snap_data, visited, opt_p, idx_to_id, export_html, model_name=self.model_name, dataset_name=self.dataset_name, snap_idx=snap_idx, failed_edges=failed_set, routing_mode=current_mode, model_used_nodes=model_used_nodes)
+                    self._export_session_html(snap_data, visited, opt_p, idx_to_id, export_html, snap_idx, failed_set, current_mode, model_used_nodes, multi_snap=multi_snap, num_snaps=num_snaps, src_idx=src_idx, dst_idx=dst_idx)
                 break
 
             # Determine Neighbors from full topology
@@ -449,59 +716,10 @@ class InteractiveRoutingSimulator:
             if len(if_states) < self.max_degree:
                 if_states += [0] * (self.max_degree - len(if_states))
 
-            # Compute Ingress Port and Normalized Features
-            ingress_port = neighbors.index(ingress_node) if (ingress_node is not None and ingress_node in neighbors) else -1
+            inp_tensor, feat_vector_list, ingress_port = self._compute_input_tensor(
+                snap_data, curr, dst_idx, ingress_node, neighbors, if_states, coords_m
+            )
             ingress_norm = float(ingress_port + 1) / float(self.max_degree + 1)
-
-            curr_feat = snap_data.x[curr].tolist()
-            dst_feat = snap_data.x[dst_idx].tolist()
-
-            # Compute relative spatial displacement vector, distance, & geodesic deltas
-            rel_vec = [dst_feat[0] - curr_feat[0], dst_feat[1] - curr_feat[1], dst_feat[2] - curr_feat[2]]
-            rel_dist = (rel_vec[0]**2 + rel_vec[1]**2 + rel_vec[2]**2) ** 0.5
-
-            feat_vector_list = if_states + [ingress_norm] + curr_feat + dst_feat
-            fc1_mod = getattr(self.pytorch_model, 'fc1', None)
-            in_feat = getattr(fc1_mod, 'in_features', 33) if fc1_mod is not None else 33
-            if in_feat >= 25:
-                feat_vector_list += rel_vec + [rel_dist]
-            if in_feat >= 33:
-                curr_pos_m = [curr_feat[0] * 7e6, curr_feat[1] * 7e6, curr_feat[2] * 7e6]
-                dst_pos_m = [dst_feat[0] * 7e6, dst_feat[1] * 7e6, dst_feat[2] * 7e6]
-                nbr_positions_m = [[snap_data.x[nbr, 0].item() * 7e6, snap_data.x[nbr, 1].item() * 7e6, snap_data.x[nbr, 2].item() * 7e6] for nbr in neighbors[:self.max_degree]]
-                
-                dx, dy, dz = dst_pos_m[0] - curr_pos_m[0], dst_pos_m[1] - curr_pos_m[1], dst_pos_m[2] - curr_pos_m[2]
-                d_norm = (dx**2 + dy**2 + dz**2)**0.5 + 1e-6
-                ux_d, uy_d, uz_d = dx / d_norm, dy / d_norm, dz / d_norm
-                
-                cosines = []
-                for p in range(self.max_degree):
-                    if p < len(nbr_positions_m):
-                        xn, yn, zn = nbr_positions_m[p][0], nbr_positions_m[p][1], nbr_positions_m[p][2]
-                        vx, vy, vz = xn - curr_pos_m[0], yn - curr_pos_m[1], zn - curr_pos_m[2]
-                        v_norm = (vx**2 + vy**2 + vz**2)**0.5 + 1e-6
-                        cosines.append(float((vx * ux_d + vy * uy_d + vz * uz_d) / v_norm))
-                    else:
-                        cosines.append(-1.0)
-                feat_vector_list += cosines
-            if in_feat >= 42:
-                d_curr = ((dst_pos_m[0] - curr_pos_m[0])**2 + (dst_pos_m[1] - curr_pos_m[1])**2 + (dst_pos_m[2] - curr_pos_m[2])**2)**0.5 + 1e-6
-                progress = []
-                for p in range(self.max_degree):
-                    if p < len(nbr_positions_m):
-                        xn, yn, zn = nbr_positions_m[p][0], nbr_positions_m[p][1], nbr_positions_m[p][2]
-                        d_nbr = ((dst_pos_m[0] - xn)**2 + (dst_pos_m[1] - yn)**2 + (dst_pos_m[2] - zn)**2)**0.5
-                        progress.append(float((d_curr - d_nbr) / d_curr))
-                    else:
-                        progress.append(0.0)
-                feat_vector_list += progress
-
-                p_curr = curr_feat[4] if len(curr_feat) > 4 else -0.1
-                p_dst = dst_feat[4] if len(dst_feat) > 4 else -0.1
-                rel_plane = abs(p_dst - p_curr) if (p_curr >= 0.0 and p_dst >= 0.0) else 0.0
-                feat_vector_list.append(float(rel_plane))
-
-            inp_tensor = torch.tensor(feat_vector_list, dtype=torch.float32).unsqueeze(0)
 
             # Model Inference & Latency Measurement
             if not self.use_onnx and self.device.type == 'cuda':
@@ -650,7 +868,7 @@ class InteractiveRoutingSimulator:
                         opt_p = nx.dijkstra_path(active_g, src_idx, dst_idx, weight='weight')
                     except Exception:
                         opt_p = []
-                    export_route_html(snap_data, visited, opt_p, idx_to_id, export_html, model_name=self.model_name, dataset_name=self.dataset_name, snap_idx=snap_idx, failed_edges=failed_set, routing_mode=current_mode, model_used_nodes=model_used_nodes)
+                    self._export_session_html(snap_data, visited, opt_p, idx_to_id, export_html, snap_idx, failed_set, current_mode, model_used_nodes, multi_snap=multi_snap, num_snaps=num_snaps, src_idx=src_idx, dst_idx=dst_idx)
                 break
 
             next_node = neighbors[port_selected]
@@ -671,7 +889,7 @@ class InteractiveRoutingSimulator:
                         opt_p = nx.dijkstra_path(active_g, src_idx, dst_idx, weight='weight')
                     except Exception:
                         opt_p = []
-                    export_route_html(snap_data, visited, opt_p, idx_to_id, export_html, model_name=self.model_name, dataset_name=self.dataset_name, snap_idx=snap_idx, failed_edges=failed_set, routing_mode=current_mode, model_used_nodes=model_used_nodes)
+                    self._export_session_html(snap_data, visited, opt_p, idx_to_id, export_html, snap_idx, failed_set, current_mode, model_used_nodes, multi_snap=multi_snap, num_snaps=num_snaps, src_idx=src_idx, dst_idx=dst_idx)
                 break
             elif user_cmd == 'a' or user_cmd == 'auto':
                 current_auto = True
@@ -865,7 +1083,7 @@ def build_3d_arrowheads(positions, indices, color, name_prefix, idx_to_id):
     )
 
 
-def export_route_html(snap_data, visited_indices, opt_indices, idx_to_id, output_path="interactive_route.html", model_name=None, dataset_name=None, snap_idx=0, failed_edges=None, routing_mode=None, model_used_nodes=None):
+def export_route_html(snap_data=None, visited_indices=None, opt_indices=None, idx_to_id=None, output_path="interactive_route.html", model_name=None, dataset_name=None, snap_idx=0, failed_edges=None, routing_mode=None, model_used_nodes=None, *, frames=None, **kwargs):
     """Exports interactive Plotly 3D HTML visualization using the unified shared visualization engine."""
     script_dir = os.path.dirname(os.path.abspath(__file__))
     project_root = os.path.dirname(script_dir)
@@ -890,7 +1108,9 @@ def export_route_html(snap_data, visited_indices, opt_indices, idx_to_id, output
         snap_idx=snap_idx,
         failed_edges=failed_edges,
         routing_mode=routing_mode,
-        model_used_nodes=model_used_nodes
+        model_used_nodes=model_used_nodes,
+        frames=frames,
+        **kwargs
     )
 
 
@@ -908,6 +1128,9 @@ if __name__ == "__main__":
     parser.add_argument("--auto", action="store_true", help="Auto-play route walk to completion.")
     parser.add_argument("--delay", type=float, default=0.5, help="Delay in seconds between steps during auto-play (default: 0.5).")
     parser.add_argument("--export-html", "--html", type=str, nargs='?', const="interactive_route.html", default=None, help="File name of the exported 3D Plotly HTML visualization of the simulated path.")
+    parser.add_argument("--multi-snap", "--all-snaps", action="store_true", help="Evaluate route and export multi-snapshot slider in HTML visualization across dataset snapshots.")
+    parser.add_argument("--num-snaps", type=int, default=None, help="Number of snapshots to simulate for multi-snapshot slider (default: all available snapshots).")
+    parser.add_argument("--run-idx", "--run", type=int, default=0, help="Run index to load from multi-run dataset directory (default: 0).")
     args = parser.parse_args()
 
     import numpy as np
@@ -952,6 +1175,7 @@ if __name__ == "__main__":
         onnx_path=args.onnx,
         max_hops=args.max_hops,
         snap_idx=args.snap_idx,
+        run_idx=args.run_idx,
         routing_mode=args.routing_mode,
         allow_gs_relays=args.allow_gs_relays
     )
@@ -962,5 +1186,7 @@ if __name__ == "__main__":
         dst=args.dst,
         auto_play=args.auto,
         delay=args.delay,
-        export_html=args.export_html
+        export_html=args.export_html,
+        multi_snap=args.multi_snap,
+        num_snaps=args.num_snaps
     )
