@@ -20,7 +20,7 @@ def load_ground_stations_from_json(json_path: str):
         stations.append(GroundStation(s_id, lat, lon, alt))
     return stations
 
-def load_existing_dataset(dataset_path: str, run_idx: int = None):
+def load_existing_dataset(dataset_path: str, run_idx: int = 0):
     """
     Loads network topology from an existing dataset JSONL file or directory containing topology dataset JSONL file(s).
     Reconstructs network graphs over timesteps, solves shortest paths for ground station pairs,
@@ -40,11 +40,12 @@ def load_existing_dataset(dataset_path: str, run_idx: int = None):
             jsonl_files = sorted(glob.glob(os.path.join(dataset_path, "topology*.jsonl")))
             if not jsonl_files:
                 jsonl_files = sorted(glob.glob(os.path.join(dataset_path, "*.jsonl")))
-            if run_idx is not None and jsonl_files:
-                if 0 <= run_idx < len(jsonl_files):
-                    jsonl_files = [jsonl_files[run_idx]]
-                else:
-                    print(f"Warning: run_idx {run_idx} is out of range (0..{len(jsonl_files)-1}). Loading all files.")
+            if jsonl_files:
+                num_avail = len(jsonl_files)
+                selected_run = run_idx if (isinstance(run_idx, int) and 0 <= run_idx < num_avail) else 0
+                jsonl_files = [jsonl_files[selected_run]]
+                if num_avail > 1:
+                    print(f"Loaded run {selected_run+1} of {num_avail} ('{os.path.basename(jsonl_files[0])}') from '{dataset_path}'.")
     else:
         jsonl_files = [dataset_path]
 
@@ -122,7 +123,7 @@ def main(
     gs_1="London", gs_2="Tokyo", stations_file=None,
     duration=1800.0, step=60.0,
     min_elevation=25.0, inter_plane_strategy='closest', gsl_strategy='all_visible',
-    export_dataset=True, visualization=True, load_dataset=None, run_idx=None
+    export_dataset=True, visualization=True, load_dataset=None, run_idx=0
 ):
     import pandas as pd
     from src import (
@@ -245,7 +246,7 @@ if __name__ == "__main__":
     parser.add_argument("--export-dataset", action=argparse.BooleanOptionalAction, default=True, help="Export topology and routing dataset JSONL files (default: True). Use --no-export-dataset to skip.")
     parser.add_argument("--visualization", "--viz", dest="visualization", action=argparse.BooleanOptionalAction, default=True, help="Generate interactive 3D HTML visualization (default: True). Use --no-visualization to skip.")
     parser.add_argument("--load-dataset", "--load-dir", dest="load_dataset", type=str, default=None, help="Path to an existing dataset directory or topology_dataset.jsonl file to load instead of generating a new simulation.")
-    parser.add_argument("--run-idx", "--run", type=int, default=None, help="Run index to load from multi-run dataset directory (e.g. 0 for run 1). If not specified, loads all runs.")
+    parser.add_argument("--run-idx", "--run", type=int, default=0, help="Run index to load from multi-run dataset directory (default: 0).")
     
     args = parser.parse_args()
     main(
