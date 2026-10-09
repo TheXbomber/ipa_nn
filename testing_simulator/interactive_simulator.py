@@ -401,6 +401,8 @@ class InteractiveRoutingSimulator:
         model_used_nodes = set()
         ingress_node = None
         sticky_model_active = False
+        hop_count = 0
+        hop_decisions = {}
 
         while len(visited) <= self.max_hops and curr != dst_idx:
             raw_nbrs = list(full_topo_graph.neighbors(curr))
@@ -443,46 +445,89 @@ class InteractiveRoutingSimulator:
                     if mode in ["strict_pif", "sticky_model"]:
                         sticky_model_active = True
 
+            inp_tensor, feat_vector, _ = self._compute_input_tensor(
+                snap_data, curr, dst_idx, ingress_node, neighbors, if_states, coords_m
+            )
+            t_inf_start = time.perf_counter()
+            if self.use_onnx:
+                raw_logits = self.onnx_session.run([self.onnx_output_name], {self.onnx_input_name: inp_tensor.numpy().astype(np.float32)})[0][0]
+            elif self.is_gcn:
+                curr_t = torch.tensor([curr], dtype=torch.long, device=self.device)
+                dst_t = torch.tensor([dst_idx], dtype=torch.long, device=self.device)
+                with torch.no_grad():
+                    raw_logits = self.pytorch_model(snap_data.x.to(self.device), snap_data.edge_index.to(self.device), curr_t, dst_t)[0].cpu().numpy()
+            else:
+                with torch.no_grad():
+                    raw_logits = self.pytorch_model(inp_tensor.to(self.device))[0].cpu().numpy()
+            t_inf_end = time.perf_counter()
+            hop_inf_us = (t_inf_end - t_inf_start) * 1e6
+
+            masked_logits = raw_logits.copy()
+            mask_reasons = [""] * 9
+            if 0 <= ingress_port < self.max_degree:
+                masked_logits[ingress_port] = -float('inf')
+                mask_reasons[ingress_port] = "[MASKED: INGRESS SPLIT-HORIZON]"
+            for idx_nbr, nbr in enumerate(neighbors[:self.max_degree]):
+                if nbr in visited and idx_nbr != ingress_port:
+                    v_count = visited.count(nbr)
+                    masked_logits[idx_nbr] -= 10.0 * v_count
+                    mask_reasons[idx_nbr] = f"[SOFT DECAY: VISITED ({v_count}x)]"
+            if not self.allow_gs_relays:
+                for idx_nbr, nbr in enumerate(neighbors[:self.max_degree]):
+                    if ((snap_data.x[nbr, 3].item() == 0.0) or idx_to_id[nbr].startswith("gs_")) and nbr != dst_idx:
+                        masked_logits[idx_nbr] = -float('inf')
+                        mask_reasons[idx_nbr] = "[MASKED: INTERMEDIATE GROUND STATION]"
+            for idx_nbr, st in enumerate(if_states[:self.max_degree]):
+                if st == 0:
+                    masked_logits[idx_nbr] = -float('inf')
+                    mask_reasons[idx_nbr] = "[LINK DOWN]"
+
+            probabilities = softmax_np(masked_logits) * 100.0
+            sorted_candidate_ports = np.argsort(-masked_logits)
+            top1_raw = int(np.argmax(raw_logits))
+
             if use_model:
                 if curr != dst_idx:
                     model_used_nodes.add(curr)
-                inp_tensor, feat_vector, _ = self._compute_input_tensor(
-                    snap_data, curr, dst_idx, ingress_node, neighbors, if_states, coords_m
-                )
-                if self.use_onnx:
-                    raw_logits = self.onnx_session.run([self.onnx_output_name], {self.onnx_input_name: inp_tensor.numpy().astype(np.float32)})[0][0]
-                elif self.is_gcn:
-                    curr_t = torch.tensor([curr], dtype=torch.long, device=self.device)
-                    dst_t = torch.tensor([dst_idx], dtype=torch.long, device=self.device)
-                    with torch.no_grad():
-                        raw_logits = self.pytorch_model(snap_data.x.to(self.device), snap_data.edge_index.to(self.device), curr_t, dst_t)[0].cpu().numpy()
-                else:
-                    with torch.no_grad():
-                        raw_logits = self.pytorch_model(inp_tensor.to(self.device))[0].cpu().numpy()
-
-                masked_logits = raw_logits.copy()
-                if 0 <= ingress_port < self.max_degree:
-                    masked_logits[ingress_port] = -float('inf')
-                for idx_nbr, nbr in enumerate(neighbors[:self.max_degree]):
-                    if nbr in visited and idx_nbr != ingress_port:
-                        masked_logits[idx_nbr] -= 10.0 * visited.count(nbr)
-                if not self.allow_gs_relays:
-                    for idx_nbr, nbr in enumerate(neighbors[:self.max_degree]):
-                        if ((snap_data.x[nbr, 3].item() == 0.0) or idx_to_id[nbr].startswith("gs_")) and nbr != dst_idx:
-                            masked_logits[idx_nbr] = -float('inf')
-                for idx_nbr, st in enumerate(if_states[:self.max_degree]):
-                    if st == 0:
-                        masked_logits[idx_nbr] = -float('inf')
-
-                sorted_ports = np.argsort(-masked_logits)
-                valid_ports = [p for p in sorted_ports if masked_logits[p] > -1e8 and p < len(neighbors)]
-                if valid_ports:
-                    port_selected = valid_ports[0]
-                else:
-                    port_selected = self.max_degree
+                port_selected = self.max_degree
+                selection_type = "EXPLICIT DROP"
+                for p in sorted_candidate_ports:
+                    if p < len(neighbors) and p < len(if_states) and if_states[p] == 1 and masked_logits[p] > -1e8:
+                        port_selected = p
+                        if mode in ["strict_pif", "sticky_model"] and sticky_model_active:
+                            selection_type = "STRICT PIF ROUTE"
+                        elif mode not in ["full_ipa", "always_model"]:
+                            selection_type = "TABLE LINK FAILURE -> FALLBACK TO MODEL"
+                        else:
+                            selection_type = "PRIMARY TOP-1 ROUTE" if p == top1_raw else "RANK-BASED ACTIVE FALLBACK"
+                        break
             else:
                 port_selected = table_port
-            
+                selection_type = "MATCH-ACTION TABLE ROUTE"
+                hop_inf_us = 0.0
+
+            dec = self._build_hop_decision(
+                hop_count=hop_count,
+                curr_node_id=idx_to_id[curr],
+                dst_node_id=idx_to_id[dst_idx],
+                routing_mode=mode,
+                selection_type=selection_type,
+                port_selected=port_selected,
+                hop_inf_us=hop_inf_us,
+                table_port=table_port,
+                neighbors=neighbors,
+                idx_to_id=idx_to_id,
+                if_states=if_states,
+                raw_logits=raw_logits,
+                probabilities=probabilities,
+                mask_reasons=mask_reasons,
+                max_degree=self.max_degree
+            )
+            curr_node_str = idx_to_id[curr]
+            if curr_node_str not in hop_decisions:
+                hop_decisions[curr_node_str] = []
+            hop_decisions[curr_node_str].append(dec)
+
             if port_selected >= len(neighbors) or port_selected == self.max_degree:
                 break
             next_node = neighbors[port_selected]
@@ -492,6 +537,7 @@ class InteractiveRoutingSimulator:
             ingress_node = curr
             curr = next_node
             visited.append(curr)
+            hop_count += 1
 
         try:
             active_g = get_active_graph()
@@ -510,10 +556,100 @@ class InteractiveRoutingSimulator:
             'failed_edges': list(failed_set),
             'model_used_nodes': model_used_nodes,
             'label': f"Snapshot {snap_idx}",
-            'desc': desc
+            'desc': desc,
+            'hop_decisions': hop_decisions
         }
 
-    def _export_session_html(self, snap_data, visited, opt_p, idx_to_id, export_html, snap_idx, failed_set, current_mode, model_used_nodes, multi_snap=False, num_snaps=None, src_idx=None, dst_idx=None):
+    def _build_hop_decision(self, hop_count, curr_node_id, dst_node_id, routing_mode,
+                            selection_type, port_selected, hop_inf_us, table_port,
+                            neighbors, idx_to_id, if_states, raw_logits,
+                            probabilities, mask_reasons, max_degree):
+        """Constructs a serializable dictionary of hop routing decisions & interface port status."""
+        selected_nbr_name = idx_to_id[neighbors[port_selected]] if port_selected < len(neighbors) else (
+            'EXPLICIT DROP' if port_selected == max_degree else 'N/A'
+        )
+        table_nbr_name = idx_to_id[neighbors[table_port]] if (table_port is not None and table_port < len(neighbors)) else (
+            'EXPLICIT DROP' if table_port == max_degree else 'N/A'
+        )
+        table_status = (
+            'UP' if (table_port < len(if_states) and if_states[table_port] == 1) else 'DOWN'
+        ) if (table_port is not None and table_port < len(neighbors)) else 'N/A'
+
+        ports_info = []
+        for p in range(max_degree + 1):
+            if p < max_degree:
+                if p < len(neighbors):
+                    nbr_id = idx_to_id[neighbors[p]]
+                    link_status = 'UP' if (p < len(if_states) and if_states[p] == 1) else 'DOWN'
+                    raw_l = f"{raw_logits[p]:+.3f}" if raw_logits is not None else "N/A"
+                    prob_s = f"{probabilities[p]:5.1f}%" if probabilities is not None else "N/A"
+                    mask_r = mask_reasons[p] if mask_reasons else ""
+                    is_selected = (p == port_selected)
+                    is_table = (table_port is not None and p == table_port)
+                else:
+                    nbr_id = 'N/A'
+                    link_status = 'N/A'
+                    raw_l = f"{raw_logits[p]:+.3f}" if raw_logits is not None else "N/A"
+                    prob_s = f"{probabilities[p]:5.1f}%" if probabilities is not None else "N/A"
+                    mask_r = "[UNUSED PORT]"
+                    is_selected = (p == port_selected)
+                    is_table = False
+            else:
+                # Port 8: Explicit Drop
+                nbr_id = 'EXPLICIT DROP'
+                link_status = 'N/A'
+                raw_l = f"{raw_logits[max_degree]:+.3f}" if raw_logits is not None else "N/A"
+                prob_s = f"{probabilities[max_degree]:5.1f}%" if probabilities is not None else "N/A"
+                mask_r = ""
+                is_selected = (port_selected == max_degree)
+                is_table = (table_port == max_degree)
+
+            status_tag = ""
+            if is_selected:
+                status_tag = f"[SELECTED: {selection_type}]"
+            elif mask_r:
+                status_tag = mask_r
+            if is_table and not is_selected:
+                if status_tag:
+                    status_tag += " [TABLE TARGET]"
+                else:
+                    status_tag = "[TABLE TARGET]"
+
+            ports_info.append({
+                'port': int(p),
+                'neighbor': str(nbr_id),
+                'status': str(link_status),
+                'raw_logit': str(raw_l),
+                'prob': str(prob_s),
+                'action': str(status_tag),
+                'is_selected': bool(is_selected),
+                'is_table': bool(is_table)
+            })
+
+        table_info = "N/A"
+        if table_port is not None:
+            if table_port < len(neighbors):
+                table_info = f"Port {table_port} ({table_nbr_name}) [{table_status}]"
+            elif table_port == max_degree:
+                table_info = "Port 8 (EXPLICIT DROP)"
+
+        return {
+            'hop_count': int(hop_count),
+            'curr': str(curr_node_id),
+            'dst': str(dst_node_id),
+            'mode': str(routing_mode),
+            'selection_type': str(selection_type),
+            'port_selected': int(port_selected),
+            'selected_neighbor': str(selected_nbr_name),
+            'hop_inf_us': float(hop_inf_us),
+            'table_port': int(table_port) if table_port is not None else None,
+            'table_neighbor': str(table_nbr_name),
+            'table_status': str(table_status),
+            'table_info': str(table_info),
+            'ports': ports_info
+        }
+
+    def _export_session_html(self, snap_data, visited, opt_p, idx_to_id, export_html, snap_idx, failed_set, current_mode, model_used_nodes, multi_snap=False, num_snaps=None, src_idx=None, dst_idx=None, hop_decisions=None):
         if not export_html:
             return
         if multi_snap and len(self.dataset) > 1:
@@ -542,14 +678,15 @@ class InteractiveRoutingSimulator:
                         'failed_edges': list(failed_set),
                         'model_used_nodes': model_used_nodes,
                         'label': f"Snapshot {snap_idx}",
-                        'desc': desc
+                        'desc': desc,
+                        'hop_decisions': hop_decisions or {}
                     })
                 else:
                     f = self.simulate_path_for_snapshot(s_i, src_name, dst_name, routing_mode=current_mode)
                     frames.append(f)
             export_route_html(frames=frames, output_path=export_html, model_name=self.model_name, dataset_name=self.dataset_name, snap_idx=snap_idx, routing_mode=current_mode)
         else:
-            export_route_html(snap_data, visited, opt_p, idx_to_id, export_html, model_name=self.model_name, dataset_name=self.dataset_name, snap_idx=snap_idx, failed_edges=failed_set, routing_mode=current_mode, model_used_nodes=model_used_nodes)
+            export_route_html(snap_data, visited, opt_p, idx_to_id, export_html, model_name=self.model_name, dataset_name=self.dataset_name, snap_idx=snap_idx, failed_edges=failed_set, routing_mode=current_mode, model_used_nodes=model_used_nodes, hop_decisions=hop_decisions)
 
     def run_interactive_session(self, snap_idx=0, src=None, dst=None, auto_play=False, delay=0.5, export_html=None, multi_snap=False, num_snaps=None):
         """Runs the interactive hop-by-hop simulator loop for a selected route."""
@@ -632,6 +769,7 @@ class InteractiveRoutingSimulator:
         ingress_node = None
         ttl_remaining = self.max_hops
         hop_count = 0
+        hop_decisions = {}
         current_auto = True if multi_snap else auto_play
         current_delay = 0.0 if multi_snap else delay
         total_inf_time_us = 0.0
@@ -696,7 +834,7 @@ class InteractiveRoutingSimulator:
                         opt_p = nx.dijkstra_path(active_g, src_idx, dst_idx, weight='weight')
                     except Exception:
                         opt_p = []
-                    self._export_session_html(snap_data, visited, opt_p, idx_to_id, export_html, snap_idx, failed_set, current_mode, model_used_nodes, multi_snap=multi_snap, num_snaps=num_snaps, src_idx=src_idx, dst_idx=dst_idx)
+                    self._export_session_html(snap_data, visited, opt_p, idx_to_id, export_html, snap_idx, failed_set, current_mode, model_used_nodes, multi_snap=multi_snap, num_snaps=num_snaps, src_idx=src_idx, dst_idx=dst_idx, hop_decisions=hop_decisions)
                 break
 
             # Determine Neighbors from full topology
@@ -828,6 +966,28 @@ class InteractiveRoutingSimulator:
                 selection_type = "MATCH-ACTION TABLE ROUTE"
                 hop_inf_us = 0.0
 
+            dec = self._build_hop_decision(
+                hop_count=hop_count,
+                curr_node_id=idx_to_id[curr],
+                dst_node_id=idx_to_id[dst_idx],
+                routing_mode=current_mode,
+                selection_type=selection_type,
+                port_selected=port_selected,
+                hop_inf_us=hop_inf_us,
+                table_port=table_port,
+                neighbors=neighbors,
+                idx_to_id=idx_to_id,
+                if_states=if_states,
+                raw_logits=raw_logits,
+                probabilities=probabilities,
+                mask_reasons=mask_reasons,
+                max_degree=self.max_degree
+            )
+            curr_node_str = idx_to_id[curr]
+            if curr_node_str not in hop_decisions:
+                hop_decisions[curr_node_str] = []
+            hop_decisions[curr_node_str].append(dec)
+
             # Print Hop Dashboard Panel (suppressed when multi_snap is active)
             if not multi_snap:
                 self._render_dashboard(
@@ -876,7 +1036,7 @@ class InteractiveRoutingSimulator:
                         opt_p = nx.dijkstra_path(active_g, src_idx, dst_idx, weight='weight')
                     except Exception:
                         opt_p = []
-                    self._export_session_html(snap_data, visited, opt_p, idx_to_id, export_html, snap_idx, failed_set, current_mode, model_used_nodes, multi_snap=multi_snap, num_snaps=num_snaps, src_idx=src_idx, dst_idx=dst_idx)
+                    self._export_session_html(snap_data, visited, opt_p, idx_to_id, export_html, snap_idx, failed_set, current_mode, model_used_nodes, multi_snap=multi_snap, num_snaps=num_snaps, src_idx=src_idx, dst_idx=dst_idx, hop_decisions=hop_decisions)
                 break
 
             next_node = neighbors[port_selected]
@@ -898,7 +1058,7 @@ class InteractiveRoutingSimulator:
                         opt_p = nx.dijkstra_path(active_g, src_idx, dst_idx, weight='weight')
                     except Exception:
                         opt_p = []
-                    self._export_session_html(snap_data, visited, opt_p, idx_to_id, export_html, snap_idx, failed_set, current_mode, model_used_nodes, multi_snap=multi_snap, num_snaps=num_snaps, src_idx=src_idx, dst_idx=dst_idx)
+                    self._export_session_html(snap_data, visited, opt_p, idx_to_id, export_html, snap_idx, failed_set, current_mode, model_used_nodes, multi_snap=multi_snap, num_snaps=num_snaps, src_idx=src_idx, dst_idx=dst_idx, hop_decisions=hop_decisions)
                 break
             elif user_cmd == 'a' or user_cmd == 'auto':
                 current_auto = True
@@ -935,6 +1095,7 @@ class InteractiveRoutingSimulator:
                 ingress_node = None
                 ttl_remaining = self.max_hops
                 hop_count = 0
+                hop_decisions = {}
                 current_auto = False
                 sticky_model_active = False
                 print(f"\nReset packet walk to source '{idx_to_id[src_idx]}'.")

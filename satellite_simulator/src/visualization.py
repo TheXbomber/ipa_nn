@@ -1109,6 +1109,13 @@ def inject_hover_highlight_script(html_content: str, G: nx.Graph = None, frames:
         for f in frames:
             g = f.get('topo_graph') if isinstance(f, dict) else f
             f_adj, f_inf = extract_graph_adjacency_and_info(g)
+            f_decisions = f.get('hop_decisions', {}) if isinstance(f, dict) else {}
+            if f_decisions:
+                for nid_str, dec in f_decisions.items():
+                    if str(nid_str) in f_inf:
+                        f_inf[str(nid_str)]['hop_decision'] = dec
+                    else:
+                        f_inf[str(nid_str)] = {'type': 'Satellite', 'hop_decision': dec}
             frames_adjacency.append(f_adj)
             frames_info.append(f_inf)
         node_adjacency = frames_adjacency[0]
@@ -1178,7 +1185,7 @@ def inject_hover_highlight_script(html_content: str, G: nx.Graph = None, frames:
             // Inject HUD Container Panel
             var hud = document.createElement("div");
             hud.id = "hover-node-hud";
-            hud.style.cssText = "position: absolute; top: 16px; right: 16px; background: rgba(11, 15, 25, 0.92); backdrop-filter: blur(12px); color: #f8fafc; border: 1px solid rgba(56, 189, 248, 0.6); border-radius: 10px; padding: 12px 18px; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 13px; z-index: 9999; pointer-events: none; display: none; box-shadow: 0 8px 32px rgba(0,0,0,0.7); line-height: 1.5; min-width: 240px;";
+            hud.style.cssText = "position: absolute; top: 16px; right: 16px; background: rgba(11, 15, 25, 0.94); backdrop-filter: blur(12px); color: #f8fafc; border: 1px solid rgba(56, 189, 248, 0.6); border-radius: 10px; padding: 12px 18px; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 13px; z-index: 9999; pointer-events: none; display: none; box-shadow: 0 8px 32px rgba(0,0,0,0.7); line-height: 1.5; min-width: 240px; scrollbar-width: thin; scrollbar-color: rgba(56,189,248,0.5) rgba(11,15,25,0.5);";
             if (gd.parentNode) gd.parentNode.style.position = "relative";
             (gd.parentNode || document.body).appendChild(hud);
 
@@ -1232,6 +1239,78 @@ def inject_hover_highlight_script(html_content: str, G: nx.Graph = None, frames:
                 var closeBtn = isClicked ? "<button id='hud-close-btn' title='Close highlight' style='position:absolute; top:10px; right:10px; background:rgba(255,255,255,0.08); border:1px solid rgba(255,255,255,0.2); border-radius:5px; color:#cbd5e1; font-size:15px; font-weight:bold; line-height:1; width:22px; height:22px; cursor:pointer; display:flex; align-items:center; justify-content:center; transition:all 0.15s ease;' onmouseover='this.style.color=\"#ffffff\";this.style.background=\"rgba(239,68,68,0.5)\";this.style.borderColor=\"#ef4444\";' onmouseout='this.style.color=\"#cbd5e1\";this.style.background=\"rgba(255,255,255,0.08)\";this.style.borderColor=\"rgba(255,255,255,0.2)\";'>&times;</button>" : "";
                 var titlePad = isClicked ? "padding-right:26px;" : "";
 
+                var decHtml = "";
+                var hasHopDecision = false;
+                if (info.hop_decision) {
+                    var decList = Array.isArray(info.hop_decision) ? info.hop_decision : [info.hop_decision];
+                    if (decList.length > 0) {
+                        hasHopDecision = true;
+                        for (var dIdx = 0; dIdx < decList.length; dIdx++) {
+                            var dec = decList[dIdx];
+                            var tblTargetStr = dec.table_info || "N/A";
+                            var infStr = (typeof dec.hop_inf_us === 'number') ? (dec.hop_inf_us.toFixed(2) + " μs") : (dec.hop_inf_us || "0.00 μs");
+                            var hopNumStr = (typeof dec.hop_count === 'number') ? (dec.hop_count < 10 ? "0" + dec.hop_count : "" + dec.hop_count) : ("" + dec.hop_count);
+
+                            decHtml += "<div style='border-top:1px solid rgba(255,255,255,0.12); margin-top:10px; padding-top:8px;'>";
+                            decHtml += "<div style='display:flex; justify-content:space-between; align-items:center; margin-bottom:5px;'>";
+                            decHtml += "<span style='color:#38bdf8; font-weight:bold; font-size:13px;'>⚡ Hop " + hopNumStr + " Forwarding</span>";
+                            decHtml += "<span style='color:#c084fc; font-size:10.5px; background:rgba(192,132,252,0.15); border:1px solid rgba(192,132,252,0.3); border-radius:4px; padding:1px 6px;'>Target: " + (dec.dst || "N/A") + "</span>";
+                            decHtml += "</div>";
+
+                            decHtml += "<div style='font-size:11.5px; line-height:1.45; margin-bottom:6px;'>";
+                            decHtml += "<div><span style='color:#94a3b8;'>Next Hop:</span> <b style='color:#facc15;'>Port " + dec.port_selected + " &rarr; " + (dec.selected_neighbor || "N/A") + "</b> <span style='color:#4ade80; font-size:10.5px;'>[" + (dec.selection_type || "") + "]</span></div>";
+                            decHtml += "<div><span style='color:#94a3b8;'>Mode:</span> <span style='color:#38bdf8;'>" + (dec.mode || "N/A") + "</span> | <span style='color:#94a3b8;'>Table Route:</span> <span style='color:#60a5fa;'>" + tblTargetStr + "</span></div>";
+                            decHtml += "<div><span style='color:#94a3b8;'>Inference Latency:</span> <span style='color:#c084fc;'>" + infStr + "</span></div>";
+                            decHtml += "</div>";
+
+                            if (dec.ports && dec.ports.length > 0) {
+                                decHtml += "<table style='width:100%; border-collapse:collapse; font-size:11px; text-align:left; background:rgba(0,0,0,0.35); border-radius:6px; overflow:hidden;'>";
+                                decHtml += "<thead><tr style='background:rgba(255,255,255,0.06); color:#94a3b8; border-bottom:1px solid rgba(255,255,255,0.12);'>";
+                                decHtml += "<th style='padding:3px 5px; font-weight:600;'>Port</th>";
+                                decHtml += "<th style='padding:3px 5px; font-weight:600;'>Neighbor</th>";
+                                decHtml += "<th style='padding:3px 5px; font-weight:600; text-align:center;'>Link</th>";
+                                decHtml += "<th style='padding:3px 5px; font-weight:600; text-align:right;'>Logit</th>";
+                                decHtml += "<th style='padding:3px 5px; font-weight:600; text-align:right;'>Prob</th>";
+                                decHtml += "<th style='padding:3px 5px; font-weight:600;'>Action Status</th>";
+                                decHtml += "</tr></thead><tbody>";
+
+                                for (var pI = 0; pI < dec.ports.length; pI++) {
+                                    var pt = dec.ports[pI];
+                                    var isSel = pt.is_selected;
+                                    var rowBg = isSel ? "background:rgba(56,189,248,0.18); border-left:3px solid #38bdf8;" : "border-bottom:1px solid rgba(255,255,255,0.03);";
+                                    var linkColor = (pt.status === 'UP') ? "#4ade80" : ((pt.status === 'DOWN') ? "#f87171" : "#64748b");
+                                    var linkText = (pt.status === 'UP') ? "UP" : ((pt.status === 'DOWN') ? "DOWN" : "-");
+                                    var nbrColor = isSel ? "#38bdf8; font-weight:bold" : "#cbd5e1";
+                                    var actColor = isSel ? "#38bdf8; font-weight:bold" : (pt.is_table ? "#60a5fa" : ((pt.status === 'DOWN') ? "#f87171" : "#94a3b8"));
+
+                                    decHtml += "<tr style='" + rowBg + "'>";
+                                    decHtml += "<td style='padding:2px 5px; color:#e2e8f0; font-family:monospace;'>Port " + pt.port + "</td>";
+                                    decHtml += "<td style='padding:2px 5px; color:" + nbrColor + ";'>" + pt.neighbor + "</td>";
+                                    decHtml += "<td style='padding:2px 5px; text-align:center; color:" + linkColor + "; font-weight:bold; font-size:10px;'>" + linkText + "</td>";
+                                    decHtml += "<td style='padding:2px 5px; text-align:right; color:#94a3b8; font-family:monospace;'>" + pt.raw_logit + "</td>";
+                                    decHtml += "<td style='padding:2px 5px; text-align:right; color:" + (isSel ? "#4ade80; font-weight:bold" : "#e2e8f0") + "; font-family:monospace;'>" + pt.prob + "</td>";
+                                    decHtml += "<td style='padding:2px 5px; color:" + actColor + "; font-size:10px;'>" + pt.action + "</td>";
+                                    decHtml += "</tr>";
+                                }
+                                decHtml += "</tbody></table>";
+                            }
+                            decHtml += "</div>";
+                        }
+                    }
+                }
+
+                if (hasHopDecision) {
+                    hud.style.minWidth = "420px";
+                    hud.style.maxWidth = "540px";
+                    hud.style.maxHeight = "85vh";
+                    hud.style.overflowY = "auto";
+                } else {
+                    hud.style.minWidth = "240px";
+                    hud.style.maxWidth = "320px";
+                    hud.style.maxHeight = "";
+                    hud.style.overflowY = "";
+                }
+
                 hud.style.display = "block";
                 hud.style.pointerEvents = isClicked ? "auto" : "none";
                 hud.innerHTML = closeBtn +
@@ -1239,7 +1318,8 @@ def inject_hover_highlight_script(html_content: str, G: nx.Graph = None, frames:
                                 "<div><span style='color:#94a3b8;'>Type:</span> <span style='color:#facc15; font-weight:bold;'>" + (info.type || 'Node') + planeStr + "</span></div>" +
                                 "<div><span style='color:#94a3b8;'>Position:</span> <span style='color:#e2e8f0;'>" + (info.lat_lon || 'N/A') + "</span></div>" +
                                 "<div><span style='color:#94a3b8;'>Connected Links:</span> <span style='color:#4ade80; font-weight:bold;'>" + links.length + " links</span></div>" +
-                                (isClicked ? "<div style='margin-top:6px; font-size:11px; color:#94a3b8; font-style:italic;'>Press &times; to close highlight view</div>" : "<div style='margin-top:6px; font-size:11px; color:#64748b; font-style:italic;'>Click node to highlight connected links</div>");
+                                decHtml +
+                                (isClicked ? "<div style='margin-top:8px; font-size:11px; color:#94a3b8; font-style:italic;'>Press &times; to close highlight view</div>" : "<div style='margin-top:8px; font-size:11px; color:#64748b; font-style:italic;'>Click node to inspect & lock view</div>");
 
                 if (isClicked) {
                     var btn = document.getElementById("hud-close-btn");
@@ -1571,7 +1651,8 @@ def export_route_html(
     title: str = None,
     sim_results: dict[float, tuple[nx.Graph, list[dict]]] = None,
     highlight_pair: tuple[str, str] = None,
-    frames: list[dict] = None
+    frames: list[dict] = None,
+    hop_decisions: dict = None
 ):
     """
     Exports interactive Plotly 3D HTML visualization comparing simulated / active path
@@ -1734,7 +1815,8 @@ def export_route_html(
                 'label': f.get('label', f"Snapshot {s_idx}"),
                 'desc': p_desc,
                 'slider_prefix': "Snapshot: ",
-                'snap_idx': s_idx
+                'snap_idx': s_idx,
+                'hop_decisions': f.get('hop_decisions', {})
             })
     else:
         # Single snapshot
@@ -1815,7 +1897,8 @@ def export_route_html(
             'topo_graph': topo_graph,
             'label': f"Snapshot {snap_idx}",
             'desc': p_desc,
-            'slider_prefix': "Snapshot: "
+            'slider_prefix': "Snapshot: ",
+            'hop_decisions': hop_decisions or {}
         })
 
     traces = []
