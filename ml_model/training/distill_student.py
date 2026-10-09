@@ -106,7 +106,7 @@ if __name__ == "__main__":
     parser.add_argument("--temperature", "-t", type=float, default=4.0, help="Distillation soft softmax temperature T (default: 4.0).")
     parser.add_argument("--alpha", "-a", type=float, default=0.4, help="Distillation loss weight alpha (soft vs hard) (default: 0.4).")
     parser.add_argument("--hidden-dim", type=int, default=64, help="Student MLP hidden dimension size (default: 64).")
-    parser.add_argument("--in-features", type=int, default=33, choices=[21, 25, 33, 42], help="Number of per-hop input features (21=compact, 25=cartesian, 33=full clean, 42=enhanced, default: 33).")
+    parser.add_argument("--in-features", type=int, default=42, choices=[21, 25, 33, 42], help="Number of per-hop input features (21=compact, 25=cartesian, 33=full clean, 42=enhanced, default: 42).")
     parser.add_argument("--teacher-model", "-i", type=str, required=True, help="Input path for trained GCN Teacher model checkpoint (.pt).")
     parser.add_argument("--output-model", "-o", type=str, default=None, help="Output name/path for distilled Student MLP model (.pt). Default: checkpoints/student_router.pt")
     parser.add_argument("--normalize-scale", action="store_true", help="Use scale-invariant normalized features (default: False, uses legacy scale).")
