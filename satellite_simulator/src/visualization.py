@@ -1194,11 +1194,20 @@ def inject_hover_highlight_script(html_content: str, G: nx.Graph = None, frames:
                 return null;
             }
 
+            function closeHighlight() {
+                selectedNodeId = null;
+                lastClickedNodeId = null;
+                hud.style.display = "none";
+                hud.style.pointerEvents = "none";
+                applyLinkHighlight(null);
+            }
+
             function renderHud(nodeId, isClicked) {
                 var nodeInfo = getActiveNodeInfo();
                 var nodeAdjacency = getActiveAdjacency();
                 if (!nodeId || !nodeInfo[nodeId]) {
                     hud.style.display = "none";
+                    hud.style.pointerEvents = "none";
                     return;
                 }
                 var info = nodeInfo[nodeId] || {};
@@ -1206,13 +1215,31 @@ def inject_hover_highlight_script(html_content: str, G: nx.Graph = None, frames:
                 var typeIcon = (info.type === 'Satellite') ? '🛰️' : '📡';
                 var planeStr = (info.plane !== null && info.plane !== undefined) ? (" | Plane " + info.plane + " #" + info.sat_idx) : "";
                 var statusBadge = isClicked ? "<span style='background:rgba(255,0,255,0.25); color:#ff77ff; border:1px solid #ff00ff; border-radius:4px; padding:1px 6px; font-size:11px; margin-left:8px;'>SELECTED</span>" : "";
+                var closeBtn = isClicked ? "<button id='hud-close-btn' title='Close highlight' style='position:absolute; top:10px; right:10px; background:rgba(255,255,255,0.08); border:1px solid rgba(255,255,255,0.2); border-radius:5px; color:#cbd5e1; font-size:15px; font-weight:bold; line-height:1; width:22px; height:22px; cursor:pointer; display:flex; align-items:center; justify-content:center; transition:all 0.15s ease;' onmouseover='this.style.color=\"#ffffff\";this.style.background=\"rgba(239,68,68,0.5)\";this.style.borderColor=\"#ef4444\";' onmouseout='this.style.color=\"#cbd5e1\";this.style.background=\"rgba(255,255,255,0.08)\";this.style.borderColor=\"rgba(255,255,255,0.2)\";'>&times;</button>" : "";
+                var titlePad = isClicked ? "padding-right:26px;" : "";
 
                 hud.style.display = "block";
-                hud.innerHTML = "<div style='color:#38bdf8; font-weight:bold; font-size:14px; border-bottom:1px solid rgba(255,255,255,0.12); padding-bottom:5px; margin-bottom:6px;'>" + typeIcon + " " + nodeId + statusBadge + "</div>" +
+                hud.style.pointerEvents = isClicked ? "auto" : "none";
+                hud.innerHTML = closeBtn +
+                                "<div style='color:#38bdf8; font-weight:bold; font-size:14px; border-bottom:1px solid rgba(255,255,255,0.12); padding-bottom:5px; margin-bottom:6px; " + titlePad + "'>" + typeIcon + " " + nodeId + statusBadge + "</div>" +
                                 "<div><span style='color:#94a3b8;'>Type:</span> <span style='color:#facc15; font-weight:bold;'>" + (info.type || 'Node') + planeStr + "</span></div>" +
                                 "<div><span style='color:#94a3b8;'>Position:</span> <span style='color:#e2e8f0;'>" + (info.lat_lon || 'N/A') + "</span></div>" +
                                 "<div><span style='color:#94a3b8;'>Connected Links:</span> <span style='color:#4ade80; font-weight:bold;'>" + links.length + " links</span></div>" +
-                                (isClicked ? "<div style='margin-top:6px; font-size:11px; color:#94a3b8; font-style:italic;'>Click node again to unselect</div>" : "<div style='margin-top:6px; font-size:11px; color:#64748b; font-style:italic;'>Click node to highlight connected links</div>");
+                                (isClicked ? "<div style='margin-top:6px; font-size:11px; color:#94a3b8; font-style:italic;'>Press &times; to close highlight view</div>" : "<div style='margin-top:6px; font-size:11px; color:#64748b; font-style:italic;'>Click node to highlight connected links</div>");
+
+                if (isClicked) {
+                    var btn = document.getElementById("hud-close-btn");
+                    if (btn) {
+                        btn.onmousedown = function(e) { if (e) e.stopPropagation(); };
+                        btn.onclick = function(e) {
+                            if (e) {
+                                e.stopPropagation();
+                                e.preventDefault();
+                            }
+                            closeHighlight();
+                        };
+                    }
+                }
             }
 
             function applyLinkHighlight(nodeId) {
@@ -1258,9 +1285,10 @@ def inject_hover_highlight_script(html_content: str, G: nx.Graph = None, frames:
             gd.on('plotly_unhover', function(data) {
                 if (selectedNodeId) return; // Keep locked on selected node
                 hud.style.display = "none";
+                hud.style.pointerEvents = "none";
             });
 
-            // 2. Click: Toggle selection on click (with 2000ms debounce for same node)
+            // 2. Click: Set selection on click (only closed by pressing the 'x' button in the HUD)
             gd.on('plotly_click', function(data) {
                 if (!data || !data.points || data.points.length === 0) return;
                 var clickedNodeId = extractNodeId(data.points[0]);
@@ -1268,16 +1296,16 @@ def inject_hover_highlight_script(html_content: str, G: nx.Graph = None, frames:
                 if (!clickedNodeId || !nodeInfo[clickedNodeId]) return;
 
                 var now = Date.now();
-                if (clickedNodeId === lastClickedNodeId && (now - lastClickTime) < 2000) {
+                if (clickedNodeId === lastClickedNodeId && (now - lastClickTime) < 500) {
                     return; // Ignore rapid double-fire from mouseup event
                 }
                 lastClickTime = now;
                 lastClickedNodeId = clickedNodeId;
 
-                var targetNodeId = (selectedNodeId === clickedNodeId) ? null : clickedNodeId;
-                selectedNodeId = targetNodeId;
+                // Always select the clicked node (do not toggle off by clicking again)
+                selectedNodeId = clickedNodeId;
 
-                renderHud(selectedNodeId, selectedNodeId !== null);
+                renderHud(selectedNodeId, true);
 
                 setTimeout(function() {
                     applyLinkHighlight(selectedNodeId);

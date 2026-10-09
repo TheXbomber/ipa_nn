@@ -969,7 +969,7 @@ class InteractiveRoutingSimulator:
         print("-" * 75)
         print(f"HOP {hop_count:02d} | Current Node: \033[1;36m{curr_node_id}\033[0m (idx: {curr_idx}) -> Target: \033[1;33m{dst_node_id}\033[0m (idx: {dst_idx})")
         print(f"Mode: \033[1;34m{mode_str}\033[0m | Table Route Target: \033[1;34m{tbl_info}\033[0m")
-        print(f"TTL Remaining: {ttl_remaining}/{self.max_hops} | Latency: \033[1;35m{hop_inf_us:.2f} μs\033[0m ({inf_ms:.3f} ms)")
+        print(f"TTL Remaining: {ttl_remaining}/{self.max_hops} | Inference time: \033[1;35m{hop_inf_us:.2f} μs\033[0m ({inf_ms:.3f} ms)")
         print(f"Visited Path:  {' -> '.join(visited_history)}")
         print("-" * 75)
         print(f"{'Port':<6} {'Neighbor Node':<14} {'Link Status':<12} {'Raw Logit':<11} {'Masked Prob':<12} {'Action Status'}")
