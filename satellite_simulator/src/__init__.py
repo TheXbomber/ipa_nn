@@ -5,12 +5,19 @@ from src.routing import RoutingSolver
 from src.simulator import SatelliteRoutingSimulator
 
 try:
-    from src.visualization import create_3d_visualization, create_animated_3d_visualization, export_visualization_html, export_route_html
+    from src.visualization import (
+        create_3d_visualization,
+        create_animated_3d_visualization,
+        export_visualization_html,
+        export_route_html,
+        format_path_metrics_desc
+    )
 except ImportError:
     create_3d_visualization = None
     create_animated_3d_visualization = None
     export_visualization_html = None
     export_route_html = None
+    format_path_metrics_desc = None
 
 __all__ = [
     'Satellite',
@@ -23,5 +30,6 @@ __all__ = [
     'create_animated_3d_visualization',
     'export_visualization_html',
     'export_route_html',
+    'format_path_metrics_desc',
     'SatelliteRoutingSimulator'
 ]

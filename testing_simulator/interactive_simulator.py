@@ -341,6 +341,16 @@ class InteractiveRoutingSimulator:
         inp_tensor = torch.tensor(feat_vector_list, dtype=torch.float32).unsqueeze(0)
         return inp_tensor, feat_vector_list, ingress_port
 
+    def _format_desc(self, snap_data, visited, opt_path, dst_idx):
+        try:
+            from src.visualization import format_path_metrics_desc
+        except ImportError:
+            from satellite_simulator.src.visualization import format_path_metrics_desc
+        coords_m = snap_data.x[:, :3] * 7e6
+        node_pos_np = coords_m.cpu().numpy() if hasattr(coords_m, 'cpu') else np.array(coords_m)
+        is_deliv = (len(visited) > 1 and visited[-1] == dst_idx)
+        return format_path_metrics_desc(node_pos_np, visited, opt_path, is_delivered=is_deliv)
+
     def simulate_path_for_snapshot(self, snap_idx, src, dst, routing_mode=None):
         """Simulates autonomous hop-by-hop packet walk on a snapshot without interactive prompts."""
         snap_data = self.dataset[snap_idx]
@@ -489,13 +499,7 @@ class InteractiveRoutingSimulator:
         except Exception:
             opt_path = []
 
-        desc = ""
-        if len(visited) > 1 and visited[-1] == dst_idx:
-            sim_dist_m = sum(full_topo_graph[u][v]['weight'] for u, v in zip(visited[:-1], visited[1:]))
-            lat_ms = (sim_dist_m / 299792458.0) * 1000.0
-            desc = f"{idx_to_id[src_idx]} → {idx_to_id[dst_idx]} | <b>{len(visited)-1} hops, {sim_dist_m/1000.0:.1f} km, {lat_ms:.2f} ms</b>"
-        else:
-            desc = f"{idx_to_id[src_idx]} → {idx_to_id[dst_idx]} | <b style='color:#ff5252;'>Undelivered / Dropped</b>"
+        desc = self._format_desc(snap_data, visited, opt_path, dst_idx)
 
         return {
             'snap_data': snap_data,
@@ -527,14 +531,7 @@ class InteractiveRoutingSimulator:
             for s_i in snap_iter:
                 if s_i == snap_idx:
                     # Exactly match interactive session for this snapshot (including any user-injected failures)
-                    coords_m = snap_data.x[:, :3] * 7e6
-                    desc = ""
-                    if len(visited) > 1 and visited[-1] == dst_idx:
-                        sim_dist_m = sum(float(torch.norm(coords_m[u] - coords_m[v]).item()) for u, v in zip(visited[:-1], visited[1:]))
-                        lat_ms = (sim_dist_m / 299792458.0) * 1000.0
-                        desc = f"{src_name} → {dst_name} | <b>{len(visited)-1} hops, {sim_dist_m/1000.0:.1f} km, {lat_ms:.2f} ms</b>"
-                    else:
-                        desc = f"{src_name} → {dst_name} | <b style='color:#ff5252;'>Undelivered / Dropped</b>"
+                    desc = self._format_desc(snap_data, visited, opt_p, dst_idx)
 
                     frames.append({
                         'snap_data': snap_data,

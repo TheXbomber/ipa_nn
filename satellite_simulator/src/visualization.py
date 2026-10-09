@@ -1437,6 +1437,70 @@ def build_3d_arrowheads(positions, indices, color='#00ffcc', name_prefix='Active
     )
 
 
+def format_path_metrics_desc(node_positions, visited_indices, opt_indices=None, is_delivered=None):
+    """
+    Computes hops, length (km), and latency (ms) for active and optimal paths,
+    as well as distance stretch and hop stretch. Returns a formatted HTML string.
+    """
+    if hasattr(node_positions, 'cpu'):
+        node_positions = node_positions.cpu().numpy()
+    elif hasattr(node_positions, 'numpy'):
+        node_positions = node_positions.numpy()
+
+    has_vis = bool(visited_indices and len(visited_indices) > 1)
+    has_opt = bool(opt_indices and len(opt_indices) > 1)
+
+    def _get_path_dist_m(path):
+        d = 0.0
+        for u, v in zip(path[:-1], path[1:]):
+            p_u = node_positions[u]
+            p_v = node_positions[v]
+            d += float(np.linalg.norm(p_u - p_v))
+        return d
+
+    if not has_vis:
+        if has_opt:
+            opt_hops = len(opt_indices) - 1
+            opt_dist_m = _get_path_dist_m(opt_indices)
+            opt_dist_km = opt_dist_m / 1000.0
+            opt_lat_ms = (opt_dist_m / 299792458.0) * 1000.0
+            return (
+                f"<b style='color:#ff5252;'>Active: Disconnected</b> | "
+                f"Opt: <b>{opt_hops} hops ({opt_dist_km:.1f} km, {opt_lat_ms:.2f} ms)</b>"
+            )
+        return "<b style='color:#ff5252;'>Path Disconnected</b>"
+
+    sim_hops = len(visited_indices) - 1
+    sim_dist_m = _get_path_dist_m(visited_indices)
+    sim_dist_km = sim_dist_m / 1000.0
+    sim_lat_ms = (sim_dist_m / 299792458.0) * 1000.0
+
+    if has_opt:
+        opt_hops = len(opt_indices) - 1
+        opt_dist_m = _get_path_dist_m(opt_indices)
+        opt_dist_km = opt_dist_m / 1000.0
+        opt_lat_ms = (opt_dist_m / 299792458.0) * 1000.0
+
+        if is_delivered is None:
+            is_delivered = (visited_indices[-1] == opt_indices[-1])
+
+        if is_delivered:
+            hop_stretch = (float(sim_hops) / float(opt_hops)) if opt_hops > 0 else 1.0
+            dist_stretch = (sim_dist_m / opt_dist_m) if opt_dist_m > 0 else 1.0
+            return (
+                f"Active: <b>{sim_hops} hops ({sim_dist_km:.1f} km, {sim_lat_ms:.2f} ms)</b> | "
+                f"Opt: <b>{opt_hops} hops ({opt_dist_km:.1f} km, {opt_lat_ms:.2f} ms)</b> | "
+                f"Stretch: <b>{dist_stretch:.2f}x</b> dist, <b>{hop_stretch:.2f}x</b> hops"
+            )
+        else:
+            return (
+                f"<b style='color:#ff5252;'>Active: Undelivered ({sim_hops} hops, {sim_dist_km:.1f} km)</b> | "
+                f"Opt: <b>{opt_hops} hops ({opt_dist_km:.1f} km, {opt_lat_ms:.2f} ms)</b>"
+            )
+    else:
+        return f"Active: <b>{sim_hops} hops ({sim_dist_km:.1f} km, {sim_lat_ms:.2f} ms)</b>"
+
+
 def export_route_html(
     snap_data=None,
     visited_indices=None,
@@ -1514,9 +1578,9 @@ def export_route_html(
                         if p['path'] is not None:
                             cur_p = p['path']
                             dist_km = p.get('distance_km', p.get('distance_m', 0.0) / 1000.0)
-                            p_desc = f"{src_gs} → {dst_gs} | <b>{p['hops']} hops, {dist_km:.1f} km, {p['latency_ms']:.2f} ms</b>"
+                            p_desc = f"Route: <b>{p['hops']} hops, {dist_km:.1f} km, {p['latency_ms']:.2f} ms</b>"
                         else:
-                            p_desc = f"{src_gs} → {dst_gs} | <b style='color:#ff5252;'>Disconnected</b>"
+                            p_desc = f"<b style='color:#ff5252;'>Disconnected</b>"
                         break
             else:
                 conn = [p for p in paths_t if p['path'] is not None]
@@ -1546,10 +1610,14 @@ def export_route_html(
         if not base_title:
             src_str = "Source"
             dst_str = "Destination"
-            if frames and frames[0].get('visited_indices') and frames[0].get('idx_to_id'):
-                v0 = frames[0]['visited_indices']
-                src_str = frames[0]['idx_to_id'].get(v0[0], "Source")
-                dst_str = frames[0]['idx_to_id'].get(v0[-1], "Destination")
+            if frames and frames[0].get('idx_to_id'):
+                f_map = frames[0]['idx_to_id']
+                if frames[0].get('visited_indices'):
+                    src_str = f_map.get(frames[0]['visited_indices'][0], "Source")
+                if frames[0].get('opt_indices') and len(frames[0]['opt_indices']) > 0:
+                    dst_str = f_map.get(frames[0]['opt_indices'][-1], "Destination")
+                elif frames[0].get('visited_indices'):
+                    dst_str = f_map.get(frames[0]['visited_indices'][-1], "Destination")
             dataset_sub = f"Dataset: <b>{dataset_name}</b> | " if dataset_name else ""
             model_sub = f"Model: <b>{model_name}</b> | " if model_name else ""
             mode_sub = f"Routing Mode: <b>{routing_mode}</b>" if routing_mode else ""
@@ -1600,12 +1668,7 @@ def export_route_html(
             
             p_desc = f.get('desc', "")
             if not p_desc:
-                if vis and len(vis) > 1:
-                    dist_m = sum(np.linalg.norm(node_positions[u] - node_positions[v]) for u, v in zip(vis[:-1], vis[1:]))
-                    lat_ms = (dist_m / 299792458.0) * 1000.0
-                    p_desc = f"<b>{len(vis)-1} hops, {dist_m/1000.0:.1f} km, {lat_ms:.2f} ms</b>"
-                else:
-                    p_desc = "<b style='color:#ff5252;'>Path Disconnected</b>"
+                p_desc = format_path_metrics_desc(node_positions, vis, opt_p)
 
             frames_list.append({
                 'node_positions': node_positions,
@@ -1680,18 +1743,14 @@ def export_route_html(
             opt_i = opt_indices or []
 
         src_name = idx_to_id[vis[0]] if vis else "Source"
-        dst_name = idx_to_id[vis[-1]] if vis else "Destination"
+        dst_name = idx_to_id[opt_i[-1]] if (opt_i and len(opt_i) > 0) else (idx_to_id[vis[-1]] if vis else "Destination")
         if base_title is None:
             dataset_sub = f"Dataset: <b>{dataset_name}</b> | " if dataset_name else ""
             model_sub = f"Model: <b>{model_name}</b> | " if model_name else ""
             mode_sub = f"Routing Mode: <b>{routing_mode}</b> | " if routing_mode else ""
             base_title = f"Satellite Network Route Visualization: {src_name} → {dst_name}<br><span style='font-size: 13px; color: #cbd5e1; font-weight: normal;'>{dataset_sub}{model_sub}{mode_sub}Snapshot Index: <b>{snap_idx}</b></span>"
 
-        p_desc = ""
-        if vis and len(vis) > 1:
-            dist_m = sum(np.linalg.norm(node_positions[u] - node_positions[v]) for u, v in zip(vis[:-1], vis[1:]))
-            lat_ms = (dist_m / 299792458.0) * 1000.0
-            p_desc = f"<b>{len(vis)-1} hops, {dist_m/1000.0:.1f} km, {lat_ms:.2f} ms</b>"
+        p_desc = format_path_metrics_desc(node_positions, vis, opt_i)
 
         frames_list.append({
             'node_positions': node_positions,
@@ -1900,12 +1959,16 @@ def export_route_html(
             ox = [pos[n][0] for n in f_opt]
             oy = [pos[n][1] for n in f_opt]
             oz = [pos[n][2] for n in f_opt]
+            opt_dist_m = sum(np.linalg.norm(pos[u] - pos[v]) for u, v in zip(f_opt[:-1], f_opt[1:]))
+            opt_dist_km = opt_dist_m / 1000.0
+            opt_lat_ms = (opt_dist_m / 299792458.0) * 1000.0
+            opt_hops = len(f_opt) - 1
             traces.append(go.Scatter3d(
                 x=ox, y=oy, z=oz,
                 mode='lines+markers',
                 line=dict(color='#ffd600', width=5),
                 marker=dict(size=6, color='#ffd600'),
-                name='Optimal Path',
+                name=f'Optimal Path',
                 legendgroup='opt_path',
                 showlegend=(k == active_idx),
                 hovertext=[f"Opt Hop {i}: {f_idx_to_id[n]}" for i, n in enumerate(f_opt)],
@@ -1935,12 +1998,26 @@ def export_route_html(
             rz = [pos[n][2] for n in f_vis]
             r_colors = ['#00e676' if n in f_model_nodes else '#00ffcc' for n in f_vis]
             r_notes = [f"Hop {i:02d}: {f_idx_to_id[n]} [FORWARDED BY MODEL]" if n in f_model_nodes else f"Hop {i:02d}: {f_idx_to_id[n]}" for i, n in enumerate(f_vis)]
+            sim_dist_m = sum(np.linalg.norm(pos[u] - pos[v]) for u, v in zip(f_vis[:-1], f_vis[1:]))
+            sim_dist_km = sim_dist_m / 1000.0
+            sim_lat_ms = (sim_dist_m / 299792458.0) * 1000.0
+            sim_hops = len(f_vis) - 1
+            sim_label = f"Simulated Path ({routing_mode})" if routing_mode else "Active Route"
+
+            stretch_tag = ""
+            if f_opt and len(f_opt) > 1 and f_vis[-1] == f_opt[-1]:
+                opt_dist_m_cur = sum(np.linalg.norm(pos[u] - pos[v]) for u, v in zip(f_opt[:-1], f_opt[1:]))
+                opt_hops_cur = len(f_opt) - 1
+                h_str = (float(sim_hops) / float(opt_hops_cur)) if opt_hops_cur > 0 else 1.0
+                d_str = (sim_dist_m / opt_dist_m_cur) if opt_dist_m_cur > 0 else 1.0
+                stretch_tag = f" | Stretch: {d_str:.2f}x dist, {h_str:.2f}x hops"
+
             traces.append(go.Scatter3d(
                 x=rx, y=ry, z=rz,
                 mode='lines+markers',
                 line=dict(color='#00ffcc', width=7),
                 marker=dict(size=8, color=r_colors),
-                name='Active Route',
+                name=f'{sim_label}',
                 legendgroup='active_route',
                 showlegend=(k == active_idx),
                 hovertext=r_notes,
@@ -1993,7 +2070,7 @@ def export_route_html(
             step_title = (
                 f"<b>{base_title}</b><br>"
                 f"<span style='font-size: 13px; color: #cbd5e1; font-weight: normal;'>"
-                f"{f['slider_prefix']}<b>{f['label']}</b> | Active Route: {f['desc']}"
+                f"{f['slider_prefix']}<b>{f['label']}</b> | {f['desc']}"
                 f"</span>"
             )
             step_item = dict(
@@ -2024,9 +2101,14 @@ def export_route_html(
     initial_title = (
         f"<b>{base_title}</b><br>"
         f"<span style='font-size: 13px; color: #cbd5e1; font-weight: normal;'>"
-        f"{frames_list[active_idx]['slider_prefix']}<b>{frames_list[active_idx]['label']}</b> | Active Route: {frames_list[active_idx]['desc']}"
+        f"{frames_list[active_idx]['slider_prefix']}<b>{frames_list[active_idx]['label']}</b> | {frames_list[active_idx]['desc']}"
         f"</span>"
-    ) if num_frames > 1 else base_title
+    ) if num_frames > 1 else (
+        f"<b>{base_title}</b><br>"
+        f"<span style='font-size: 13px; color: #cbd5e1; font-weight: normal;'>"
+        f"{frames_list[0]['desc']}"
+        f"</span>"
+    )
 
     fig.update_layout(
         title=dict(
