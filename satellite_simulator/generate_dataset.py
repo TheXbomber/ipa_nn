@@ -240,7 +240,7 @@ def process_timestep_task(task_tuple):
     # Export Hop-by-Hop LOCAL Rerouting Dataset
     local_records = []
     num_nodes = len(nodes_list)
-    cache = {}
+    cache = {} if (target_dst is not None and target_dst in G) else None
     if num_nodes > 1:
         for src in nodes_list:
             if target_dst is not None and target_dst in G:
