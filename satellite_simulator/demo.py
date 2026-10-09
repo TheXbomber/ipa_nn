@@ -120,7 +120,7 @@ def load_existing_dataset(dataset_path: str, run_idx: int = 0):
 
 def main(
     T=100, P=5, F=2, inc=53.0, alt=550.0,
-    gs_1="London", gs_2="Tokyo", stations_file=None,
+    gs_1=None, gs_2=None, stations_file=None,
     duration=1800.0, step=60.0,
     min_elevation=25.0, inter_plane_strategy='closest', gsl_strategy='all_visible',
     export_dataset=True, visualization=True, load_dataset=None, run_idx=0
@@ -211,10 +211,16 @@ def main(
 
     # Generate a 3D HTML visualization
     if visualization:
-        highlight_pair = (gs_1, gs_2)
-        print(f"\nGenerating 3D interactive visualization with timestep slider for {highlight_pair[0]} <-> {highlight_pair[1]}...")
         viz_path = "satellite_network_simulation.html"
-        title = f"Satellite Constellation Simulation: {highlight_pair[0]} ↔ {highlight_pair[1]}"
+        if gs_1 and gs_2:
+            highlight_pair = (gs_1, gs_2)
+            print(f"\nGenerating 3D interactive visualization with timestep slider for {highlight_pair[0]} <-> {highlight_pair[1]}...")
+            title = f"Satellite Constellation Simulation: {highlight_pair[0]} ↔ {highlight_pair[1]}"
+        else:
+            highlight_pair = None
+            print("\nGenerating 3D interactive visualization with timestep slider (full constellation network topology, no path)...")
+            title = "Satellite Constellation Network Simulation"
+
         export_route_html(
             sim_results=sim_results,
             highlight_pair=highlight_pair,
@@ -234,8 +240,8 @@ if __name__ == "__main__":
     parser.add_argument("-F", "--phasing", type=int, default=2, help="Phasing parameter (default: 2)")
     parser.add_argument("-i", "--inclination", type=float, default=53.0, help="Inclination in degrees (default: 53.0)")
     parser.add_argument("-a", "--altitude", type=float, default=550.0, help="Altitude in km (default: 550.0)")
-    parser.add_argument("-gs1", "--ground_station_1", type=str, default="London", help="First ground station (default: London)")
-    parser.add_argument("-gs2", "--ground_station_2", type=str, default="Tokyo", help="Second ground station (default: Tokyo)")
+    parser.add_argument("-gs1", "--ground_station_1", "--ground-station-1", "--src", dest="ground_station_1", type=str, default=None, help="First ground station / source (default: None)")
+    parser.add_argument("-gs2", "--ground_station_2", "--ground-station-2", "--dst", dest="ground_station_2", type=str, default=None, help="Second ground station / destination (default: None)")
     parser.add_argument("--stations", "--stations-file", dest="stations_file", type=str, default=None, help="Path to JSON file specifying custom ground stations")
     parser.add_argument("-d", "--duration", type=float, default=1800.0, help="Simulation duration in seconds (default: 1800.0s / 30 mins)")
     parser.add_argument("-s", "--step", "--timestep", dest="step", type=float, default=60.0, help="Simulation time step in seconds (default: 60.0s)")

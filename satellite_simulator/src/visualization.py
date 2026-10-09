@@ -1715,12 +1715,8 @@ def export_route_html(
                             p_desc = f"<b style='color:#ff5252;'>Disconnected</b>"
                         break
             else:
-                conn = [p for p in paths_t if p['path'] is not None]
-                if conn:
-                    p = conn[0]
-                    cur_p = p['path']
-                    dist_km = p.get('distance_km', p.get('distance_m', 0.0) / 1000.0)
-                    p_desc = f"{p['src']} → {p['dst']} | <b>{p['hops']} hops, {dist_km:.1f} km, {p['latency_ms']:.2f} ms</b>"
+                cur_p = None
+                p_desc = f"Constellation Network Topology (<b>{len(node_ids)} nodes, {len(edges)} active links</b>)"
 
             vis = [f_id_to_idx[n] for n in cur_p if n in f_id_to_idx] if cur_p else []
             frames_list.append({
