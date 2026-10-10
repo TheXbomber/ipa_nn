@@ -163,7 +163,7 @@ if __name__ == "__main__":
     if is_gat:
         in_features = teacher_state['in_proj.weight'].shape[1] if 'in_proj.weight' in teacher_state else 6
         teacher_hidden_dim = teacher_state['in_proj.weight'].shape[0] if 'in_proj.weight' in teacher_state else 256
-        num_ports = teacher_state['classifier.3.weight'].shape[0] if 'classifier.3.weight' in teacher_state else 9
+        num_ports = teacher_state['classifier.3.weight'].shape[0] if 'classifier.3.weight' in teacher_state else 8
         conv_indices = set(int(k.split('.')[1]) for k in teacher_state if k.startswith('convs.') and '.' in k[6:])
         num_layers = len(conv_indices) if conv_indices else 6
         heads = 4
@@ -173,15 +173,15 @@ if __name__ == "__main__":
                 heads = att_tensor.shape[1] if att_tensor.dim() > 1 else att_tensor.shape[0]
                 break
         teacher = ResGATRouter(in_features=in_features, hidden_dim=teacher_hidden_dim, heads=heads, num_layers=num_layers, num_ports=num_ports).to(device)
-        print(f"Loaded Teacher ResGATRouter checkpoint (in_features={in_features}, hidden_dim={teacher_hidden_dim}, heads={heads}, layers={num_layers}).")
+        print(f"Loaded Teacher ResGATRouter checkpoint (in_features={in_features}, hidden_dim={teacher_hidden_dim}, heads={heads}, layers={num_layers}, num_ports={num_ports}).")
     else:
         in_features = teacher_state['in_proj.weight'].shape[1] if 'in_proj.weight' in teacher_state else 6
         teacher_hidden_dim = teacher_state['in_proj.weight'].shape[0] if 'in_proj.weight' in teacher_state else 256
-        num_ports = teacher_state['classifier.3.weight'].shape[0] if 'classifier.3.weight' in teacher_state else 9
+        num_ports = teacher_state['classifier.3.weight'].shape[0] if 'classifier.3.weight' in teacher_state else 8
         conv_indices = set(int(k.split('.')[1]) for k in teacher_state if k.startswith('convs.') and '.' in k[6:])
         num_layers = len(conv_indices) if conv_indices else 6
         teacher = GCNRouter(in_features=in_features, hidden_dim=teacher_hidden_dim, num_layers=num_layers, num_ports=num_ports).to(device)
-        print(f"Loaded Teacher GCNRouter checkpoint (in_features={in_features}, hidden_dim={teacher_hidden_dim}, layers={num_layers}).")
+        print(f"Loaded Teacher GCNRouter checkpoint (in_features={in_features}, hidden_dim={teacher_hidden_dim}, layers={num_layers}, num_ports={num_ports}).")
 
     teacher.load_state_dict(teacher_state)
     print("Teacher loaded successfully.")
@@ -191,8 +191,8 @@ if __name__ == "__main__":
     avail_features = sample_snap.student_x.shape[1] if hasattr(sample_snap, 'student_x') and sample_snap.student_x.size(0) > 0 else 33
     student_in_features = min(args.in_features, avail_features)
 
-    print(f"Initializing Student MLP (in_features={student_in_features}, hidden_dim={args.hidden_dim})...")
-    student = MLPRouter(in_features=student_in_features, hidden_dim=args.hidden_dim, num_ports=9).to(device)
+    print(f"Initializing Student MLP (in_features={student_in_features}, hidden_dim={args.hidden_dim}, num_ports={num_ports})...")
+    student = MLPRouter(in_features=student_in_features, hidden_dim=args.hidden_dim, num_ports=num_ports).to(device)
 
     epochs = args.epochs
     temperature = args.temperature

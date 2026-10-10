@@ -66,17 +66,17 @@ if __name__ == "__main__":
     train_loader = DataLoader(train_dataset, batch_size=1, shuffle=True, collate_fn=collate_snapshots)
     val_loader = DataLoader(val_dataset, batch_size=1, shuffle=False, collate_fn=collate_snapshots)
 
-    # Initialize Hyperparameters & Models (num_ports=9 for 8 interfaces + 1 DROP class)
+    # Initialize Hyperparameters & Models (num_ports=8 for 8 interfaces, no DROP class)
     if args.model_type == "gat":
-        model = ResGATRouter(in_features=6, hidden_dim=args.hidden_dim, heads=args.heads, num_layers=args.num_layers, num_ports=9).to(device)
+        model = ResGATRouter(in_features=6, hidden_dim=args.hidden_dim, heads=args.heads, num_layers=args.num_layers, num_ports=8).to(device)
         print(f"Initialized ResGATRouter Teacher Model ({args.num_layers} GATv2 layers, {args.heads} heads, hidden_dim={args.hidden_dim}).")
     else:
-        model = GCNRouter(in_features=6, hidden_dim=args.hidden_dim, num_layers=args.num_layers, num_ports=9).to(device)
+        model = GCNRouter(in_features=6, hidden_dim=args.hidden_dim, num_layers=args.num_layers, num_ports=8).to(device)
         print(f"Initialized GCNRouter Teacher Model ({args.num_layers} GCN layers, hidden_dim={args.hidden_dim}).")
 
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
-    # Weighted loss: Assign higher weight to active ISLs (0-3) and DROP (8) to sharpen ISL decision boundary
-    class_weights = torch.tensor([2.0, 2.0, 2.0, 2.0, 1.0, 1.0, 1.0, 1.0, 3.0], device=device)
+    # Weighted loss: Assign higher weight to active ISLs (0-3) to sharpen ISL decision boundary
+    class_weights = torch.tensor([2.0, 2.0, 2.0, 2.0, 1.0, 1.0, 1.0, 1.0], device=device)
     criterion = nn.CrossEntropyLoss(weight=class_weights)
     scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode='min', factor=0.5, patience=5)
 

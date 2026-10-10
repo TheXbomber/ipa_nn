@@ -4,7 +4,7 @@ import torch.nn.functional as F
 from torch_geometric.nn import GCNConv, GATv2Conv
 
 class GCNRouter(nn.Module):
-    def __init__(self, in_features: int = 6, hidden_dim: int = 256, num_layers: int = 6, num_ports: int = 9):
+    def __init__(self, in_features: int = 6, hidden_dim: int = 256, num_layers: int = 6, num_ports: int = 8):
         """
         Deep Residual GCN Router for Satellite Constellations with Edge Distance Weighting.
         """
@@ -47,7 +47,7 @@ class GCNRouter(nn.Module):
         return self.classifier(pair_rep)
 
 class ResGATRouter(nn.Module):
-    def __init__(self, in_features: int = 6, hidden_dim: int = 256, heads: int = 4, num_layers: int = 6, num_ports: int = 9):
+    def __init__(self, in_features: int = 6, hidden_dim: int = 256, heads: int = 4, num_layers: int = 6, num_ports: int = 8):
         """
         Deep Edge-Aware Residual GATv2 Router Teacher Model for Satellite Constellations.
         Uses 4-head GATv2 multi-head attention with edge distance features and 6-layer residual skip connections.

@@ -425,19 +425,13 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
                                 logits[idx_nbr] = -float('inf')
 
                         sorted_candidate_ports = torch.argsort(logits, descending=True).tolist()
-                        top1_pred = logits.argmax(dim=-1).item()
-                        if top1_pred == max_degree:
-                            dropped_routes += 1
-                            route_done = True
-                            break
-
-                        port_pred = max_degree
+                        port_pred = None
                         for p in sorted_candidate_ports:
-                            if p < len(neighbors):
+                            if p < len(neighbors) and p < max_degree and logits[p] > -float('inf'):
                                 port_pred = p
                                 break
 
-                    if port_pred == max_degree:
+                    if port_pred is None:
                         dropped_routes += 1
                         route_done = True
                         break
@@ -500,7 +494,7 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
     print(f"  Average Path Stretch Factor:    {avg_stretch:.3f}x")
     print(f"  Routing Loop Rate:              {loop_routes} ({loop_routes/max(1,total_routes)*100:.2f}%)")
     print(f"  Faulty Interface Drop Rate:    {faulty_interface_routes} ({faulty_interface_routes/max(1,total_routes)*100:.2f}%)")
-    print(f"  Explicit Model DROP Rate:       {dropped_routes} ({dropped_routes/max(1,total_routes)*100:.2f}%)")
+    print(f"  Physical Drop Rate:             {dropped_routes} ({dropped_routes/max(1,total_routes)*100:.2f}%)")
     print(f"  TTL Exceeded Rate:              {ttl_exceeded_routes} ({ttl_exceeded_routes/max(1,total_routes)*100:.2f}%)")
     print("="*60 + "\n")
 
@@ -577,7 +571,7 @@ if __name__ == "__main__":
     elif has_in_proj:
         auto_in_features = student_state['in_proj.weight'].shape[1]
         auto_hidden_dim = student_state['in_proj.weight'].shape[0]
-        num_ports = student_state['classifier.3.weight'].shape[0] if 'classifier.3.weight' in student_state else 9
+        num_ports = student_state['classifier.3.weight'].shape[0] if 'classifier.3.weight' in student_state else 8
         conv_indices = set(int(k.split('.')[1]) for k in student_state if k.startswith('convs.') and '.' in k[6:])
         num_layers = len(conv_indices) if conv_indices else 6
         model = GCNRouter(in_features=auto_in_features, hidden_dim=auto_hidden_dim, num_layers=num_layers, num_ports=num_ports).to(device)
@@ -585,7 +579,7 @@ if __name__ == "__main__":
     else:
         auto_in_features = student_state["fc1.weight"].shape[1] if "fc1.weight" in student_state else 33
         auto_hidden_dim = student_state["fc1.weight"].shape[0] if "fc1.weight" in student_state else 64
-        num_ports = student_state['fc3.weight'].shape[0] if 'fc3.weight' in student_state else 9
+        num_ports = student_state['fc3.weight'].shape[0] if 'fc3.weight' in student_state else 8
         model = MLPRouter(in_features=auto_in_features, hidden_dim=auto_hidden_dim, num_ports=num_ports).to(device)
         print(f"Loaded Student MLP checkpoint (auto-detected in_features={auto_in_features}, hidden_dim={auto_hidden_dim}).")
 

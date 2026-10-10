@@ -46,7 +46,7 @@ def main():
     _, val_dataset = torch.utils.data.random_split(full_dataset, [train_size, val_size], generator=generator)
     loader = DataLoader(val_dataset, batch_size=1, shuffle=False, collate_fn=collate_snapshots)
 
-    header_line = f"{'Model Checkpoint':<46} | {'Per-Hop Accuracy':<24} | {'Inf Time':<10} | {'Reachable Deliv':<22} | {'Overall Deliv':<20} | {'Path Match':<18} | {'Stretch':<8} | {'Loop Rate':<10} | {'Model Drop':<10} | {'TTL Exceeded':<12}"
+    header_line = f"{'Model Checkpoint':<46} | {'Per-Hop Accuracy':<24} | {'Inf Time':<10} | {'Reachable Deliv':<22} | {'Overall Deliv':<20} | {'Path Match':<18} | {'Stretch':<8} | {'Loop Rate':<10} | {'Phys Drop':<10} | {'TTL Exceeded':<12}"
     border_line = "=" * len(header_line)
 
     print("\n" + border_line, flush=True)
@@ -65,7 +65,7 @@ def main():
         if has_in_proj and has_att:
             in_features = state_dict['in_proj.weight'].shape[1]
             hidden_dim = state_dict['in_proj.weight'].shape[0]
-            num_ports = state_dict['classifier.3.weight'].shape[0] if 'classifier.3.weight' in state_dict else 9
+            num_ports = state_dict['classifier.3.weight'].shape[0] if 'classifier.3.weight' in state_dict else 8
             conv_indices = set(int(k.split('.')[1]) for k in state_dict if k.startswith('convs.') and '.' in k[6:])
             num_layers = len(conv_indices) if conv_indices else 6
             heads = 4
@@ -78,14 +78,14 @@ def main():
         elif has_in_proj:
             in_features = state_dict['in_proj.weight'].shape[1]
             hidden_dim = state_dict['in_proj.weight'].shape[0]
-            num_ports = state_dict['classifier.3.weight'].shape[0] if 'classifier.3.weight' in state_dict else 9
+            num_ports = state_dict['classifier.3.weight'].shape[0] if 'classifier.3.weight' in state_dict else 8
             conv_indices = set(int(k.split('.')[1]) for k in state_dict if k.startswith('convs.') and '.' in k[6:])
             num_layers = len(conv_indices) if conv_indices else 6
             model = GCNRouter(in_features=in_features, hidden_dim=hidden_dim, num_layers=num_layers, num_ports=num_ports).to(device)
         else:
             hidden_dim = state_dict['fc1.weight'].shape[0] if 'fc1.weight' in state_dict else 64
             in_features = state_dict['fc1.weight'].shape[1] if 'fc1.weight' in state_dict else 33
-            num_ports = state_dict['fc3.weight'].shape[0] if 'fc3.weight' in state_dict else 9
+            num_ports = state_dict['fc3.weight'].shape[0] if 'fc3.weight' in state_dict else 8
             model = MLPRouter(in_features=in_features, hidden_dim=hidden_dim, num_ports=num_ports).to(device)
 
         model.load_state_dict(state_dict)
@@ -94,7 +94,7 @@ def main():
         old_stdout = sys.stdout
         sys.stdout = io.StringIO()
         try:
-            verify_dataset_routing(model, loader, device, max_hops=args.max_hops, max_degree=num_ports - 1, routing_mode=args.routing_mode, target_destination=args.target_destination)
+            verify_dataset_routing(model, loader, device, max_hops=args.max_hops, max_degree=8, routing_mode=args.routing_mode, target_destination=args.target_destination)
             out = sys.stdout.getvalue()
         finally:
             sys.stdout = old_stdout
@@ -116,7 +116,9 @@ def main():
         stretch = extract_metric(out, 'Average Path Stretch Factor:')
         loop = extract_metric(out, 'Routing Loop Rate:')
         faulty = extract_metric(out, 'Faulty Interface Drop Rate:')
-        drop = extract_metric(out, 'Explicit Model DROP Rate:')
+        drop = extract_metric(out, 'Physical Drop Rate:')
+        if drop == "N/A":
+            drop = extract_metric(out, 'Explicit Model DROP Rate:')
         ttl = extract_metric(out, 'TTL Exceeded Rate:')
 
         model_name = os.path.basename(ckpt_path)

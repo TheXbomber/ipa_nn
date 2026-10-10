@@ -141,6 +141,9 @@ def convert_simulator_data_to_pyg(snap_dict: dict, routing_dict: dict, max_degre
 
     if local_records:
         for rec in local_records:
+            if rec.get("action") == "DROP" or rec.get("next_port", max_degree) >= max_degree:
+                continue
+
             curr_id = rec.get("curr_node", rec.get("current_node"))
             dst_id = rec.get("dst_node", rec.get("destination_node"))
             if curr_id not in node_id_to_idx or dst_id not in node_id_to_idx:
@@ -186,7 +189,7 @@ def convert_simulator_data_to_pyg(snap_dict: dict, routing_dict: dict, max_degre
 
             src_nodes.append(s_idx)
             dst_nodes.append(d_idx)
-            target_ports.append(min(rec["next_port"], max_degree))  # Class max_degree = DROP
+            target_ports.append(rec["next_port"])  # Classes 0..max_degree-1 (ports only)
     else:
         # Fallback to nominal next_hop_tables if local_hop_records not present
         next_hop_tables = routing_dict.get("next_hop_tables", {})

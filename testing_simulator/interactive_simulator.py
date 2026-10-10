@@ -1200,13 +1200,14 @@ class InteractiveRoutingSimulator:
                 status_tag = "[UNUSED PORT]"
                 print(f"Port {p:<1}  {'N/A':<14} {'N/A':<21} {raw_l:<11} {prob_s:<12} {status_tag}")
 
-        # DROP Class (Port 8)
-        drop_raw = f"{raw_logits[max_degree]:+.3f}"
-        drop_prob = f"{probabilities[max_degree]:5.1f}%"
-        drop_tag = "\033[1;31m[SELECTED: EXPLICIT DROP]\033[0m" if port_selected == max_degree else ""
-        if table_port == max_degree and port_selected != max_degree:
-            drop_tag += " \033[1;34m[TABLE TARGET]\033[0m"
-        print(f"Port 8  {'EXPLICIT DROP':<14} {'N/A':<21} {drop_raw:<11} {drop_prob:<12} {drop_tag}")
+        # DROP Class (Port 8) - only if model has 9 classes
+        if max_degree < len(raw_logits):
+            drop_raw = f"{raw_logits[max_degree]:+.3f}"
+            drop_prob = f"{probabilities[max_degree]:5.1f}%"
+            drop_tag = "\033[1;31m[SELECTED: EXPLICIT DROP]\033[0m" if port_selected == max_degree else ""
+            if table_port == max_degree and port_selected != max_degree:
+                drop_tag += " \033[1;34m[TABLE TARGET]\033[0m"
+            print(f"Port 8  {'EXPLICIT DROP':<14} {'N/A':<21} {drop_raw:<11} {drop_prob:<12} {drop_tag}")
         print("-" * 75)
 
 

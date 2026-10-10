@@ -3,7 +3,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 class MLPRouter(nn.Module):
-    def __init__(self, in_features: int = 42, hidden_dim: int = 64, num_ports: int = 9):
+    def __init__(self, in_features: int = 42, hidden_dim: int = 64, num_ports: int = 8):
         """
         Lightweight Multi-Layer Perceptron (MLP) Student Router for Intelligent Packets (IPA).
         
@@ -11,7 +11,7 @@ class MLPRouter(nn.Module):
             in_features: Number of per-hop features:
                          [8 interface states || 1 ingress || 6 curr || 6 dst || 3 rel_vec || 1 rel_dist || 8 port cosines || 8 distance progress || 1 rel plane] = 42.
             hidden_dim: Size of primary hidden dimension (128).
-            num_ports: Number of routing ports (classes 0..7) + 1 DROP class (class 8). Default: 9.
+            num_ports: Number of routing ports (classes 0..7). Default: 8.
         """
         super().__init__()
         self.fc1 = nn.Linear(in_features, hidden_dim)
@@ -25,7 +25,7 @@ class MLPRouter(nn.Module):
             x: [B, in_features] per-hop IPA feature tensor.
             
         Returns:
-            logits: [B, num_ports] unnormalized log probabilities over target ports + DROP.
+            logits: [B, num_ports] unnormalized log probabilities over target ports (0..7).
         """
         out = F.relu(self.fc1(x))
         out = self.dropout(out)
