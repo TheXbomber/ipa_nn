@@ -87,18 +87,47 @@ class InteractiveRoutingSimulator:
 
             print(f"Loading PyTorch model from '{model_path}'...")
             state_dict = torch.load(model_path, map_location=self.device)
-            self.is_gcn = ('conv1.lin.weight' in state_dict) or ('conv1.weight' in state_dict)
-            if self.is_gcn:
+            has_in_proj = 'in_proj.weight' in state_dict
+            has_att = any('att' in k for k in state_dict)
+            has_conv1 = ('conv1.lin.weight' in state_dict) or ('conv1.weight' in state_dict)
+
+            if has_in_proj and has_att:
+                self.is_gcn = True
+                in_features = state_dict['in_proj.weight'].shape[1]
+                hidden_dim = state_dict['in_proj.weight'].shape[0]
+                num_ports = state_dict['classifier.3.weight'].shape[0] if 'classifier.3.weight' in state_dict else 8
+                conv_indices = set(int(k.split('.')[1]) for k in state_dict if k.startswith('convs.') and '.' in k[6:])
+                num_layers = len(conv_indices) if conv_indices else 6
+                heads = 4
+                for att_key in ['convs.0.att', 'convs.0.att_src']:
+                    if att_key in state_dict:
+                        att_tensor = state_dict[att_key]
+                        heads = att_tensor.shape[1] if att_tensor.dim() > 1 else att_tensor.shape[0]
+                        break
+                print(f"Loaded PyTorch Teacher ResGAT Checkpoint (auto-detected in_features={in_features}, hidden_dim={hidden_dim}, heads={heads}, layers={num_layers}, num_ports={num_ports}).")
+                self.pytorch_model = ResGATRouter(in_features=in_features, hidden_dim=hidden_dim, heads=heads, num_layers=num_layers, num_ports=num_ports).to(self.device)
+            elif has_in_proj:
+                self.is_gcn = True
+                in_features = state_dict['in_proj.weight'].shape[1]
+                hidden_dim = state_dict['in_proj.weight'].shape[0]
+                num_ports = state_dict['classifier.3.weight'].shape[0] if 'classifier.3.weight' in state_dict else 8
+                conv_indices = set(int(k.split('.')[1]) for k in state_dict if k.startswith('convs.') and '.' in k[6:])
+                num_layers = len(conv_indices) if conv_indices else 6
+                print(f"Loaded PyTorch Teacher GCN Checkpoint (auto-detected in_features={in_features}, hidden_dim={hidden_dim}, layers={num_layers}, num_ports={num_ports}).")
+                self.pytorch_model = GCNRouter(in_features=in_features, hidden_dim=hidden_dim, num_layers=num_layers, num_ports=num_ports).to(self.device)
+            elif has_conv1:
+                self.is_gcn = True
                 conv_weight = state_dict['conv1.lin.weight'] if 'conv1.lin.weight' in state_dict else state_dict['conv1.weight']
                 in_features = conv_weight.shape[1]
                 hidden_dim = conv_weight.shape[0]
-                num_ports = state_dict['classifier.3.weight'].shape[0] if 'classifier.3.weight' in state_dict else 9
+                num_ports = state_dict['classifier.3.weight'].shape[0] if 'classifier.3.weight' in state_dict else 8
                 print(f"Loaded PyTorch Teacher GCN Checkpoint (auto-detected in_features={in_features}, hidden_dim={hidden_dim}, num_ports={num_ports}).")
                 self.pytorch_model = GCNRouter(in_features=in_features, hidden_dim=hidden_dim, num_ports=num_ports).to(self.device)
             else:
+                self.is_gcn = False
                 hidden_dim = state_dict["fc1.weight"].shape[0] if "fc1.weight" in state_dict else 64
-                in_features = state_dict["fc1.weight"].shape[1] if "fc1.weight" in state_dict else 33
-                num_ports = state_dict["fc3.weight"].shape[0] if "fc3.weight" in state_dict else 9
+                in_features = state_dict["fc1.weight"].shape[1] if "fc1.weight" in state_dict else 42
+                num_ports = state_dict["fc3.weight"].shape[0] if "fc3.weight" in state_dict else 8
                 print(f"Loaded PyTorch Student MLP Checkpoint (auto-detected in_features={in_features}, hidden_dim={hidden_dim}, num_ports={num_ports}).")
                 self.pytorch_model = MLPRouter(in_features=in_features, hidden_dim=hidden_dim, num_ports=num_ports).to(self.device)
 
@@ -464,7 +493,7 @@ class InteractiveRoutingSimulator:
             hop_inf_us = (t_inf_end - t_inf_start) * 1e6
 
             masked_logits = raw_logits.copy()
-            mask_reasons = [""] * 9
+            mask_reasons = [""] * len(raw_logits)
             if 0 <= ingress_port < self.max_degree:
                 masked_logits[ingress_port] = -float('inf')
                 mask_reasons[ingress_port] = "[MASKED: INGRESS SPLIT-HORIZON]"
@@ -490,8 +519,9 @@ class InteractiveRoutingSimulator:
             if use_model:
                 if curr != dst_idx:
                     model_used_nodes.add(curr)
+                has_drop_class = (len(raw_logits) > self.max_degree)
                 port_selected = self.max_degree
-                selection_type = "EXPLICIT DROP"
+                selection_type = "EXPLICIT DROP" if has_drop_class else "PHYSICAL DROP"
                 for p in sorted_candidate_ports:
                     if p < len(neighbors) and p < len(if_states) and if_states[p] == 1 and masked_logits[p] > -1e8:
                         port_selected = p
@@ -576,25 +606,27 @@ class InteractiveRoutingSimulator:
                             neighbors, idx_to_id, if_states, raw_logits,
                             probabilities, mask_reasons, max_degree):
         """Constructs a serializable dictionary of hop routing decisions & interface port status."""
+        has_drop_class = (raw_logits is not None and len(raw_logits) > max_degree)
         selected_nbr_name = idx_to_id[neighbors[port_selected]] if port_selected < len(neighbors) else (
-            'EXPLICIT DROP' if port_selected == max_degree else 'N/A'
+            'EXPLICIT DROP' if has_drop_class and port_selected == max_degree else ('PHYSICAL DROP' if port_selected >= max_degree else 'N/A')
         )
         table_nbr_name = idx_to_id[neighbors[table_port]] if (table_port is not None and table_port < len(neighbors)) else (
-            'EXPLICIT DROP' if table_port == max_degree else 'N/A'
+            'EXPLICIT DROP' if has_drop_class and table_port == max_degree else 'N/A'
         )
         table_status = (
             'UP' if (table_port < len(if_states) and if_states[table_port] == 1) else 'DOWN'
         ) if (table_port is not None and table_port < len(neighbors)) else 'N/A'
 
         ports_info = []
-        for p in range(max_degree + 1):
+        num_display_ports = len(raw_logits) if raw_logits is not None else max_degree
+        for p in range(num_display_ports):
             if p < max_degree:
                 if p < len(neighbors):
                     nbr_id = idx_to_id[neighbors[p]]
                     link_status = 'UP' if (p < len(if_states) and if_states[p] == 1) else 'DOWN'
                     raw_l = f"{raw_logits[p]:+.3f}" if raw_logits is not None else "N/A"
                     prob_s = f"{probabilities[p]:5.1f}%" if probabilities is not None else "N/A"
-                    mask_r = mask_reasons[p] if mask_reasons else ""
+                    mask_r = mask_reasons[p] if (mask_reasons and p < len(mask_reasons)) else ""
                     is_selected = (p == port_selected)
                     is_table = (table_port is not None and p == table_port)
                 else:
@@ -606,14 +638,14 @@ class InteractiveRoutingSimulator:
                     is_selected = (p == port_selected)
                     is_table = False
             else:
-                # Port 8: Explicit Drop
+                # Port 8: Explicit Drop (only for legacy 9-class checkpoints)
                 nbr_id = 'EXPLICIT DROP'
                 link_status = 'N/A'
-                raw_l = f"{raw_logits[max_degree]:+.3f}" if raw_logits is not None else "N/A"
-                prob_s = f"{probabilities[max_degree]:5.1f}%" if probabilities is not None else "N/A"
+                raw_l = f"{raw_logits[p]:+.3f}" if raw_logits is not None else "N/A"
+                prob_s = f"{probabilities[p]:5.1f}%" if probabilities is not None else "N/A"
                 mask_r = ""
-                is_selected = (port_selected == max_degree)
-                is_table = (table_port == max_degree)
+                is_selected = (port_selected == p)
+                is_table = (table_port == p)
 
             status_tag = ""
             if is_selected:
@@ -642,7 +674,7 @@ class InteractiveRoutingSimulator:
             if table_port < len(neighbors):
                 table_info = f"Port {table_port} ({table_nbr_name}) [{table_status}]"
             elif table_port == max_degree:
-                table_info = "Port 8 (EXPLICIT DROP)"
+                table_info = "Port 8 (EXPLICIT DROP)" if has_drop_class else "NO ROUTE (PHYSICAL DROP)"
 
         return {
             'hop_count': int(hop_count),
@@ -899,7 +931,7 @@ class InteractiveRoutingSimulator:
 
             # Apply Data Plane Masking
             masked_logits = raw_logits.copy()
-            mask_reasons = [""] * 9
+            mask_reasons = [""] * len(raw_logits)
 
             # Mask Ingress Port (Split-Horizon)
             if ingress_port >= 0 and ingress_port < self.max_degree:
@@ -960,8 +992,9 @@ class InteractiveRoutingSimulator:
             if use_model:
                 if curr != dst_idx:
                     model_used_nodes.add(curr)
+                has_drop_class = (len(raw_logits) > self.max_degree)
                 port_selected = self.max_degree
-                selection_type = "EXPLICIT DROP"
+                selection_type = "EXPLICIT DROP" if has_drop_class else "PHYSICAL DROP"
                 for p in sorted_candidate_ports:
                     if p < len(neighbors) and p < len(if_states) and if_states[p] == 1 and masked_logits[p] > -1e8:
                         port_selected = p
@@ -1352,16 +1385,16 @@ if __name__ == "__main__":
     try:
         from ml_model.src.dataset import SatelliteDataset, collate_snapshots
         from ml_model.src.student_model import MLPRouter
-        from ml_model.src.model import GCNRouter
+        from ml_model.src.model import GCNRouter, ResGATRouter
     except ImportError:
         try:
             from src.dataset import SatelliteDataset, collate_snapshots
             from src.student_model import MLPRouter
-            from src.model import GCNRouter
+            from src.model import GCNRouter, ResGATRouter
         except ImportError:
             from dataset import SatelliteDataset, collate_snapshots
             from student_model import MLPRouter
-            from model import GCNRouter
+            from model import GCNRouter, ResGATRouter
 
     try:
         import onnxruntime as ort
