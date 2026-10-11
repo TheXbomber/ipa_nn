@@ -668,14 +668,18 @@ def create_animated_3d_visualization(sim_results: dict[float, tuple[nx.Graph, li
     num_static_traces = 11
     K = 9  # Dynamic traces per timestep: Orbits, Intra, Inter, GSL, FailedLinks, Satellites, RoutePath, RouteNodes, RouteArrows
     
-    try:
-        from tqdm import tqdm
-        timestep_iter = tqdm(sorted_t, desc="Generating 3D Visualization Frames", unit="frame")
-    except ImportError:
-        timestep_iter = sorted_t
+    pbar = None
+    if len(sorted_t) > 1:
+        try:
+            from tqdm import tqdm
+            pbar = tqdm(total=len(sorted_t) + 1, desc="Generating 3D Visualization", unit="step")
+        except ImportError:
+            pbar = None
 
     # Generate all traces for all timesteps
-    for idx, t in enumerate(timestep_iter):
+    for idx, t in enumerate(sorted_t):
+        if pbar is not None:
+            pbar.set_postfix_str(f"Frame {idx+1}/{len(sorted_t)}")
         G, paths = sim_results[t]
         is_visible = (idx == active_idx)
         
@@ -938,7 +942,12 @@ def create_animated_3d_visualization(sim_results: dict[float, tuple[nx.Graph, li
         else:
             fig.add_trace(go.Mesh3d(x=[], y=[], z=[], i=[], j=[], k=[], visible=is_visible))
         
+        if pbar is not None:
+            pbar.update(1)
+        
     # Create slider steps
+    if pbar is not None:
+        pbar.set_postfix_str("Building slider controls")
     sliders_steps = []
     for j, t in enumerate(sorted_t):
         _, paths_t = sim_results[t]
@@ -1049,6 +1058,10 @@ def create_animated_3d_visualization(sim_results: dict[float, tuple[nx.Graph, li
         margin=dict(r=0, l=0, b=0, t=50)
     )
     
+    if pbar is not None:
+        pbar.update(1)
+        pbar.close()
+
     fig._network_graph = G_first
     return fig
 
@@ -1485,7 +1498,7 @@ def inject_hover_highlight_script(html_content: str, G: nx.Graph = None, frames:
     else:
         return html_content + js_code
 
-def export_visualization_html(fig: go.Figure, output_path: str, G: nx.Graph = None, frames: list = None):
+def export_visualization_html(fig: go.Figure, output_path: str, G: nx.Graph = None, frames: list = None, pbar=None):
     """
     Exports the Plotly figure to a standalone HTML file with interactive node hover link highlighting.
     """
@@ -1508,17 +1521,30 @@ def export_visualization_html(fig: go.Figure, output_path: str, G: nx.Graph = No
                 showlegend=False
             ))
 
+    if pbar is not None:
+        pbar.set_postfix_str("Compiling 3D HTML")
     html_content = fig.to_html(
         include_plotlyjs='cdn',
         full_html=True,
         config={'responsive': True}
     )
+    if pbar is not None:
+        pbar.update(1)
 
     if G is not None or (frames and len(frames) > 0):
+        if pbar is not None:
+            pbar.set_postfix_str("Injecting telemetry & HUD")
         html_content = inject_hover_highlight_script(html_content, G=G, frames=frames)
+    if pbar is not None:
+        pbar.update(1)
 
+    if pbar is not None:
+        pbar.set_postfix_str("Saving to disk")
     with open(output_path, 'w', encoding='utf-8') as f:
         f.write(html_content)
+    if pbar is not None:
+        pbar.update(1)
+        pbar.set_postfix_str("Done")
 
 
 def build_3d_arrowheads(positions, indices, color='#00ffcc', name_prefix='Active Route', idx_to_id=None):
@@ -2058,15 +2084,17 @@ def export_route_html(
     ))
 
     # Dynamic Traces: Exactly 10 traces per frame
-    frame_iter = frames_list
+    pbar = None
     if show_progress and len(frames_list) > 1:
         try:
             from tqdm import tqdm
-            frame_iter = tqdm(frames_list, desc="Generating 3D Visualization", unit="frame")
+            pbar = tqdm(total=num_frames + 4, desc="Generating 3D Visualization", unit="step")
         except ImportError:
-            frame_iter = frames_list
+            pbar = None
 
-    for k, f in enumerate(frame_iter):
+    for k, f in enumerate(frames_list):
+        if pbar is not None:
+            pbar.set_postfix_str(f"Frame {k+1}/{num_frames}")
         is_cur = (k == active_idx)
         pos = f['node_positions']
         f_idx_to_id = f['idx_to_id']
@@ -2308,6 +2336,9 @@ def export_route_html(
             traces.append(go.Scatter3d(x=[], y=[], z=[], mode='lines+markers', name='Routing Loop', legendgroup='routing_loop', showlegend=False, visible=is_cur))
             traces.append(go.Mesh3d(x=[], y=[], z=[], i=[], j=[], k=[], visible=is_cur, showlegend=False))
 
+        if pbar is not None:
+            pbar.update(1)
+
     # Final Trace: Hovered Links trace (Hot magenta beam, drawn last to always render on top of paths and arrowheads)
     traces.append(go.Scatter3d(
         x=[None],
@@ -2322,6 +2353,8 @@ def export_route_html(
     ))
 
     # 4. Create Layout & Multi-Snapshot Slider
+    if pbar is not None:
+        pbar.set_postfix_str("Building slider controls")
     fig = go.Figure(data=traces)
     max_range = 7e6 * 1.5
 
@@ -2427,7 +2460,12 @@ def export_route_html(
         margin=dict(r=0, l=0, b=0, t=50)
     )
 
-    export_visualization_html(fig, output_path, G=frames_list[0]['topo_graph'], frames=frames_list)
+    if pbar is not None:
+        pbar.update(1)
+
+    export_visualization_html(fig, output_path, G=frames_list[0]['topo_graph'], frames=frames_list, pbar=pbar)
+    if pbar is not None:
+        pbar.close()
     print(f"📊 Exported 3D HTML Visualization ({num_frames} frame(s)) to: '{os.path.abspath(output_path)}'")
     return fig
 
