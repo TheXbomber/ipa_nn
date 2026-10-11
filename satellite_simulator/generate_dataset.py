@@ -255,15 +255,15 @@ def process_timestep_task(task_tuple):
                 hops = simulator.routing_solver.solve_local_reroute(G, failed_set, src, dst, cache=cache)
                 local_records.extend(hops)
                 
-    routing_tables = {}
-    for node in G.nodes():
-        routing_tables[node] = simulator.routing_solver.get_routing_table(G, node)
-        
     rout_record = {
         'timestep': float(t),
-        'local_hop_records': local_records,
-        'next_hop_tables': routing_tables
+        'local_hop_records': local_records
     }
+    if getattr(args, 'save_routing_tables', False):
+        routing_tables = {}
+        for node in G.nodes():
+            routing_tables[node] = simulator.routing_solver.get_routing_table(G, node)
+        rout_record['next_hop_tables'] = routing_tables
     
     return run_idx, t_idx, json.dumps(top_record), json.dumps(rout_record)
 
@@ -306,6 +306,7 @@ def main():
     parser.add_argument("--target-destination", "--target-dst", type=str, default=None, help="Target a specific destination node ID (e.g. 'Tokyo', 'London', 'gs_1'). If specified, all generated hop records in dataset will target this single destination.")
     parser.add_argument("--failure-strategy", type=str, default="targeted", choices=["random", "targeted", "hybrid"], help="Strategy for link failure generation: 'random' (uniform across graph), 'targeted' (specifically along calculated active shortest paths, default), or 'hybrid' (mix of targeted and random).")
     parser.add_argument("--workers", "-w", type=int, default=default_workers, help=f"Number of parallel CPU worker processes (default: {default_workers}).")
+    parser.add_argument("--save-routing-tables", action="store_true", default=False, help="Save full N x N Dijkstra next-hop routing tables per snapshot (default: False; creates huge datasets).")
     
     # Constellation parameters
     parser.add_argument("--fixed-constellation", action=argparse.BooleanOptionalAction, default=True, help="Use fixed constellation geometry across runs (default: True). Use --no-fixed-constellation for random per run.")

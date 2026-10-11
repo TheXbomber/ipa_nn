@@ -155,15 +155,9 @@ class SatelliteRoutingSimulator:
                         for dst in targets:
                             hops = self.routing_solver.solve_local_reroute(G, failed_set, src, dst)
                             local_records.extend(hops)
-                
-                routing_tables = {}
-                for node in G.nodes():
-                    routing_tables[node] = self.routing_solver.get_routing_table(G, node)
-
                 rout_record = {
                     'timestep': float(t),
-                    'local_hop_records': local_records,
-                    'next_hop_tables': routing_tables
+                    'local_hop_records': local_records
                 }
                 f_rout.write(json.dumps(rout_record) + '\n')
 

@@ -330,7 +330,7 @@ class SatelliteDataset(Dataset):
             iterator = zip(lines_top, lines_rout)
             if self.verbose:
                 desc = f"Loading {os.path.basename(topo_path)}"
-                iterator = tqdm(iterator, total=total_lines, desc=desc, unit="snap", leave=True)
+                iterator = tqdm(iterator, total=total_lines, desc=desc, unit="snap", leave=False)
 
             for line_top, line_rout in iterator:
                 if line_top.strip() and line_rout.strip():
