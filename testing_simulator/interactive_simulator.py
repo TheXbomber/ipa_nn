@@ -370,7 +370,7 @@ class InteractiveRoutingSimulator:
         inp_tensor = torch.tensor(feat_vector_list, dtype=torch.float32).unsqueeze(0)
         return inp_tensor, feat_vector_list, ingress_port
 
-    def _format_desc(self, snap_data, visited, opt_path, dst_idx, loop_info=None):
+    def _format_desc(self, snap_data, visited, opt_path, dst_idx, loop_info=None, avg_inf_us=None):
         try:
             from src.visualization import format_path_metrics_desc
         except ImportError:
@@ -378,7 +378,7 @@ class InteractiveRoutingSimulator:
         coords_m = snap_data.x[:, :3] * 7e6
         node_pos_np = coords_m.cpu().numpy() if hasattr(coords_m, 'cpu') else np.array(coords_m)
         is_deliv = (len(visited) > 1 and visited[-1] == dst_idx)
-        return format_path_metrics_desc(node_pos_np, visited, opt_path, is_delivered=is_deliv, loop_info=loop_info)
+        return format_path_metrics_desc(node_pos_np, visited, opt_path, is_delivered=is_deliv, loop_info=loop_info, avg_inf_us=avg_inf_us)
 
     def simulate_path_for_snapshot(self, snap_idx, src, dst, routing_mode=None):
         """Simulates autonomous hop-by-hop packet walk on a snapshot without interactive prompts."""
@@ -424,6 +424,12 @@ class InteractiveRoutingSimulator:
 
         match_action_table = self._build_match_action_table(full_topo_graph, num_nodes, id_to_idx, idx_to_id, coords_m=coords_m, snap_data=snap_data)
         
+        try:
+            active_g = get_active_graph()
+            opt_path = nx.dijkstra_path(active_g, src_idx, dst_idx, weight='weight')
+        except Exception:
+            opt_path = []
+
         mode = routing_mode or self.routing_mode
         curr = src_idx
         visited = [curr]
@@ -433,6 +439,8 @@ class InteractiveRoutingSimulator:
         hop_count = 0
         hop_decisions = {}
         loop_info = None
+        total_inf_time_us = 0.0
+        inf_hops_count = 0
 
         while len(visited) <= self.max_hops and curr != dst_idx:
             raw_nbrs = list(full_topo_graph.neighbors(curr))
@@ -532,10 +540,20 @@ class InteractiveRoutingSimulator:
                         else:
                             selection_type = "PRIMARY TOP-1 ROUTE" if p == top1_raw else "RANK-BASED ACTIVE FALLBACK"
                         break
+                total_inf_time_us += hop_inf_us
+                inf_hops_count += 1
             else:
                 port_selected = table_port
                 selection_type = "MATCH-ACTION TABLE ROUTE"
                 hop_inf_us = 0.0
+
+            optimal_port = None
+            if opt_path and curr in opt_path:
+                curr_opt_idx = opt_path.index(curr)
+                if curr_opt_idx < len(opt_path) - 1:
+                    opt_nbr = opt_path[curr_opt_idx + 1]
+                    if opt_nbr in neighbors:
+                        optimal_port = neighbors.index(opt_nbr)
 
             dec = self._build_hop_decision(
                 hop_count=hop_count,
@@ -552,7 +570,8 @@ class InteractiveRoutingSimulator:
                 raw_logits=raw_logits,
                 probabilities=probabilities,
                 mask_reasons=mask_reasons,
-                max_degree=self.max_degree
+                max_degree=self.max_degree,
+                optimal_port=optimal_port
             )
             curr_node_str = idx_to_id[curr]
             if curr_node_str not in hop_decisions:
@@ -579,13 +598,13 @@ class InteractiveRoutingSimulator:
             visited.append(curr)
             hop_count += 1
 
-        try:
-            active_g = get_active_graph()
-            opt_path = nx.dijkstra_path(active_g, src_idx, dst_idx, weight='weight')
-        except Exception:
-            opt_path = []
+        avg_inf_us = total_inf_time_us / max(1, inf_hops_count) if inf_hops_count > 0 else 0.0
+        if hop_decisions:
+            for n_id, d_list in hop_decisions.items():
+                for d in d_list:
+                    d['avg_inf_us'] = avg_inf_us
 
-        desc = self._format_desc(snap_data, visited, opt_path, dst_idx, loop_info=loop_info)
+        desc = self._format_desc(snap_data, visited, opt_path, dst_idx, loop_info=loop_info, avg_inf_us=avg_inf_us)
 
         return {
             'snap_data': snap_data,
@@ -598,13 +617,14 @@ class InteractiveRoutingSimulator:
             'label': f"Snapshot {snap_idx}",
             'desc': desc,
             'hop_decisions': hop_decisions,
-            'loop_info': loop_info
+            'loop_info': loop_info,
+            'avg_inf_us': avg_inf_us
         }
 
     def _build_hop_decision(self, hop_count, curr_node_id, dst_node_id, routing_mode,
                             selection_type, port_selected, hop_inf_us, table_port,
                             neighbors, idx_to_id, if_states, raw_logits,
-                            probabilities, mask_reasons, max_degree):
+                            probabilities, mask_reasons, max_degree, optimal_port=None):
         """Constructs a serializable dictionary of hop routing decisions & interface port status."""
         has_drop_class = (raw_logits is not None and len(raw_logits) > max_degree)
         selected_nbr_name = idx_to_id[neighbors[port_selected]] if port_selected < len(neighbors) else (
@@ -617,9 +637,17 @@ class InteractiveRoutingSimulator:
             'UP' if (table_port < len(if_states) and if_states[table_port] == 1) else 'DOWN'
         ) if (table_port is not None and table_port < len(neighbors)) else 'N/A'
 
+        opt_nbr_name = idx_to_id[neighbors[optimal_port]] if (optimal_port is not None and optimal_port < len(neighbors)) else (
+            'EXPLICIT DROP' if has_drop_class and optimal_port == max_degree else 'N/A'
+        )
+        opt_status = (
+            'UP' if (optimal_port < len(if_states) and if_states[optimal_port] == 1) else 'DOWN'
+        ) if (optimal_port is not None and optimal_port < len(neighbors)) else 'N/A'
+
         ports_info = []
         num_display_ports = len(raw_logits) if raw_logits is not None else max_degree
         for p in range(num_display_ports):
+            is_optimal = (optimal_port is not None and p == optimal_port)
             if p < max_degree:
                 if p < len(neighbors):
                     nbr_id = idx_to_id[neighbors[p]]
@@ -658,6 +686,12 @@ class InteractiveRoutingSimulator:
                 else:
                     status_tag = "[TABLE TARGET]"
 
+            if is_optimal:
+                if status_tag:
+                    status_tag += " [OPTIMAL CHOICE]"
+                else:
+                    status_tag = "[OPTIMAL CHOICE]"
+
             ports_info.append({
                 'port': int(p),
                 'neighbor': str(nbr_id),
@@ -666,7 +700,8 @@ class InteractiveRoutingSimulator:
                 'prob': str(prob_s),
                 'action': str(status_tag),
                 'is_selected': bool(is_selected),
-                'is_table': bool(is_table)
+                'is_table': bool(is_table),
+                'is_optimal': bool(is_optimal)
             })
 
         table_info = "N/A"
@@ -675,6 +710,13 @@ class InteractiveRoutingSimulator:
                 table_info = f"Port {table_port} ({table_nbr_name}) [{table_status}]"
             elif table_port == max_degree:
                 table_info = "Port 8 (EXPLICIT DROP)" if has_drop_class else "NO ROUTE (PHYSICAL DROP)"
+
+        optimal_info = None
+        if optimal_port is not None:
+            if optimal_port < len(neighbors):
+                optimal_info = f"Port {optimal_port} ({opt_nbr_name}) [{opt_status}]"
+            elif optimal_port == max_degree:
+                optimal_info = "Port 8 (EXPLICIT DROP)" if has_drop_class else "NO ROUTE (PHYSICAL DROP)"
 
         return {
             'hop_count': int(hop_count),
@@ -689,12 +731,21 @@ class InteractiveRoutingSimulator:
             'table_neighbor': str(table_nbr_name),
             'table_status': str(table_status),
             'table_info': str(table_info),
+            'optimal_port': int(optimal_port) if optimal_port is not None else None,
+            'optimal_neighbor': str(opt_nbr_name) if optimal_port is not None else None,
+            'optimal_status': str(opt_status) if optimal_port is not None else None,
+            'optimal_info': optimal_info,
             'ports': ports_info
         }
 
-    def _export_session_html(self, snap_data, visited, opt_p, idx_to_id, export_html, snap_idx, failed_set, current_mode, model_used_nodes, multi_snap=False, num_snaps=None, src_idx=None, dst_idx=None, hop_decisions=None, loop_info=None):
+    def _export_session_html(self, snap_data, visited, opt_p, idx_to_id, export_html, snap_idx, failed_set, current_mode, model_used_nodes, multi_snap=False, num_snaps=None, src_idx=None, dst_idx=None, hop_decisions=None, loop_info=None, avg_inf_us=None):
         if not export_html:
             return
+        if avg_inf_us is not None and hop_decisions:
+            for n_id, d_list in hop_decisions.items():
+                for d in d_list:
+                    d['avg_inf_us'] = avg_inf_us
+
         if multi_snap and len(self.dataset) > 1:
             num_eval = min(num_snaps or len(self.dataset), len(self.dataset))
             src_name = idx_to_id.get(src_idx, str(src_idx))
@@ -710,7 +761,7 @@ class InteractiveRoutingSimulator:
             for s_i in snap_iter:
                 if s_i == snap_idx:
                     # Exactly match interactive session for this snapshot (including any user-injected failures)
-                    desc = self._format_desc(snap_data, visited, opt_p, dst_idx, loop_info=loop_info)
+                    desc = self._format_desc(snap_data, visited, opt_p, dst_idx, loop_info=loop_info, avg_inf_us=avg_inf_us)
 
                     frames.append({
                         'snap_data': snap_data,
@@ -723,14 +774,15 @@ class InteractiveRoutingSimulator:
                         'label': f"Snapshot {snap_idx}",
                         'desc': desc,
                         'hop_decisions': hop_decisions or {},
-                        'loop_info': loop_info
+                        'loop_info': loop_info,
+                        'avg_inf_us': avg_inf_us
                     })
                 else:
                     f = self.simulate_path_for_snapshot(s_i, src_name, dst_name, routing_mode=current_mode)
                     frames.append(f)
             export_route_html(frames=frames, output_path=export_html, model_name=self.model_name, dataset_name=self.dataset_name, snap_idx=snap_idx, routing_mode=current_mode)
         else:
-            export_route_html(snap_data, visited, opt_p, idx_to_id, export_html, model_name=self.model_name, dataset_name=self.dataset_name, snap_idx=snap_idx, failed_edges=failed_set, routing_mode=current_mode, model_used_nodes=model_used_nodes, hop_decisions=hop_decisions, loop_info=loop_info)
+            export_route_html(snap_data, visited, opt_p, idx_to_id, export_html, model_name=self.model_name, dataset_name=self.dataset_name, snap_idx=snap_idx, failed_edges=failed_set, routing_mode=current_mode, model_used_nodes=model_used_nodes, hop_decisions=hop_decisions, loop_info=loop_info, avg_inf_us=avg_inf_us)
 
     def run_interactive_session(self, snap_idx=0, src=None, dst=None, auto_play=False, delay=0.5, export_html=None, multi_snap=False, num_snaps=None):
         """Runs the interactive hop-by-hop simulator loop for a selected route."""
@@ -829,15 +881,20 @@ class InteractiveRoutingSimulator:
             print(f"Total Satellites: {num_nodes} | Mode: {current_mode}")
         print(f"Source Node:      {idx_to_id[src_idx]} (idx: {src_idx})")
         print(f"Destination Node: {idx_to_id[dst_idx]} (idx: {dst_idx})")
-        if not multi_snap:
-            try:
-                active_g = get_active_graph()
-                opt_path = nx.dijkstra_path(active_g, src_idx, dst_idx, weight='weight')
+        try:
+            active_g = get_active_graph()
+            opt_path = nx.dijkstra_path(active_g, src_idx, dst_idx, weight='weight')
+            if not multi_snap and opt_path:
                 opt_dist_km = sum(active_g[u][v]['weight'] for u, v in zip(opt_path[:-1], opt_path[1:])) / 1000.0
                 opt_latency_ms = (opt_dist_km * 1000.0 / 299792458.0) * 1000.0
                 print(f"Theoretical Optimal Path (Min Distance): {len(opt_path)-1} hops ({opt_dist_km:.1f} km, {opt_latency_ms:.2f} ms latency)")
                 print(f"  Path: {' -> '.join([idx_to_id[n] for n in opt_path])}")
-            except Exception:
+            elif not multi_snap:
+                print("Theoretical Optimal Path: N/A (Graph Disconnected)")
+        except Exception:
+            active_g = get_active_graph()
+            opt_path = []
+            if not multi_snap:
                 print("Theoretical Optimal Path: N/A (Graph Disconnected)")
         print("="*75 + "\n")
 
@@ -879,7 +936,7 @@ class InteractiveRoutingSimulator:
                         opt_p = nx.dijkstra_path(active_g, src_idx, dst_idx, weight='weight')
                     except Exception:
                         opt_p = []
-                    self._export_session_html(snap_data, visited, opt_p, idx_to_id, export_html, snap_idx, failed_set, current_mode, model_used_nodes, multi_snap=multi_snap, num_snaps=num_snaps, src_idx=src_idx, dst_idx=dst_idx, hop_decisions=hop_decisions, loop_info=None)
+                    self._export_session_html(snap_data, visited, opt_p, idx_to_id, export_html, snap_idx, failed_set, current_mode, model_used_nodes, multi_snap=multi_snap, num_snaps=num_snaps, src_idx=src_idx, dst_idx=dst_idx, hop_decisions=hop_decisions, loop_info=None, avg_inf_us=avg_inf_us)
                 break
 
             # Determine Neighbors from full topology
@@ -1012,6 +1069,14 @@ class InteractiveRoutingSimulator:
                 selection_type = "MATCH-ACTION TABLE ROUTE"
                 hop_inf_us = 0.0
 
+            optimal_port = None
+            if opt_path and curr in opt_path:
+                curr_opt_idx = opt_path.index(curr)
+                if curr_opt_idx < len(opt_path) - 1:
+                    opt_nbr = opt_path[curr_opt_idx + 1]
+                    if opt_nbr in neighbors:
+                        optimal_port = neighbors.index(opt_nbr)
+
             dec = self._build_hop_decision(
                 hop_count=hop_count,
                 curr_node_id=idx_to_id[curr],
@@ -1027,7 +1092,8 @@ class InteractiveRoutingSimulator:
                 raw_logits=raw_logits,
                 probabilities=probabilities,
                 mask_reasons=mask_reasons,
-                max_degree=self.max_degree
+                max_degree=self.max_degree,
+                optimal_port=optimal_port
             )
             curr_node_str = idx_to_id[curr]
             if curr_node_str not in hop_decisions:
@@ -1057,7 +1123,8 @@ class InteractiveRoutingSimulator:
                     hop_inf_us=hop_inf_us,
                     routing_mode=current_mode,
                     sticky_model_active=sticky_model_active,
-                    table_port=table_port
+                    table_port=table_port,
+                    optimal_port=optimal_port
                 )
 
             # Check Termination Conditions (Packet Drop, TTL Exceeded, or Loop Detected)
@@ -1091,12 +1158,13 @@ class InteractiveRoutingSimulator:
                         print("!"*75 + "\n")
 
                 if export_html:
+                    curr_avg_inf_us = total_inf_time_us / max(1, inf_hops_count) if inf_hops_count > 0 else 0.0
                     try:
                         active_g = get_active_graph()
                         opt_p = nx.dijkstra_path(active_g, src_idx, dst_idx, weight='weight')
                     except Exception:
                         opt_p = []
-                    self._export_session_html(snap_data, visited, opt_p, idx_to_id, export_html, snap_idx, failed_set, current_mode, model_used_nodes, multi_snap=multi_snap, num_snaps=num_snaps, src_idx=src_idx, dst_idx=dst_idx, hop_decisions=hop_decisions, loop_info=loop_info)
+                    self._export_session_html(snap_data, visited, opt_p, idx_to_id, export_html, snap_idx, failed_set, current_mode, model_used_nodes, multi_snap=multi_snap, num_snaps=num_snaps, src_idx=src_idx, dst_idx=dst_idx, hop_decisions=hop_decisions, loop_info=loop_info, avg_inf_us=curr_avg_inf_us)
                 break
 
             next_node = neighbors[port_selected]
@@ -1113,12 +1181,13 @@ class InteractiveRoutingSimulator:
             if user_cmd == 'q' or user_cmd == 'quit':
                 print("Exiting interactive simulator.")
                 if export_html:
+                    curr_avg_inf_us = total_inf_time_us / max(1, inf_hops_count) if inf_hops_count > 0 else 0.0
                     try:
                         active_g = get_active_graph()
                         opt_p = nx.dijkstra_path(active_g, src_idx, dst_idx, weight='weight')
                     except Exception:
                         opt_p = []
-                    self._export_session_html(snap_data, visited, opt_p, idx_to_id, export_html, snap_idx, failed_set, current_mode, model_used_nodes, multi_snap=multi_snap, num_snaps=num_snaps, src_idx=src_idx, dst_idx=dst_idx, hop_decisions=hop_decisions, loop_info=loop_info)
+                    self._export_session_html(snap_data, visited, opt_p, idx_to_id, export_html, snap_idx, failed_set, current_mode, model_used_nodes, multi_snap=multi_snap, num_snaps=num_snaps, src_idx=src_idx, dst_idx=dst_idx, hop_decisions=hop_decisions, loop_info=loop_info, avg_inf_us=curr_avg_inf_us)
                 break
             elif user_cmd == 'a' or user_cmd == 'auto':
                 current_auto = True
@@ -1174,6 +1243,11 @@ class InteractiveRoutingSimulator:
                         else:
                             failed_set.add(edge_pair)
                             print(f"-> INJECTED LINK FAILURE between '{idx_to_id[curr]}' and '{idx_to_id[target_nbr]}'!")
+                        try:
+                            active_g = get_active_graph()
+                            opt_path = nx.dijkstra_path(active_g, src_idx, dst_idx, weight='weight')
+                        except Exception:
+                            opt_path = []
                         continue
 
             # Advance to Next Hop
@@ -1186,7 +1260,7 @@ class InteractiveRoutingSimulator:
     def _render_dashboard(self, hop_count, ttl_remaining, curr_node_id, curr_idx, dst_node_id, dst_idx,
                           visited_history, neighbors, idx_to_id, if_states, raw_logits, masked_logits,
                           probabilities, mask_reasons, port_selected, selection_type, max_degree, hop_inf_us=0.0,
-                          routing_mode="loose_pif", sticky_model_active=False, table_port=None):
+                          routing_mode="loose_pif", sticky_model_active=False, table_port=None, optimal_port=None):
         """Renders formatted ASCII dashboard panel for the current hop."""
         inf_ms = hop_inf_us / 1000.0
         mode_str = f"{routing_mode} (strict active)" if (routing_mode in ["strict_pif", "sticky_model"] and sticky_model_active) else routing_mode
@@ -1200,14 +1274,26 @@ class InteractiveRoutingSimulator:
             elif table_port == max_degree:
                 tbl_info = "Port 8 (EXPLICIT DROP)"
 
-        print("-" * 75)
+        opt_info = None
+        if optimal_port is not None:
+            if optimal_port < len(neighbors):
+                opt_nbr_name = idx_to_id[neighbors[optimal_port]]
+                st_opt = "\033[1;32mUP\033[1;33m" if (optimal_port < len(if_states) and if_states[optimal_port] == 1) else "\033[1;31mDOWN\033[1;33m"
+                opt_info = f"Port {optimal_port} ({opt_nbr_name}) [{st_opt}]"
+            elif optimal_port == max_degree:
+                opt_info = "Port 8 (EXPLICIT DROP)"
+
+        print("-" * 88)
         print(f"HOP {hop_count:02d} | Current Node: \033[1;36m{curr_node_id}\033[0m (idx: {curr_idx}) -> Target: \033[1;33m{dst_node_id}\033[0m (idx: {dst_idx})")
-        print(f"Mode: \033[1;34m{mode_str}\033[0m | Table Route Target: \033[1;34m{tbl_info}\033[0m")
+        header_line = f"Mode: \033[1;34m{mode_str}\033[0m | Table Route Target: \033[1;34m{tbl_info}\033[0m"
+        if opt_info is not None:
+            header_line += f" | Optimal Choice: \033[1;33m{opt_info}\033[0m"
+        print(header_line)
         print(f"TTL Remaining: {ttl_remaining}/{self.max_hops} | Inference time: \033[1;35m{hop_inf_us:.2f} μs\033[0m ({inf_ms:.3f} ms)")
         print(f"Visited Path:  {' -> '.join(visited_history)}")
-        print("-" * 75)
+        print("-" * 88)
         print(f"{'Port':<6} {'Neighbor Node':<14} {'Link Status':<12} {'Raw Logit':<11} {'Masked Prob':<12} {'Action Status'}")
-        print("-" * 75)
+        print("-" * 88)
 
         for p in range(max_degree):
             if p < len(neighbors):
@@ -1226,11 +1312,16 @@ class InteractiveRoutingSimulator:
                 if table_port is not None and p == table_port and p != port_selected:
                     status_tag += " \033[1;34m[TABLE TARGET]\033[0m"
 
+                if optimal_port is not None and p == optimal_port:
+                    status_tag += " \033[1;33m[OPTIMAL CHOICE]\033[0m"
+
                 print(f"Port {p:<1}  {nbr_id:<14} {st_str:<21} {raw_l:<11} {prob_s:<12} {status_tag}")
             else:
                 raw_l = f"{raw_logits[p]:+.3f}"
                 prob_s = f"{probabilities[p]:5.1f}%"
                 status_tag = "[UNUSED PORT]"
+                if optimal_port is not None and p == optimal_port:
+                    status_tag += " \033[1;33m[OPTIMAL CHOICE]\033[0m"
                 print(f"Port {p:<1}  {'N/A':<14} {'N/A':<21} {raw_l:<11} {prob_s:<12} {status_tag}")
 
         # DROP Class (Port 8) - only if model has 9 classes
@@ -1240,8 +1331,10 @@ class InteractiveRoutingSimulator:
             drop_tag = "\033[1;31m[SELECTED: EXPLICIT DROP]\033[0m" if port_selected == max_degree else ""
             if table_port == max_degree and port_selected != max_degree:
                 drop_tag += " \033[1;34m[TABLE TARGET]\033[0m"
+            if optimal_port == max_degree:
+                drop_tag += " \033[1;33m[OPTIMAL CHOICE]\033[0m"
             print(f"Port 8  {'EXPLICIT DROP':<14} {'N/A':<21} {drop_raw:<11} {drop_prob:<12} {drop_tag}")
-        print("-" * 75)
+        print("-" * 88)
 
 
 def build_3d_arrowheads(positions, indices, color, name_prefix, idx_to_id):

@@ -1299,6 +1299,7 @@ def inject_hover_highlight_script(html_content: str, G: nx.Graph = None, frames:
                         for (var dIdx = 0; dIdx < decList.length; dIdx++) {
                             var dec = decList[dIdx];
                             var tblTargetStr = dec.table_info || "N/A";
+                            var optChoiceHtml = dec.optimal_info ? (" | <span style='color:#94a3b8;'>Optimal Choice:</span> <span style='color:#facc15; font-weight:bold;'>" + dec.optimal_info + "</span>") : "";
                             var infStr = (typeof dec.hop_inf_us === 'number') ? (dec.hop_inf_us.toFixed(2) + " μs") : (dec.hop_inf_us || "0.00 μs");
                             var hopNumStr = (typeof dec.hop_count === 'number') ? (dec.hop_count < 10 ? "0" + dec.hop_count : "" + dec.hop_count) : ("" + dec.hop_count);
 
@@ -1310,8 +1311,8 @@ def inject_hover_highlight_script(html_content: str, G: nx.Graph = None, frames:
 
                             decHtml += "<div style='font-size:11.5px; line-height:1.45; margin-bottom:6px;'>";
                             decHtml += "<div><span style='color:#94a3b8;'>Next Hop:</span> <b style='color:#facc15;'>Port " + dec.port_selected + " &rarr; " + (dec.selected_neighbor || "N/A") + "</b> <span style='color:#4ade80; font-size:10.5px;'>[" + (dec.selection_type || "") + "]</span></div>";
-                            decHtml += "<div><span style='color:#94a3b8;'>Mode:</span> <span style='color:#38bdf8;'>" + (dec.mode || "N/A") + "</span> | <span style='color:#94a3b8;'>Table Route:</span> <span style='color:#60a5fa;'>" + tblTargetStr + "</span></div>";
-                            decHtml += "<div><span style='color:#94a3b8;'>Inference Latency:</span> <span style='color:#c084fc;'>" + infStr + "</span></div>";
+                            decHtml += "<div><span style='color:#94a3b8;'>Mode:</span> <span style='color:#38bdf8;'>" + (dec.mode || "N/A") + "</span> | <span style='color:#94a3b8;'>Table Route:</span> <span style='color:#60a5fa;'>" + tblTargetStr + "</span>" + optChoiceHtml + "</div>";
+                            decHtml += "<div><span style='color:#94a3b8;'>Inference Latency:</span> <span style='color:#c084fc;'>" + infStr + "</span>" + (typeof dec.avg_inf_us === 'number' ? (" <span style='color:#94a3b8;'>(Route Avg: <b style='color:#c084fc;'>" + dec.avg_inf_us.toFixed(2) + " μs</b>)</span>") : "") + "</div>";
                             decHtml += "</div>";
 
                             if (dec.ports && dec.ports.length > 0) {
@@ -1328,13 +1329,20 @@ def inject_hover_highlight_script(html_content: str, G: nx.Graph = None, frames:
                                 for (var pI = 0; pI < dec.ports.length; pI++) {
                                     var pt = dec.ports[pI];
                                     var isSel = pt.is_selected;
+                                    var isOpt = Boolean(pt.is_optimal);
                                     var isLoopTrigger = Boolean(info.is_loop_detector && isSel && (dIdx === decList.length - 1));
-                                    var rowBg = isLoopTrigger ? "background:rgba(239,68,68,0.28); border-left:3px solid #ff1744;" : (isSel ? "background:rgba(56,189,248,0.18); border-left:3px solid #38bdf8;" : "border-bottom:1px solid rgba(255,255,255,0.03);");
+                                    var rowBg = isLoopTrigger ? "background:rgba(239,68,68,0.28); border-left:3px solid #ff1744;" : (isSel ? "background:rgba(56,189,248,0.18); border-left:3px solid #38bdf8;" : (isOpt ? "background:rgba(250,204,21,0.08); border-left:3px solid #eab308;" : "border-bottom:1px solid rgba(255,255,255,0.03);"));
                                     var linkColor = (pt.status === 'UP') ? "#4ade80" : ((pt.status === 'DOWN') ? "#f87171" : "#64748b");
                                     var linkText = (pt.status === 'UP') ? "UP" : ((pt.status === 'DOWN') ? "DOWN" : "-");
-                                    var nbrColor = isLoopTrigger ? "#fca5a5; font-weight:bold" : (isSel ? "#38bdf8; font-weight:bold" : "#cbd5e1");
-                                    var actColor = isLoopTrigger ? "#ff1744; font-weight:bold" : (isSel ? "#38bdf8; font-weight:bold" : (pt.is_table ? "#60a5fa" : ((pt.status === 'DOWN') ? "#f87171" : "#94a3b8")));
+                                    var nbrColor = isLoopTrigger ? "#fca5a5; font-weight:bold" : (isSel ? "#38bdf8; font-weight:bold" : (isOpt ? "#facc15; font-weight:bold" : "#cbd5e1"));
+                                    var actColor = isLoopTrigger ? "#ff1744; font-weight:bold" : (isSel ? "#38bdf8; font-weight:bold" : (isOpt ? "#facc15; font-weight:bold" : (pt.is_table ? "#60a5fa" : ((pt.status === 'DOWN') ? "#f87171" : "#94a3b8"))));
                                     var actText = pt.action;
+                                    if (actText.indexOf("[OPTIMAL CHOICE]") !== -1) {
+                                        actText = actText.replace("[OPTIMAL CHOICE]", "<span style='color:#facc15; font-weight:bold;'>[OPTIMAL CHOICE]</span>");
+                                    }
+                                    if (actText.indexOf("[TABLE TARGET]") !== -1) {
+                                        actText = actText.replace("[TABLE TARGET]", "<span style='color:#60a5fa; font-weight:bold;'>[TABLE TARGET]</span>");
+                                    }
                                     if (isLoopTrigger) {
                                         actText += " <span style='background:#ef4444; color:#ffffff; border-radius:3px; padding:1px 4px; font-size:9.5px; font-weight:bold; margin-left:3px;'>LOOP TRIGGER</span>";
                                     }
@@ -1638,10 +1646,10 @@ def build_3d_arrowheads(positions, indices, color='#00ffcc', name_prefix='Active
     )
 
 
-def format_path_metrics_desc(node_positions, visited_indices, opt_indices=None, is_delivered=None, loop_info=None):
+def format_path_metrics_desc(node_positions, visited_indices, opt_indices=None, is_delivered=None, loop_info=None, avg_inf_us=None):
     """
     Computes hops, length (km), and latency (ms) for active and optimal paths,
-    as well as distance stretch and hop stretch. Returns a formatted HTML string.
+    as well as distance stretch, hop stretch, and average inference speed. Returns a formatted HTML string.
     """
     if hasattr(node_positions, 'cpu'):
         node_positions = node_positions.cpu().numpy()
@@ -1650,6 +1658,10 @@ def format_path_metrics_desc(node_positions, visited_indices, opt_indices=None, 
 
     has_vis = bool(visited_indices and len(visited_indices) > 1)
     has_opt = bool(opt_indices and len(opt_indices) > 1)
+
+    inf_str = ""
+    if avg_inf_us is not None:
+        inf_str = f" | Avg Inf: <b>{avg_inf_us:.2f} μs</b>" if avg_inf_us > 0 else " | Avg Inf: <b>0.00 μs</b>"
 
     def _get_path_dist_m(path):
         d = 0.0
@@ -1671,8 +1683,8 @@ def format_path_metrics_desc(node_positions, visited_indices, opt_indices=None, 
             opt_dist_m = _get_path_dist_m(opt_indices)
             opt_dist_km = opt_dist_m / 1000.0
             opt_lat_ms = (opt_dist_m / 299792458.0) * 1000.0
-            return f"{loop_str} | Opt: <b>{opt_hops} hops ({opt_dist_km:.1f} km, {opt_lat_ms:.2f} ms)</b>"
-        return loop_str
+            return f"{loop_str} | Opt: <b>{opt_hops} hops ({opt_dist_km:.1f} km, {opt_lat_ms:.2f} ms)</b>{inf_str}"
+        return f"{loop_str}{inf_str}"
 
     if not has_vis:
         if has_opt:
@@ -1682,7 +1694,7 @@ def format_path_metrics_desc(node_positions, visited_indices, opt_indices=None, 
             opt_lat_ms = (opt_dist_m / 299792458.0) * 1000.0
             return (
                 f"<b style='color:#ff5252;'>Active: Disconnected</b> | "
-                f"Opt: <b>{opt_hops} hops ({opt_dist_km:.1f} km, {opt_lat_ms:.2f} ms)</b>"
+                f"Opt: <b>{opt_hops} hops ({opt_dist_km:.1f} km, {opt_lat_ms:.2f} ms)</b>{inf_str}"
             )
         return "<b style='color:#ff5252;'>Path Disconnected</b>"
 
@@ -1707,14 +1719,16 @@ def format_path_metrics_desc(node_positions, visited_indices, opt_indices=None, 
                 f"Active: <b>{sim_hops} hops ({sim_dist_km:.1f} km, {sim_lat_ms:.2f} ms)</b> | "
                 f"Opt: <b>{opt_hops} hops ({opt_dist_km:.1f} km, {opt_lat_ms:.2f} ms)</b> | "
                 f"Stretch: <b>{dist_stretch:.2f}x</b> dist, <b>{hop_stretch:.2f}x</b> hops"
+                f"{inf_str}"
             )
         else:
             return (
                 f"<b style='color:#ff5252;'>Active: Undelivered ({sim_hops} hops, {sim_dist_km:.1f} km)</b> | "
                 f"Opt: <b>{opt_hops} hops ({opt_dist_km:.1f} km, {opt_lat_ms:.2f} ms)</b>"
+                f"{inf_str}"
             )
     else:
-        return f"Active: <b>{sim_hops} hops ({sim_dist_km:.1f} km, {sim_lat_ms:.2f} ms)</b>"
+        return f"Active: <b>{sim_hops} hops ({sim_dist_km:.1f} km, {sim_lat_ms:.2f} ms)</b>{inf_str}"
 
 
 def export_route_html(
@@ -1739,7 +1753,8 @@ def export_route_html(
     frames: list[dict] = None,
     hop_decisions: dict = None,
     loop_info: dict = None,
-    show_progress: bool = True
+    show_progress: bool = True,
+    avg_inf_us: float = None
 ):
     """
     Exports interactive Plotly 3D HTML visualization comparing simulated / active path
@@ -1883,7 +1898,7 @@ def export_route_html(
             
             p_desc = f.get('desc', "")
             if not p_desc:
-                p_desc = format_path_metrics_desc(node_positions, vis, opt_p, loop_info=f.get('loop_info'))
+                p_desc = format_path_metrics_desc(node_positions, vis, opt_p, loop_info=f.get('loop_info'), avg_inf_us=f.get('avg_inf_us', avg_inf_us))
 
             frames_list.append({
                 'node_positions': node_positions,
@@ -1967,7 +1982,7 @@ def export_route_html(
             mode_sub = f"Routing Mode: <b>{routing_mode}</b> | " if routing_mode else ""
             base_title = f"Satellite Network Route Visualization: {src_name} → {dst_name}<br><span style='font-size: 13px; color: #cbd5e1; font-weight: normal;'>{dataset_sub}{model_sub}{mode_sub}Snapshot Index: <b>{snap_idx}</b></span>"
 
-        p_desc = format_path_metrics_desc(node_positions, vis, opt_i, loop_info=loop_info)
+        p_desc = format_path_metrics_desc(node_positions, vis, opt_i, loop_info=loop_info, avg_inf_us=avg_inf_us)
 
         frames_list.append({
             'node_positions': node_positions,
