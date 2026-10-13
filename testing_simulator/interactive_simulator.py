@@ -315,6 +315,7 @@ class InteractiveRoutingSimulator:
         print(f"Displaying {len(entries)} Ground Station destination entry/entries (out of {num_nodes-1} total network nodes).")
         print("=" * 85)
         input("\nPress Enter to return to simulator step-through...")
+        
     def _compute_input_tensor(self, snap_data, curr, dst_idx, ingress_node, neighbors, if_states, coords_m):
         """Computes the exact feature vector and PyTorch tensor required by the model architecture."""
         ingress_port = neighbors.index(ingress_node) if (ingress_node is not None and ingress_node in neighbors) else -1
