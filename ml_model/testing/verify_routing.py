@@ -52,26 +52,50 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
             if not hasattr(data, 'student_x') or data.student_x.size(0) == 0:
                 continue
             data = data.to(device)
-            
-            # --- Per-Hop Accuracy vs LOCAL Ground Truth ---
-            if is_gcn:
-                logits = model(data.x, data.edge_index, data.src_idx, data.dst_idx)
-            else:
-                fc1_module = getattr(model, 'fc1', None)
-                in_feat = getattr(fc1_module, 'in_features', 33) if fc1_module is not None else 33
-                logits = model(data.student_x[:, :in_feat])
-            preds = logits.argmax(dim=-1)
-            
-            correct_hops += (preds == data.y).sum().item()
-            total_samples += data.y.size(0)
-            drop_predictions += (preds == max_degree).sum().item()
-            forward_predictions += (preds < max_degree).sum().item()
-
-            # --- End-to-End IPA Packet Walk Simulation ---
-            # Reconstruct node features map
             num_nodes = data.x.size(0)
             if num_nodes < 2:
                 continue
+
+            node_ids = getattr(data, 'node_ids', None)
+            has_node_ids = (node_ids is not None and len(node_ids) == num_nodes)
+            idx_to_id = {i: nid for i, nid in enumerate(node_ids)} if has_node_ids else {}
+
+            # Resolve target destination if specified or auto-detect from dataset sample dst_idx
+            target_dst_idx = None
+            if target_destination is not None and has_node_ids:
+                target_str = str(target_destination).strip().lower()
+                for idx, nid in idx_to_id.items():
+                    if str(nid).lower() == target_str or target_str in str(nid).lower():
+                        target_dst_idx = idx
+                        break
+
+            if target_dst_idx is None and hasattr(data, 'dst_idx') and data.dst_idx.numel() > 0:
+                unique_dsts = torch.unique(data.dst_idx).tolist()
+                if len(unique_dsts) == 1:
+                    target_dst_idx = unique_dsts[0]
+
+            # --- Per-Hop Accuracy vs LOCAL Ground Truth ---
+            if target_dst_idx is not None and hasattr(data, 'dst_idx') and data.dst_idx.numel() == data.y.numel():
+                mask = (data.dst_idx == target_dst_idx)
+            else:
+                mask = slice(None)
+
+            if isinstance(mask, slice) or mask.any():
+                if is_gcn:
+                    logits = model(data.x, data.edge_index, data.src_idx, data.dst_idx)
+                else:
+                    fc1_module = getattr(model, 'fc1', None)
+                    in_feat = getattr(fc1_module, 'in_features', 33) if fc1_module is not None else 33
+                    logits = model(data.student_x[:, :in_feat])
+                preds = logits.argmax(dim=-1)
+                
+                correct_hops += (preds[mask] == data.y[mask]).sum().item()
+                total_samples += (data.y[mask].size(0) if not isinstance(mask, slice) else data.y.size(0))
+                drop_predictions += (preds[mask] == max_degree).sum().item()
+                forward_predictions += (preds[mask] < max_degree).sum().item()
+
+            # --- End-to-End IPA Packet Walk Simulation ---
+            # Reconstruct node features map
 
             # Build NetworkX graphs: full_topo_graph (nominal) vs active_g (with failures removed)
             active_g = nx.Graph()
@@ -103,27 +127,8 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
 
             # Build Dijkstra Match-Action Routing Table from full_topo_graph (nominal table before link failure)
             table_all = {}
-            node_ids = getattr(data, 'node_ids', None)
-            has_node_ids = (node_ids is not None and len(node_ids) == num_nodes)
-            if has_node_ids:
-                idx_to_id = {i: nid for i, nid in enumerate(node_ids)}
-
             # Extract true End-to-End Ground Station (gs_src -> gs_dst) traffic pairs
             gs_nodes = [i for i in range(num_nodes) if (data.x[i, 3].item() == 0.0) or (has_node_ids and not idx_to_id[i].startswith("sat_"))]
-            
-            # Resolve target destination if specified or auto-detect from dataset sample dst_idx
-            target_dst_idx = None
-            if target_destination is not None and has_node_ids:
-                target_str = str(target_destination).strip().lower()
-                for idx, nid in idx_to_id.items():
-                    if str(nid).lower() == target_str or target_str in str(nid).lower():
-                        target_dst_idx = idx
-                        break
-
-            if target_dst_idx is None and hasattr(data, 'dst_idx') and data.dst_idx.numel() > 0:
-                unique_dsts = torch.unique(data.dst_idx).tolist()
-                if len(unique_dsts) == 1:
-                    target_dst_idx = unique_dsts[0]
 
             if target_dst_idx is not None:
                 all_sources = gs_nodes if gs_nodes else list(range(num_nodes))
@@ -476,7 +481,7 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
     avg_inf_us = (total_inf_time_s / max(1, total_inf_hops)) * 1e6
     avg_inf_ms = avg_inf_us / 1000.0
 
-    exact_match_acc = (exact_path_matches / max(1, total_routes) * 100.0)
+    exact_match_acc = (exact_path_matches / max(1, reachable_routes) * 100.0) if reachable_routes > 0 else 0.0
 
     print("\n" + "="*60)
     print("        IPA END-TO-END PATH ROUTING REPORT")
@@ -490,7 +495,7 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
     print(f"  Physically Reachable Routes:    {reachable_routes} / {total_routes} ({(reachable_routes/max(1,total_routes))*100.0:.2f}%)")
     print(f"  Reachable Path Delivery Rate:   {reachable_successful_routes} / {max(1, reachable_routes)} ({reachable_deliv_acc:.2f}%)")
     print(f"  Overall Delivery Rate:          {successful_routes} / {total_routes} ({route_success_acc:.2f}%)")
-    print(f"  Exact Path Match Rate:          {exact_path_matches} / {total_routes} ({exact_match_acc:.2f}%)")
+    print(f"  Path Match Rate:                {exact_path_matches} / {max(1, reachable_routes)} ({exact_match_acc:.2f}%)")
     print(f"  Average Path Stretch Factor:    {avg_stretch:.3f}x")
     print(f"  Routing Loop Rate:              {loop_routes} ({loop_routes/max(1,total_routes)*100:.2f}%)")
     print(f"  Faulty Interface Drop Rate:    {faulty_interface_routes} ({faulty_interface_routes/max(1,total_routes)*100:.2f}%)")

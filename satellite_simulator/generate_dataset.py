@@ -186,7 +186,11 @@ def process_timestep_task(task_tuple):
                         rem_indices = num_rng.choice(len(remaining), size=min(needed, len(remaining)), replace=False)
                         failed_edges.extend([remaining[idx] for idx in rem_indices])
             elif failure_strategy == 'hybrid' and active_candidates:
-                num_targeted = max(1, num_failures // 2)
+                hybrid_ratio = getattr(args, 'hybrid_ratio', 0.5)
+                hybrid_ratio = max(0.0, min(1.0, float(hybrid_ratio)))
+                num_targeted = int(round(num_failures * hybrid_ratio))
+                if num_failures > 0 and hybrid_ratio > 0.0 and num_targeted == 0:
+                    num_targeted = 1
                 num_targeted = min(num_targeted, len(active_candidates))
                 t_indices = num_rng.choice(len(active_candidates), size=num_targeted, replace=False)
                 failed_edges = [active_candidates[idx] for idx in t_indices]
@@ -305,6 +309,7 @@ def main():
     parser.add_argument("--seed", type=int, default=42, help="Random seed for reproducibility (default: 42).")
     parser.add_argument("--target-destination", "--target-dst", type=str, default=None, help="Target a specific destination node ID (e.g. 'Tokyo', 'London', 'gs_1'). If specified, all generated hop records in dataset will target this single destination.")
     parser.add_argument("--failure-strategy", type=str, default="targeted", choices=["random", "targeted", "hybrid"], help="Strategy for link failure generation: 'random' (uniform across graph), 'targeted' (specifically along calculated active shortest paths, default), or 'hybrid' (mix of targeted and random).")
+    parser.add_argument("--hybrid-ratio", "--hybrid-split", dest="hybrid_ratio", type=float, default=0.5, help="Fraction of failures that are targeted in 'hybrid' failure strategy (float from 0.0 to 1.0, default: 0.5 for 50%% targeted / 50%% random).")
     parser.add_argument("--workers", "-w", type=int, default=default_workers, help=f"Number of parallel CPU worker processes (default: {default_workers}).")
     parser.add_argument("--save-routing-tables", action="store_true", default=False, help="Save full N x N Dijkstra next-hop routing tables per snapshot (default: False; creates huge datasets).")
     
@@ -390,7 +395,10 @@ def main():
         print(f"Target Destination: Single destination mode targeting '{args.target_destination}'")
     else:
         print(f"Target Destination: Random destination sampling across graph")
-    print(f"Failure Strategy: '{args.failure_strategy}' (max failures = {args.max_failures})")
+    if args.failure_strategy == 'hybrid':
+        print(f"Failure Strategy: '{args.failure_strategy}' ({args.hybrid_ratio:.0%} targeted / {1.0 - args.hybrid_ratio:.0%} random, max failures = {args.max_failures})")
+    else:
+        print(f"Failure Strategy: '{args.failure_strategy}' (max failures = {args.max_failures})")
     print("=" * 70)
     
     # Store records per run: run_idx -> {t_idx: (top_rec, rout_rec)}

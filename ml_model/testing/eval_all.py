@@ -46,7 +46,7 @@ def main():
     _, val_dataset = torch.utils.data.random_split(full_dataset, [train_size, val_size], generator=generator)
     loader = DataLoader(val_dataset, batch_size=1, shuffle=False, collate_fn=collate_snapshots)
 
-    header_line = f"{'Model Checkpoint':<46} | {'Per-Hop Accuracy':<26} | {'Inf Time':<10} | {'Reachable Deliv':<22} | {'Path Match':<18} | {'Stretch':<8} | {'Loop Rate':<10} | {'Phys Drop':<10} | {'TTL Exceeded':<12}"
+    header_line = f"{'Model Checkpoint':<46} | {'Per-Hop Accuracy':<26} | {'Inf Time':<10} | {'Reachable Deliv':<22} | {'Path Match':<22} | {'Stretch':<8} | {'Loop Rate':<10} | {'Phys Drop':<10} | {'TTL Exceeded':<12}"
     border_line = "=" * len(header_line)
 
     print("\n" + border_line, flush=True)
@@ -112,7 +112,9 @@ def main():
         deliv = extract_metric(out, 'Overall Delivery Rate:')
         if deliv == "N/A":
             deliv = extract_metric(out, 'Successful Delivery Rate:')
-        path_match = extract_metric(out, 'Exact Path Match Rate:')
+        path_match = extract_metric(out, 'Path Match Rate:')
+        if path_match == "N/A":
+            path_match = extract_metric(out, 'Exact Path Match Rate:')
         stretch = extract_metric(out, 'Average Path Stretch Factor:')
         loop = extract_metric(out, 'Routing Loop Rate:')
         faulty = extract_metric(out, 'Faulty Interface Drop Rate:')
@@ -122,7 +124,7 @@ def main():
         ttl = extract_metric(out, 'TTL Exceeded Rate:')
 
         model_name = os.path.basename(ckpt_path)
-        print(f"{model_name:<46} | {acc:<26} | {inf_time:<10} | {reach_deliv:<22} | {path_match:<18} | {stretch:<8} | {loop:<10} | {drop:<10} | {ttl:<12}", flush=True)
+        print(f"{model_name:<46} | {acc:<26} | {inf_time:<10} | {reach_deliv:<22} | {path_match:<22} | {stretch:<8} | {loop:<10} | {drop:<10} | {ttl:<12}", flush=True)
 
     print(border_line + "\n", flush=True)
 
