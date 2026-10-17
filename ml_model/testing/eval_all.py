@@ -11,6 +11,8 @@ def main():
     parser.add_argument("--target-destination", "--target-dst", type=str, default=None, help="Target a specific destination node ID (e.g. 'Sydney', 'Tokyo'). If set or auto-detected, end-to-end evaluation will target this destination.")
     parser.add_argument("--seed", type=int, default=None, help="Optional random seed for validation dataset split (default: None for random unseeded split).")
     parser.add_argument("--normalize-scale", action="store_true", help="Use scale-invariant normalized features (default: False, uses legacy scale).")
+    parser.add_argument("--only-model-routes", "--eval-model-only", action="store_true", help="Only evaluate routes where the model decision was used at least once (excludes pure table routes).")
+    parser.add_argument("--eval-path-match", "--eval-path-matches", "--path-match", action="store_true", default=False, help="Evaluate exact path match and stretch against Oracle & Reactive Dijkstra baselines (default: False / disabled).")
     args = parser.parse_args()
 
     import torch
@@ -46,7 +48,13 @@ def main():
     _, val_dataset = torch.utils.data.random_split(full_dataset, [train_size, val_size], generator=generator)
     loader = DataLoader(val_dataset, batch_size=1, shuffle=False, collate_fn=collate_snapshots)
 
-    header_line = f"{'Model Checkpoint':<40} | {'Per-Hop Acc':<22} | {'Inf Time':<9} | {'Reachable Deliv':<20} | {'Oracle Match':<20} | {'Oracle Str':<10} | {'React Match':<20} | {'React Str':<10} | {'Loop Rate':<10} | {'Phys Drop':<10} | {'TTL Exceed':<10}"
+    if args.only_model_routes:
+        print("\n>>> FILTER ACTIVE: Evaluating ONLY routes where model decision was used (table-only routes excluded) <<<", flush=True)
+
+    if args.eval_path_match:
+        header_line = f"{'Model Checkpoint':<38} | {'Per-Hop Acc':<18} | {'Inf Time':<9} | {'Model Routes':<20} | {'Model Invocs':<18} | {'Reachable Deliv':<18} | {'Oracle Match':<16} | {'Oracle Str':<10} | {'React Match':<16} | {'React Str':<10} | {'Loop Rate':<10} | {'Phys Drop':<10} | {'TTL Exceed':<10}"
+    else:
+        header_line = f"{'Model Checkpoint':<38} | {'Per-Hop Acc':<18} | {'Inf Time':<9} | {'Model Routes':<20} | {'Model Invocs':<18} | {'Reachable Deliv':<18} | {'Loop Rate':<10} | {'Phys Drop':<10} | {'TTL Exceed':<10}"
     border_line = "=" * len(header_line)
 
     print("\n" + border_line, flush=True)
@@ -94,7 +102,14 @@ def main():
         old_stdout = sys.stdout
         sys.stdout = io.StringIO()
         try:
-            verify_dataset_routing(model, loader, device, max_hops=args.max_hops, max_degree=8, routing_mode=args.routing_mode, target_destination=args.target_destination)
+            verify_dataset_routing(
+                model, loader, device,
+                max_hops=args.max_hops, max_degree=8,
+                routing_mode=args.routing_mode,
+                target_destination=args.target_destination,
+                only_model_routes=args.only_model_routes,
+                eval_path_match=args.eval_path_match
+            )
             out = sys.stdout.getvalue()
         finally:
             sys.stdout = old_stdout
@@ -108,6 +123,8 @@ def main():
 
         acc = extract_metric(out, 'Per-Hop Decision Accuracy:')
         inf_time = extract_metric(out, 'Average Per-Hop Inference Time:').split('(')[0].strip()
+        model_routes = extract_metric(out, 'Routes Using Model Decisions:')
+        model_invocs = extract_metric(out, 'Total Model Invocations:')
         reach_deliv = extract_metric(out, 'Reachable Path Delivery Rate:')
         deliv = extract_metric(out, 'Overall Delivery Rate:')
         if deliv == "N/A":
@@ -134,7 +151,10 @@ def main():
         ttl = extract_metric(out, 'TTL Exceeded Rate:')
 
         model_name = os.path.basename(ckpt_path)
-        print(f"{model_name:<40} | {acc:<22} | {inf_time:<9} | {reach_deliv:<20} | {oracle_match:<20} | {oracle_stretch:<10} | {react_match:<20} | {react_stretch:<10} | {loop:<10} | {drop:<10} | {ttl:<10}", flush=True)
+        if args.eval_path_match:
+            print(f"{model_name:<38} | {acc:<18} | {inf_time:<9} | {model_routes:<20} | {model_invocs:<18} | {reach_deliv:<18} | {oracle_match:<16} | {oracle_stretch:<10} | {react_match:<16} | {react_stretch:<10} | {loop:<10} | {drop:<10} | {ttl:<10}", flush=True)
+        else:
+            print(f"{model_name:<38} | {acc:<18} | {inf_time:<9} | {model_routes:<20} | {model_invocs:<18} | {reach_deliv:<18} | {loop:<10} | {drop:<10} | {ttl:<10}", flush=True)
 
     print(border_line + "\n", flush=True)
 

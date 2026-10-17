@@ -22,7 +22,7 @@ try:
 except Exception:
     pass
 
-def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, routing_mode="loose_pif", target_destination=None):
+def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, routing_mode="loose_pif", target_destination=None, only_model_routes=False, eval_path_match=False):
     import torch
     import math
     import time
@@ -51,6 +51,11 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
     forward_predictions = 0
     
     # End-to-end routing metrics
+    total_simulated_routes = 0
+    routes_with_model = 0
+    total_model_hops = 0
+    model_hops_per_route = []
+
     total_routes = 0
     successful_routes = 0
     reachable_routes = 0
@@ -70,7 +75,8 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
     total_inf_time_s = 0.0
     total_inf_hops = 0
 
-    print(f"\nStarting IPA Path & Hop-Level Verification (Routing Mode: '{routing_mode}')...")
+    mode_scope = " (ONLY routes using model decisions)" if only_model_routes else ""
+    print(f"\nStarting IPA Path & Hop-Level Verification (Routing Mode: '{routing_mode}'{mode_scope})...")
     
     with torch.no_grad():
         pbar = tqdm(loader, desc="Simulating Packet Walks", unit="snap", leave=False)
@@ -300,10 +306,8 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
                                 table_all[sat_dst][gs_src] = max_degree
 
             for src, dst in distinct_pairs:
-                total_routes += 1
+                total_simulated_routes += 1
                 is_physically_reachable = nx.has_path(active_g, src, dst)
-                if is_physically_reachable:
-                    reachable_routes += 1
 
                 curr = src
                 visited = [curr]
@@ -311,6 +315,8 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
                 ttl_remaining = max_hops
                 route_done = False
                 model_active_sticky = False
+                route_model_hops = 0
+                route_outcome = None
 
                 while not route_done and ttl_remaining > 0:
                     node_ids = getattr(data, 'node_ids', None)
@@ -330,7 +336,8 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
                         neighbors = sorted(list(full_topo_graph.neighbors(curr)))
 
                     if not neighbors:
-                        dropped_routes += 1
+                        route_outcome = 'drop'
+                        route_done = True
                         break
 
                     # Construct per-hop input vector on Visited Node curr
@@ -375,6 +382,7 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
                     if not use_model:
                         port_pred = table_port
                     else:
+                        route_model_hops += 1
                         curr_feat = data.x[curr].tolist()
                         dst_feat = data.x[dst].tolist()
 
@@ -463,17 +471,51 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
                                 break
 
                     if port_pred is None:
-                        dropped_routes += 1
+                        route_outcome = 'drop'
                         route_done = True
                         break
 
                     next_node = neighbors[port_pred]
 
                     if next_node == dst:
-                        successful_routes += 1
-                        if is_physically_reachable:
-                            reachable_successful_routes += 1
-                        full_path = visited + [dst]
+                        route_outcome = 'success'
+                        route_done = True
+                        break
+
+                    if next_node in visited:
+                        route_outcome = 'loop'
+                        route_done = True
+                        break
+
+                    ingress_node = curr
+                    curr = next_node
+                    visited.append(curr)
+                    ttl_remaining -= 1
+
+                if not route_done and ttl_remaining <= 0:
+                    route_outcome = 'ttl_exceeded'
+
+                model_used = (route_model_hops > 0)
+                if model_used:
+                    routes_with_model += 1
+                    total_model_hops += route_model_hops
+                    model_hops_per_route.append(route_model_hops)
+
+                # If only_model_routes is enabled, skip table-only routes from evaluation metrics
+                if only_model_routes and not model_used:
+                    continue
+
+                total_routes += 1
+                if is_physically_reachable:
+                    reachable_routes += 1
+
+                if route_outcome == 'success':
+                    successful_routes += 1
+                    if is_physically_reachable:
+                        reachable_successful_routes += 1
+                    full_path = visited + [dst]
+
+                    if eval_path_match:
                         sim_dist_m = sum(full_topo_graph[u][v]['weight'] for u, v in zip(full_path[:-1], full_path[1:]))
 
                         # Global Dijkstra (Oracle - full failure knowledge)
@@ -502,21 +544,11 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
                                         reactive_path_stretches.append(sim_dist_m / react_dist_m)
                             except Exception:
                                 pass
-
-                        route_done = True
-                        break
-
-                    if next_node in visited:
-                        loop_routes += 1
-                        route_done = True
-                        break
-
-                    ingress_node = curr
-                    curr = next_node
-                    visited.append(curr)
-                    ttl_remaining -= 1
-
-                if not route_done and ttl_remaining <= 0:
+                elif route_outcome == 'drop':
+                    dropped_routes += 1
+                elif route_outcome == 'loop':
+                    loop_routes += 1
+                elif route_outcome == 'ttl_exceeded':
                     ttl_exceeded_routes += 1
 
     acc = (correct_hops / total_samples * 100.0) if total_samples > 0 else 0.0
@@ -531,6 +563,9 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
     avg_inf_us = (total_inf_time_s / max(1, total_inf_hops)) * 1e6
     avg_inf_ms = avg_inf_us / 1000.0
 
+    pct_model_routes = (routes_with_model / max(1, total_simulated_routes)) * 100.0
+    avg_model_hops_when_used = (total_model_hops / max(1, routes_with_model)) if routes_with_model > 0 else 0.0
+
     print("\n" + "="*60)
     print("        IPA END-TO-END PATH ROUTING REPORT")
     print("="*60)
@@ -539,18 +574,27 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
     print(f"Average Per-Hop Inference Time:  {avg_inf_us:.2f} μs ({avg_inf_ms:.4f} ms)")
     print("-"*60)
     print("End-to-End Traffic Path Evaluation:")
-    print(f"  Total Simulated Routes:         {total_routes}")
-    print(f"  Physically Reachable Routes:    {reachable_routes} / {total_routes} ({(reachable_routes/max(1,total_routes))*100.0:.2f}%)")
+    if only_model_routes:
+        print("  Evaluation Filter:              [ONLY ROUTES USING MODEL DECISIONS]")
+        print(f"  Excluded Table-Only Routes:     {total_simulated_routes - routes_with_model} / {total_simulated_routes}")
+    print(f"  Total Simulated Routes:         {total_simulated_routes}")
+    print(f"  Routes Using Model Decisions:   {routes_with_model} / {total_simulated_routes} ({pct_model_routes:.2f}%)")
+    print(f"  Total Model Invocations:        {total_model_hops} ({avg_model_hops_when_used:.2f} hops/route when used)")
+    print(f"  Total Evaluated Routes:         {total_routes}")
+    print(f"  Physically Reachable Routes:    {reachable_routes} / {max(1, total_routes)} ({(reachable_routes/max(1,total_routes))*100.0:.2f}%)")
     print(f"  Reachable Path Delivery Rate:   {reachable_successful_routes} / {max(1, reachable_routes)} ({reachable_deliv_acc:.2f}%)")
-    print(f"  Overall Delivery Rate:          {successful_routes} / {total_routes} ({route_success_acc:.2f}%)")
-    print(f"  Global Dijkstra (Oracle) Match: {exact_path_matches} / {max(1, reachable_routes)} ({exact_match_acc:.2f}%)")
-    print(f"  Global Dijkstra (Oracle) Stretch: {avg_stretch:.3f}x")
-    print(f"  Local Dijkstra (Reactive) Match: {reactive_exact_path_matches} / {max(1, reachable_routes)} ({reactive_match_acc:.2f}%)")
-    print(f"  Local Dijkstra (Reactive) Stretch: {reactive_avg_stretch:.3f}x")
-    print(f"  Path Match Rate:                {exact_path_matches} / {max(1, reachable_routes)} ({exact_match_acc:.2f}%)")
-    print(f"  Average Path Stretch Factor:    {avg_stretch:.3f}x")
+    print(f"  Overall Delivery Rate:          {successful_routes} / {max(1, total_routes)} ({route_success_acc:.2f}%)")
+    if eval_path_match:
+        print(f"  Global Dijkstra (Oracle) Match: {exact_path_matches} / {max(1, reachable_routes)} ({exact_match_acc:.2f}%)")
+        print(f"  Global Dijkstra (Oracle) Stretch: {avg_stretch:.3f}x")
+        print(f"  Local Dijkstra (Reactive) Match: {reactive_exact_path_matches} / {max(1, reachable_routes)} ({reactive_match_acc:.2f}%)")
+        print(f"  Local Dijkstra (Reactive) Stretch: {reactive_avg_stretch:.3f}x")
+    else:
+        print("  Global Dijkstra (Oracle) Match: N/A (disabled, pass --eval-path-match to enable)")
+        print("  Global Dijkstra (Oracle) Stretch: N/A (disabled, pass --eval-path-match to enable)")
+        print("  Local Dijkstra (Reactive) Match: N/A (disabled, pass --eval-path-match to enable)")
+        print("  Local Dijkstra (Reactive) Stretch: N/A (disabled, pass --eval-path-match to enable)")
     print(f"  Routing Loop Rate:              {loop_routes} ({loop_routes/max(1,total_routes)*100:.2f}%)")
-    print(f"  Faulty Interface Drop Rate:    {faulty_interface_routes} ({faulty_interface_routes/max(1,total_routes)*100:.2f}%)")
     print(f"  Physical Drop Rate:             {dropped_routes} ({dropped_routes/max(1,total_routes)*100:.2f}%)")
     print(f"  TTL Exceeded Rate:              {ttl_exceeded_routes} ({ttl_exceeded_routes/max(1,total_routes)*100:.2f}%)")
     print("="*60 + "\n")
@@ -565,6 +609,8 @@ if __name__ == "__main__":
     parser.add_argument("--target-destination", "--target-dst", type=str, default=None, help="Target a specific destination node ID (e.g. 'Sydney', 'Tokyo'). If set or auto-detected, end-to-end evaluation will target this destination.")
     parser.add_argument("--seed", type=int, default=None, help="Optional random seed for validation dataset split (default: None for random unseeded split).")
     parser.add_argument("--normalize-scale", action="store_true", help="Use scale-invariant normalized features (default: False, uses legacy scale).")
+    parser.add_argument("--only-model-routes", "--eval-model-only", action="store_true", help="Only evaluate routes where the model decision was used at least once (excludes pure table routes).")
+    parser.add_argument("--eval-path-match", "--eval-path-matches", "--path-match", action="store_true", default=False, help="Evaluate exact path match and stretch against Oracle & Reactive Dijkstra baselines (default: False / disabled).")
     args = parser.parse_args()
 
     import torch
@@ -643,4 +689,4 @@ if __name__ == "__main__":
     model.load_state_dict(student_state)
     model.eval()
 
-    verify_dataset_routing(model, val_loader, device, max_hops=args.max_hops, routing_mode=args.routing_mode, target_destination=args.target_destination)
+    verify_dataset_routing(model, val_loader, device, max_hops=args.max_hops, routing_mode=args.routing_mode, target_destination=args.target_destination, only_model_routes=args.only_model_routes, eval_path_match=args.eval_path_match)
