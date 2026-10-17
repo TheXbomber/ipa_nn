@@ -371,7 +371,7 @@ class InteractiveRoutingSimulator:
         inp_tensor = torch.tensor(feat_vector_list, dtype=torch.float32).unsqueeze(0)
         return inp_tensor, feat_vector_list, ingress_port
 
-    def _format_desc(self, snap_data, visited, opt_path, dst_idx, loop_info=None, avg_inf_us=None):
+    def _format_desc(self, snap_data, visited, opt_path, dst_idx, loop_info=None, avg_inf_us=None, reactive_path=None):
         try:
             from src.visualization import format_path_metrics_desc
         except ImportError:
@@ -379,7 +379,7 @@ class InteractiveRoutingSimulator:
         coords_m = snap_data.x[:, :3] * 7e6
         node_pos_np = coords_m.cpu().numpy() if hasattr(coords_m, 'cpu') else np.array(coords_m)
         is_deliv = (len(visited) > 1 and visited[-1] == dst_idx)
-        return format_path_metrics_desc(node_pos_np, visited, opt_path, is_delivered=is_deliv, loop_info=loop_info, avg_inf_us=avg_inf_us)
+        return format_path_metrics_desc(node_pos_np, visited, opt_path, is_delivered=is_deliv, loop_info=loop_info, avg_inf_us=avg_inf_us, reactive_indices=reactive_path)
 
     def simulate_path_for_snapshot(self, snap_idx, src, dst, routing_mode=None):
         """Simulates autonomous hop-by-hop packet walk on a snapshot without interactive prompts."""
@@ -430,6 +430,19 @@ class InteractiveRoutingSimulator:
             opt_path = nx.dijkstra_path(active_g, src_idx, dst_idx, weight='weight')
         except Exception:
             opt_path = []
+
+        try:
+            from satellite_simulator.src.routing import RoutingSolver
+            solver = RoutingSolver()
+        except ImportError:
+            try:
+                from src.routing import RoutingSolver
+                solver = RoutingSolver()
+            except ImportError:
+                solver = None
+
+        gs_nodes_set = set(i for i, nid in enumerate(node_ids) if nid.startswith("gs_") or (hasattr(snap_data, "x") and snap_data.x[i, 3].item() == 0.0))
+        reactive_path = solver.solve_reactive_dijkstra_path(full_topo_graph, failed_set, src_idx, dst_idx, max_ttl=self.max_hops, allow_gs_relays=self.allow_gs_relays, gs_nodes=gs_nodes_set) if solver else []
 
         mode = routing_mode or self.routing_mode
         curr = src_idx
@@ -550,11 +563,21 @@ class InteractiveRoutingSimulator:
 
             optimal_port = None
             if opt_path and curr in opt_path:
-                curr_opt_idx = opt_path.index(curr)
-                if curr_opt_idx < len(opt_path) - 1:
-                    opt_nbr = opt_path[curr_opt_idx + 1]
+                opt_indices = [i for i, n in enumerate(opt_path) if n == curr and i < len(opt_path) - 1]
+                if opt_indices:
+                    best_i = min(opt_indices, key=lambda i: abs(i - hop_count))
+                    opt_nbr = opt_path[best_i + 1]
                     if opt_nbr in neighbors:
                         optimal_port = neighbors.index(opt_nbr)
+
+            reactive_port = None
+            if reactive_path and curr in reactive_path:
+                react_indices = [i for i, n in enumerate(reactive_path) if n == curr and i < len(reactive_path) - 1]
+                if react_indices:
+                    best_i = min(react_indices, key=lambda i: abs(i - hop_count))
+                    react_nbr = reactive_path[best_i + 1]
+                    if react_nbr in neighbors:
+                        reactive_port = neighbors.index(react_nbr)
 
             dec = self._build_hop_decision(
                 hop_count=hop_count,
@@ -572,7 +595,8 @@ class InteractiveRoutingSimulator:
                 probabilities=probabilities,
                 mask_reasons=mask_reasons,
                 max_degree=self.max_degree,
-                optimal_port=optimal_port
+                optimal_port=optimal_port,
+                reactive_port=reactive_port
             )
             curr_node_str = idx_to_id[curr]
             if curr_node_str not in hop_decisions:
@@ -605,12 +629,13 @@ class InteractiveRoutingSimulator:
                 for d in d_list:
                     d['avg_inf_us'] = avg_inf_us
 
-        desc = self._format_desc(snap_data, visited, opt_path, dst_idx, loop_info=loop_info, avg_inf_us=avg_inf_us)
+        desc = self._format_desc(snap_data, visited, opt_path, dst_idx, loop_info=loop_info, avg_inf_us=avg_inf_us, reactive_path=reactive_path)
 
         return {
             'snap_data': snap_data,
             'visited_indices': visited,
             'opt_indices': opt_path,
+            'reactive_indices': reactive_path,
             'idx_to_id': idx_to_id,
             'snap_idx': snap_idx,
             'failed_edges': list(failed_set),
@@ -625,7 +650,7 @@ class InteractiveRoutingSimulator:
     def _build_hop_decision(self, hop_count, curr_node_id, dst_node_id, routing_mode,
                             selection_type, port_selected, hop_inf_us, table_port,
                             neighbors, idx_to_id, if_states, raw_logits,
-                            probabilities, mask_reasons, max_degree, optimal_port=None):
+                            probabilities, mask_reasons, max_degree, optimal_port=None, reactive_port=None):
         """Constructs a serializable dictionary of hop routing decisions & interface port status."""
         has_drop_class = (raw_logits is not None and len(raw_logits) > max_degree)
         selected_nbr_name = idx_to_id[neighbors[port_selected]] if port_selected < len(neighbors) else (
@@ -645,10 +670,18 @@ class InteractiveRoutingSimulator:
             'UP' if (optimal_port < len(if_states) and if_states[optimal_port] == 1) else 'DOWN'
         ) if (optimal_port is not None and optimal_port < len(neighbors)) else 'N/A'
 
+        react_nbr_name = idx_to_id[neighbors[reactive_port]] if (reactive_port is not None and reactive_port < len(neighbors)) else (
+            'EXPLICIT DROP' if has_drop_class and reactive_port == max_degree else 'N/A'
+        )
+        react_status = (
+            'UP' if (reactive_port < len(if_states) and if_states[reactive_port] == 1) else 'DOWN'
+        ) if (reactive_port is not None and reactive_port < len(neighbors)) else 'N/A'
+
         ports_info = []
         num_display_ports = len(raw_logits) if raw_logits is not None else max_degree
         for p in range(num_display_ports):
             is_optimal = (optimal_port is not None and p == optimal_port)
+            is_reactive = (reactive_port is not None and p == reactive_port)
             if p < max_degree:
                 if p < len(neighbors):
                     nbr_id = idx_to_id[neighbors[p]]
@@ -689,9 +722,15 @@ class InteractiveRoutingSimulator:
 
             if is_optimal:
                 if status_tag:
-                    status_tag += " [OPTIMAL CHOICE]"
+                    status_tag += " [ORACLE CHOICE]"
                 else:
-                    status_tag = "[OPTIMAL CHOICE]"
+                    status_tag = "[ORACLE CHOICE]"
+
+            if is_reactive:
+                if status_tag:
+                    status_tag += " [LOCAL DIJKSTRA CHOICE]"
+                else:
+                    status_tag = "[LOCAL DIJKSTRA CHOICE]"
 
             ports_info.append({
                 'port': int(p),
@@ -702,7 +741,10 @@ class InteractiveRoutingSimulator:
                 'action': str(status_tag),
                 'is_selected': bool(is_selected),
                 'is_table': bool(is_table),
-                'is_optimal': bool(is_optimal)
+                'is_optimal': bool(is_optimal),
+                'is_oracle': bool(is_optimal),
+                'is_reactive': bool(is_reactive),
+                'is_local_dijkstra': bool(is_reactive)
             })
 
         table_info = "N/A"
@@ -718,6 +760,13 @@ class InteractiveRoutingSimulator:
                 optimal_info = f"Port {optimal_port} ({opt_nbr_name}) [{opt_status}]"
             elif optimal_port == max_degree:
                 optimal_info = "Port 8 (EXPLICIT DROP)" if has_drop_class else "NO ROUTE (PHYSICAL DROP)"
+
+        reactive_info = None
+        if reactive_port is not None:
+            if reactive_port < len(neighbors):
+                reactive_info = f"Port {reactive_port} ({react_nbr_name}) [{react_status}]"
+            elif reactive_port == max_degree:
+                reactive_info = "Port 8 (EXPLICIT DROP)" if has_drop_class else "NO ROUTE (PHYSICAL DROP)"
 
         return {
             'hop_count': int(hop_count),
@@ -736,10 +785,22 @@ class InteractiveRoutingSimulator:
             'optimal_neighbor': str(opt_nbr_name) if optimal_port is not None else None,
             'optimal_status': str(opt_status) if optimal_port is not None else None,
             'optimal_info': optimal_info,
+            'oracle_port': int(optimal_port) if optimal_port is not None else None,
+            'oracle_neighbor': str(opt_nbr_name) if optimal_port is not None else None,
+            'oracle_status': str(opt_status) if optimal_port is not None else None,
+            'oracle_info': optimal_info,
+            'reactive_port': int(reactive_port) if reactive_port is not None else None,
+            'reactive_neighbor': str(react_nbr_name) if reactive_port is not None else None,
+            'reactive_status': str(react_status) if reactive_port is not None else None,
+            'reactive_info': reactive_info,
+            'local_dijkstra_port': int(reactive_port) if reactive_port is not None else None,
+            'local_dijkstra_neighbor': str(react_nbr_name) if reactive_port is not None else None,
+            'local_dijkstra_status': str(react_status) if reactive_port is not None else None,
+            'local_dijkstra_info': reactive_info,
             'ports': ports_info
         }
 
-    def _export_session_html(self, snap_data, visited, opt_p, idx_to_id, export_html, snap_idx, failed_set, current_mode, model_used_nodes, multi_snap=False, num_snaps=None, src_idx=None, dst_idx=None, hop_decisions=None, loop_info=None, avg_inf_us=None):
+    def _export_session_html(self, snap_data, visited, opt_p, idx_to_id, export_html, snap_idx, failed_set, current_mode, model_used_nodes, multi_snap=False, num_snaps=None, src_idx=None, dst_idx=None, hop_decisions=None, loop_info=None, avg_inf_us=None, reactive_p=None):
         if not export_html:
             return
         if avg_inf_us is not None and hop_decisions:
@@ -762,12 +823,13 @@ class InteractiveRoutingSimulator:
             for s_i in snap_iter:
                 if s_i == snap_idx:
                     # Exactly match interactive session for this snapshot (including any user-injected failures)
-                    desc = self._format_desc(snap_data, visited, opt_p, dst_idx, loop_info=loop_info, avg_inf_us=avg_inf_us)
+                    desc = self._format_desc(snap_data, visited, opt_p, dst_idx, loop_info=loop_info, avg_inf_us=avg_inf_us, reactive_path=reactive_p)
 
                     frames.append({
                         'snap_data': snap_data,
                         'visited_indices': visited,
                         'opt_indices': opt_p,
+                        'reactive_indices': reactive_p,
                         'idx_to_id': idx_to_id,
                         'snap_idx': snap_idx,
                         'failed_edges': list(failed_set),
@@ -783,7 +845,7 @@ class InteractiveRoutingSimulator:
                     frames.append(f)
             export_route_html(frames=frames, output_path=export_html, model_name=self.model_name, dataset_name=self.dataset_name, snap_idx=snap_idx, routing_mode=current_mode)
         else:
-            export_route_html(snap_data, visited, opt_p, idx_to_id, export_html, model_name=self.model_name, dataset_name=self.dataset_name, snap_idx=snap_idx, failed_edges=failed_set, routing_mode=current_mode, model_used_nodes=model_used_nodes, hop_decisions=hop_decisions, loop_info=loop_info, avg_inf_us=avg_inf_us)
+            export_route_html(snap_data, visited, opt_p, idx_to_id, export_html, model_name=self.model_name, dataset_name=self.dataset_name, snap_idx=snap_idx, failed_edges=failed_set, routing_mode=current_mode, model_used_nodes=model_used_nodes, hop_decisions=hop_decisions, loop_info=loop_info, avg_inf_us=avg_inf_us, reactive_indices=reactive_p)
 
     def run_interactive_session(self, snap_idx=0, src=None, dst=None, auto_play=False, delay=0.5, export_html=None, multi_snap=False, num_snaps=None):
         """Runs the interactive hop-by-hop simulator loop for a selected route."""
@@ -888,15 +950,35 @@ class InteractiveRoutingSimulator:
             if not multi_snap and opt_path:
                 opt_dist_km = sum(active_g[u][v]['weight'] for u, v in zip(opt_path[:-1], opt_path[1:])) / 1000.0
                 opt_latency_ms = (opt_dist_km * 1000.0 / 299792458.0) * 1000.0
-                print(f"Theoretical Optimal Path (Min Distance): {len(opt_path)-1} hops ({opt_dist_km:.1f} km, {opt_latency_ms:.2f} ms latency)")
+                print(f"Global Dijkstra (Oracle) Path:  {len(opt_path)-1} hops ({opt_dist_km:.1f} km, {opt_latency_ms:.2f} ms latency)")
                 print(f"  Path: {' -> '.join([idx_to_id[n] for n in opt_path])}")
             elif not multi_snap:
-                print("Theoretical Optimal Path: N/A (Graph Disconnected)")
+                print("Global Dijkstra (Oracle) Path:  N/A (Graph Disconnected)")
         except Exception:
             active_g = get_active_graph()
             opt_path = []
             if not multi_snap:
-                print("Theoretical Optimal Path: N/A (Graph Disconnected)")
+                print("Global Dijkstra (Oracle) Path:  N/A (Graph Disconnected)")
+
+        try:
+            from satellite_simulator.src.routing import RoutingSolver
+            solver = RoutingSolver()
+        except ImportError:
+            try:
+                from src.routing import RoutingSolver
+                solver = RoutingSolver()
+            except ImportError:
+                solver = None
+
+        gs_nodes_set = set(gs_indices)
+        reactive_path = solver.solve_reactive_dijkstra_path(full_topo_graph, failed_set, src_idx, dst_idx, max_ttl=self.max_hops, allow_gs_relays=self.allow_gs_relays, gs_nodes=gs_nodes_set) if solver else []
+        if not multi_snap and reactive_path and reactive_path[-1] == dst_idx:
+            react_dist_km = sum(full_topo_graph[u][v]['weight'] for u, v in zip(reactive_path[:-1], reactive_path[1:])) / 1000.0
+            react_latency_ms = (react_dist_km * 1000.0 / 299792458.0) * 1000.0
+            print(f"Local Dijkstra (Reactive) Path: {len(reactive_path)-1} hops ({react_dist_km:.1f} km, {react_latency_ms:.2f} ms latency)")
+            print(f"  Path: {' -> '.join([idx_to_id[n] for n in reactive_path])}")
+        elif not multi_snap:
+            print("Local Dijkstra (Reactive) Path: N/A (Failed or Dropped)")
         print("="*75 + "\n")
 
         while True:
@@ -912,8 +994,8 @@ class InteractiveRoutingSimulator:
                 if not multi_snap:
                     print("\n" + "*"*75)
                     print(f"🎉 SUCCESS! Destination '{idx_to_id[dst_idx]}' reached in {hop_count} hops.")
-                    print(f"    Total Path Distance:  {sim_dist_km:.1f} km ({sim_latency_ms:.2f} ms propagation delay)")
-                    print(f"    Avg Inference Speed:  {avg_inf_us:.2f} μs per hop ({avg_inf_ms:.3f} ms)")
+                    print(f"    Total Path Distance:       {sim_dist_km:.1f} km ({sim_latency_ms:.2f} ms propagation delay)")
+                    print(f"    Avg Inference Speed:       {avg_inf_us:.2f} μs per hop ({avg_inf_ms:.3f} ms)")
                     try:
                         active_g = get_active_graph()
                         opt_p = nx.dijkstra_path(active_g, src_idx, dst_idx, weight='weight')
@@ -924,11 +1006,23 @@ class InteractiveRoutingSimulator:
                         hop_stretch = float(hop_count) / float(opt_len) if opt_len > 0 else 1.0
                         dist_stretch = sim_dist_m / opt_dist_m if opt_dist_m > 0 else 1.0
 
-                        print(f"    Optimal Shortest Path:{opt_len} hops ({opt_dist_km:.1f} km, {opt_latency_ms:.2f} ms)")
-                        print(f"    Hop Count Stretch:    {hop_stretch:.3f}x ({hop_count}/{opt_len} hops)")
-                        print(f"    Path Distance Stretch:{dist_stretch:.3f}x ({sim_dist_km:.1f} km / {opt_dist_km:.1f} km)")
+                        print(f"    Global Dijkstra (Oracle):  {opt_len} hops ({opt_dist_km:.1f} km, {opt_latency_ms:.2f} ms)")
+                        print(f"      Hop Count Stretch:       {hop_stretch:.3f}x ({hop_count}/{opt_len} hops)")
+                        print(f"      Path Distance Stretch:   {dist_stretch:.3f}x ({sim_dist_km:.1f} km / {opt_dist_km:.1f} km)")
                     except Exception:
                         pass
+
+                    if reactive_path and reactive_path[-1] == dst_idx:
+                        react_len = len(reactive_path) - 1
+                        react_dist_m = sum(full_topo_graph[u][v]['weight'] for u, v in zip(reactive_path[:-1], reactive_path[1:]))
+                        react_dist_km = react_dist_m / 1000.0
+                        react_latency_ms = (react_dist_m / 299792458.0) * 1000.0
+                        react_hop_stretch = float(hop_count) / float(react_len) if react_len > 0 else 1.0
+                        react_dist_stretch = sim_dist_m / react_dist_m if react_dist_m > 0 else 1.0
+
+                        print(f"    Local Dijkstra (Reactive): {react_len} hops ({react_dist_km:.1f} km, {react_latency_ms:.2f} ms)")
+                        print(f"      Hop Count Stretch:       {react_hop_stretch:.3f}x ({hop_count}/{react_len} hops)")
+                        print(f"      Path Distance Stretch:   {react_dist_stretch:.3f}x ({sim_dist_km:.1f} km / {react_dist_km:.1f} km)")
                     print("*"*75 + "\n")
 
                 if export_html:
@@ -937,7 +1031,7 @@ class InteractiveRoutingSimulator:
                         opt_p = nx.dijkstra_path(active_g, src_idx, dst_idx, weight='weight')
                     except Exception:
                         opt_p = []
-                    self._export_session_html(snap_data, visited, opt_p, idx_to_id, export_html, snap_idx, failed_set, current_mode, model_used_nodes, multi_snap=multi_snap, num_snaps=num_snaps, src_idx=src_idx, dst_idx=dst_idx, hop_decisions=hop_decisions, loop_info=None, avg_inf_us=avg_inf_us)
+                    self._export_session_html(snap_data, visited, opt_p, idx_to_id, export_html, snap_idx, failed_set, current_mode, model_used_nodes, multi_snap=multi_snap, num_snaps=num_snaps, src_idx=src_idx, dst_idx=dst_idx, hop_decisions=hop_decisions, loop_info=None, avg_inf_us=avg_inf_us, reactive_p=reactive_path)
                 break
 
             # Determine Neighbors from full topology
@@ -1072,11 +1166,21 @@ class InteractiveRoutingSimulator:
 
             optimal_port = None
             if opt_path and curr in opt_path:
-                curr_opt_idx = opt_path.index(curr)
-                if curr_opt_idx < len(opt_path) - 1:
-                    opt_nbr = opt_path[curr_opt_idx + 1]
+                opt_indices = [i for i, n in enumerate(opt_path) if n == curr and i < len(opt_path) - 1]
+                if opt_indices:
+                    best_i = min(opt_indices, key=lambda i: abs(i - hop_count))
+                    opt_nbr = opt_path[best_i + 1]
                     if opt_nbr in neighbors:
                         optimal_port = neighbors.index(opt_nbr)
+
+            reactive_port = None
+            if reactive_path and curr in reactive_path:
+                react_indices = [i for i, n in enumerate(reactive_path) if n == curr and i < len(reactive_path) - 1]
+                if react_indices:
+                    best_i = min(react_indices, key=lambda i: abs(i - hop_count))
+                    react_nbr = reactive_path[best_i + 1]
+                    if react_nbr in neighbors:
+                        reactive_port = neighbors.index(react_nbr)
 
             dec = self._build_hop_decision(
                 hop_count=hop_count,
@@ -1094,7 +1198,8 @@ class InteractiveRoutingSimulator:
                 probabilities=probabilities,
                 mask_reasons=mask_reasons,
                 max_degree=self.max_degree,
-                optimal_port=optimal_port
+                optimal_port=optimal_port,
+                reactive_port=reactive_port
             )
             curr_node_str = idx_to_id[curr]
             if curr_node_str not in hop_decisions:
@@ -1125,7 +1230,8 @@ class InteractiveRoutingSimulator:
                     routing_mode=current_mode,
                     sticky_model_active=sticky_model_active,
                     table_port=table_port,
-                    optimal_port=optimal_port
+                    optimal_port=optimal_port,
+                    reactive_port=reactive_port
                 )
 
             # Check Termination Conditions (Packet Drop, TTL Exceeded, or Loop Detected)
@@ -1165,7 +1271,7 @@ class InteractiveRoutingSimulator:
                         opt_p = nx.dijkstra_path(active_g, src_idx, dst_idx, weight='weight')
                     except Exception:
                         opt_p = []
-                    self._export_session_html(snap_data, visited, opt_p, idx_to_id, export_html, snap_idx, failed_set, current_mode, model_used_nodes, multi_snap=multi_snap, num_snaps=num_snaps, src_idx=src_idx, dst_idx=dst_idx, hop_decisions=hop_decisions, loop_info=loop_info, avg_inf_us=curr_avg_inf_us)
+                    self._export_session_html(snap_data, visited, opt_p, idx_to_id, export_html, snap_idx, failed_set, current_mode, model_used_nodes, multi_snap=multi_snap, num_snaps=num_snaps, src_idx=src_idx, dst_idx=dst_idx, hop_decisions=hop_decisions, loop_info=loop_info, avg_inf_us=curr_avg_inf_us, reactive_p=reactive_path)
                 break
 
             next_node = neighbors[port_selected]
@@ -1188,7 +1294,7 @@ class InteractiveRoutingSimulator:
                         opt_p = nx.dijkstra_path(active_g, src_idx, dst_idx, weight='weight')
                     except Exception:
                         opt_p = []
-                    self._export_session_html(snap_data, visited, opt_p, idx_to_id, export_html, snap_idx, failed_set, current_mode, model_used_nodes, multi_snap=multi_snap, num_snaps=num_snaps, src_idx=src_idx, dst_idx=dst_idx, hop_decisions=hop_decisions, loop_info=loop_info, avg_inf_us=curr_avg_inf_us)
+                    self._export_session_html(snap_data, visited, opt_p, idx_to_id, export_html, snap_idx, failed_set, current_mode, model_used_nodes, multi_snap=multi_snap, num_snaps=num_snaps, src_idx=src_idx, dst_idx=dst_idx, hop_decisions=hop_decisions, loop_info=loop_info, avg_inf_us=curr_avg_inf_us, reactive_p=reactive_path)
                 break
             elif user_cmd == 'a' or user_cmd == 'auto':
                 current_auto = True
@@ -1261,7 +1367,7 @@ class InteractiveRoutingSimulator:
     def _render_dashboard(self, hop_count, ttl_remaining, curr_node_id, curr_idx, dst_node_id, dst_idx,
                           visited_history, neighbors, idx_to_id, if_states, raw_logits, masked_logits,
                           probabilities, mask_reasons, port_selected, selection_type, max_degree, hop_inf_us=0.0,
-                          routing_mode="loose_pif", sticky_model_active=False, table_port=None, optimal_port=None):
+                          routing_mode="loose_pif", sticky_model_active=False, table_port=None, optimal_port=None, reactive_port=None):
         """Renders formatted ASCII dashboard panel for the current hop."""
         inf_ms = hop_inf_us / 1000.0
         mode_str = f"{routing_mode} (strict active)" if (routing_mode in ["strict_pif", "sticky_model"] and sticky_model_active) else routing_mode
@@ -1284,11 +1390,22 @@ class InteractiveRoutingSimulator:
             elif optimal_port == max_degree:
                 opt_info = "Port 8 (EXPLICIT DROP)"
 
+        react_info = None
+        if reactive_port is not None:
+            if reactive_port < len(neighbors):
+                react_nbr_name = idx_to_id[neighbors[reactive_port]]
+                st_react = "\033[1;32mUP\033[38;5;208m" if (reactive_port < len(if_states) and if_states[reactive_port] == 1) else "\033[1;31mDOWN\033[38;5;208m"
+                react_info = f"Port {reactive_port} ({react_nbr_name}) [{st_react}]"
+            elif reactive_port == max_degree:
+                react_info = "Port 8 (EXPLICIT DROP)"
+
         print("-" * 88)
         print(f"HOP {hop_count:02d} | Current Node: \033[1;36m{curr_node_id}\033[0m (idx: {curr_idx}) -> Target: \033[1;33m{dst_node_id}\033[0m (idx: {dst_idx})")
         header_line = f"Mode: \033[1;34m{mode_str}\033[0m | Table Route Target: \033[1;34m{tbl_info}\033[0m"
         if opt_info is not None:
-            header_line += f" | Optimal Choice: \033[1;33m{opt_info}\033[0m"
+            header_line += f" | Oracle Choice: \033[1;33m{opt_info}\033[0m"
+        if react_info is not None:
+            header_line += f" | Local Dijkstra: \033[38;5;208m{react_info}\033[0m"
         print(header_line)
         print(f"TTL Remaining: {ttl_remaining}/{self.max_hops} | Inference time: \033[1;35m{hop_inf_us:.2f} μs\033[0m ({inf_ms:.3f} ms)")
         print(f"Visited Path:  {' -> '.join(visited_history)}")
@@ -1314,7 +1431,10 @@ class InteractiveRoutingSimulator:
                     status_tag += " \033[1;34m[TABLE TARGET]\033[0m"
 
                 if optimal_port is not None and p == optimal_port:
-                    status_tag += " \033[1;33m[OPTIMAL CHOICE]\033[0m"
+                    status_tag += " \033[1;33m[ORACLE CHOICE]\033[0m"
+
+                if reactive_port is not None and p == reactive_port:
+                    status_tag += " \033[38;5;208m[LOCAL DIJKSTRA CHOICE]\033[0m"
 
                 print(f"Port {p:<1}  {nbr_id:<14} {st_str:<21} {raw_l:<11} {prob_s:<12} {status_tag}")
             else:
@@ -1322,7 +1442,9 @@ class InteractiveRoutingSimulator:
                 prob_s = f"{probabilities[p]:5.1f}%"
                 status_tag = "[UNUSED PORT]"
                 if optimal_port is not None and p == optimal_port:
-                    status_tag += " \033[1;33m[OPTIMAL CHOICE]\033[0m"
+                    status_tag += " \033[1;33m[ORACLE CHOICE]\033[0m"
+                if reactive_port is not None and p == reactive_port:
+                    status_tag += " \033[38;5;208m[LOCAL DIJKSTRA CHOICE]\033[0m"
                 print(f"Port {p:<1}  {'N/A':<14} {'N/A':<21} {raw_l:<11} {prob_s:<12} {status_tag}")
 
         # DROP Class (Port 8) - only if model has 9 classes
@@ -1333,7 +1455,9 @@ class InteractiveRoutingSimulator:
             if table_port == max_degree and port_selected != max_degree:
                 drop_tag += " \033[1;34m[TABLE TARGET]\033[0m"
             if optimal_port == max_degree:
-                drop_tag += " \033[1;33m[OPTIMAL CHOICE]\033[0m"
+                drop_tag += " \033[1;33m[ORACLE CHOICE]\033[0m"
+            if reactive_port == max_degree:
+                drop_tag += " \033[38;5;208m[LOCAL DIJKSTRA CHOICE]\033[0m"
             print(f"Port 8  {'EXPLICIT DROP':<14} {'N/A':<21} {drop_raw:<11} {drop_prob:<12} {drop_tag}")
         print("-" * 88)
 
@@ -1409,7 +1533,7 @@ def build_3d_arrowheads(positions, indices, color, name_prefix, idx_to_id):
     )
 
 
-def export_route_html(snap_data=None, visited_indices=None, opt_indices=None, idx_to_id=None, output_path="interactive_route.html", model_name=None, dataset_name=None, snap_idx=0, failed_edges=None, routing_mode=None, model_used_nodes=None, *, frames=None, **kwargs):
+def export_route_html(snap_data=None, visited_indices=None, opt_indices=None, idx_to_id=None, output_path="interactive_route.html", model_name=None, dataset_name=None, snap_idx=0, failed_edges=None, routing_mode=None, model_used_nodes=None, *, frames=None, reactive_indices=None, **kwargs):
     """Exports interactive Plotly 3D HTML visualization using the unified shared visualization engine."""
     script_dir = os.path.dirname(os.path.abspath(__file__))
     project_root = os.path.dirname(script_dir)
@@ -1436,6 +1560,7 @@ def export_route_html(snap_data=None, visited_indices=None, opt_indices=None, id
         routing_mode=routing_mode,
         model_used_nodes=model_used_nodes,
         frames=frames,
+        reactive_indices=reactive_indices,
         **kwargs
     )
 

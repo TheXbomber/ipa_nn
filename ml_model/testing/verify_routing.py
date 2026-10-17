@@ -1,6 +1,27 @@
 import os
 import sys
 
+script_dir = os.path.dirname(os.path.abspath(__file__))
+ml_model_dir = os.path.dirname(script_dir)
+project_root = os.path.dirname(ml_model_dir)
+sat_sim_dir = os.path.join(project_root, "satellite_simulator")
+for p in [project_root, ml_model_dir, sat_sim_dir, script_dir]:
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
+import importlib.util
+
+RoutingSolver = None
+try:
+    routing_py_path = os.path.join(project_root, "satellite_simulator", "src", "routing.py")
+    if os.path.exists(routing_py_path):
+        _spec = importlib.util.spec_from_file_location("sat_routing_solver", routing_py_path)
+        _mod = importlib.util.module_from_spec(_spec)
+        _spec.loader.exec_module(_mod)
+        RoutingSolver = getattr(_mod, "RoutingSolver", None)
+except Exception:
+    pass
+
 def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, routing_mode="loose_pif", target_destination=None):
     import torch
     import math
@@ -22,6 +43,7 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
     """
     model.eval()
     is_gcn = hasattr(model, 'conv1') or hasattr(model, 'convs') or isinstance(model, GCNRouter) or isinstance(model, ResGATRouter)
+    solver = RoutingSolver() if RoutingSolver is not None else None
     
     total_samples = 0
     correct_hops = 0
@@ -39,6 +61,10 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
     dropped_routes = 0
     ttl_exceeded_routes = 0
     path_stretches = []
+
+    # Local Dijkstra (Reactive online failure discovery) metrics
+    reactive_exact_path_matches = 0
+    reactive_path_stretches = []
 
     # Inference Latency tracking
     total_inf_time_s = 0.0
@@ -448,16 +474,35 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
                         if is_physically_reachable:
                             reachable_successful_routes += 1
                         full_path = visited + [dst]
+                        sim_dist_m = sum(full_topo_graph[u][v]['weight'] for u, v in zip(full_path[:-1], full_path[1:]))
+
+                        # Global Dijkstra (Oracle - full failure knowledge)
                         try:
                             opt_p = nx.dijkstra_path(nx_graph, src, dst, weight='weight')
                             if full_path == opt_p:
                                 exact_path_matches += 1
                             opt_dist_m = sum(nx_graph[u][v]['weight'] for u, v in zip(opt_p[:-1], opt_p[1:]))
-                            sim_dist_m = sum(nx_graph[u][v]['weight'] for u, v in zip(full_path[:-1], full_path[1:]))
                             if opt_dist_m > 0:
                                 path_stretches.append(sim_dist_m / opt_dist_m)
                         except Exception:
                             pass
+
+                        # Local Dijkstra (Reactive - online failure discovery)
+                        if solver is not None:
+                            try:
+                                reactive_p = solver.solve_reactive_dijkstra_path(
+                                    full_topo_graph, failed_set_snap, src, dst,
+                                    max_ttl=max_hops, allow_gs_relays=False, gs_nodes=set(gs_nodes)
+                                )
+                                if reactive_p and reactive_p[-1] == dst:
+                                    if full_path == reactive_p:
+                                        reactive_exact_path_matches += 1
+                                    react_dist_m = sum(full_topo_graph[u][v]['weight'] for u, v in zip(reactive_p[:-1], reactive_p[1:]))
+                                    if react_dist_m > 0:
+                                        reactive_path_stretches.append(sim_dist_m / react_dist_m)
+                            except Exception:
+                                pass
+
                         route_done = True
                         break
 
@@ -478,10 +523,13 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
     route_success_acc = (successful_routes / max(1, total_routes) * 100.0)
     reachable_deliv_acc = (reachable_successful_routes / max(1, reachable_routes) * 100.0) if reachable_routes > 0 else 0.0
     avg_stretch = (sum(path_stretches) / len(path_stretches)) if path_stretches else 1.0
+    exact_match_acc = (exact_path_matches / max(1, reachable_routes) * 100.0) if reachable_routes > 0 else 0.0
+
+    reactive_match_acc = (reactive_exact_path_matches / max(1, reachable_routes) * 100.0) if reachable_routes > 0 else 0.0
+    reactive_avg_stretch = (sum(reactive_path_stretches) / len(reactive_path_stretches)) if reactive_path_stretches else 1.0
+
     avg_inf_us = (total_inf_time_s / max(1, total_inf_hops)) * 1e6
     avg_inf_ms = avg_inf_us / 1000.0
-
-    exact_match_acc = (exact_path_matches / max(1, reachable_routes) * 100.0) if reachable_routes > 0 else 0.0
 
     print("\n" + "="*60)
     print("        IPA END-TO-END PATH ROUTING REPORT")
@@ -495,6 +543,10 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
     print(f"  Physically Reachable Routes:    {reachable_routes} / {total_routes} ({(reachable_routes/max(1,total_routes))*100.0:.2f}%)")
     print(f"  Reachable Path Delivery Rate:   {reachable_successful_routes} / {max(1, reachable_routes)} ({reachable_deliv_acc:.2f}%)")
     print(f"  Overall Delivery Rate:          {successful_routes} / {total_routes} ({route_success_acc:.2f}%)")
+    print(f"  Global Dijkstra (Oracle) Match: {exact_path_matches} / {max(1, reachable_routes)} ({exact_match_acc:.2f}%)")
+    print(f"  Global Dijkstra (Oracle) Stretch: {avg_stretch:.3f}x")
+    print(f"  Local Dijkstra (Reactive) Match: {reactive_exact_path_matches} / {max(1, reachable_routes)} ({reactive_match_acc:.2f}%)")
+    print(f"  Local Dijkstra (Reactive) Stretch: {reactive_avg_stretch:.3f}x")
     print(f"  Path Match Rate:                {exact_path_matches} / {max(1, reachable_routes)} ({exact_match_acc:.2f}%)")
     print(f"  Average Path Stretch Factor:    {avg_stretch:.3f}x")
     print(f"  Routing Loop Rate:              {loop_routes} ({loop_routes/max(1,total_routes)*100:.2f}%)")

@@ -1299,7 +1299,10 @@ def inject_hover_highlight_script(html_content: str, G: nx.Graph = None, frames:
                         for (var dIdx = 0; dIdx < decList.length; dIdx++) {
                             var dec = decList[dIdx];
                             var tblTargetStr = dec.table_info || "N/A";
-                            var optChoiceHtml = dec.optimal_info ? (" | <span style='color:#94a3b8;'>Optimal Choice:</span> <span style='color:#facc15; font-weight:bold;'>" + dec.optimal_info + "</span>") : "";
+                            var optInfoStr = dec.oracle_info || dec.optimal_info;
+                            var optChoiceHtml = optInfoStr ? (" | <span style='color:#94a3b8;'>Oracle Choice:</span> <span style='color:#facc15; font-weight:bold;'>" + optInfoStr + "</span>") : "";
+                            var reactInfoStr = dec.local_dijkstra_info || dec.reactive_info;
+                            var reactChoiceHtml = reactInfoStr ? (" | <span style='color:#94a3b8;'>Local Dijkstra:</span> <span style='color:#ff9100; font-weight:bold;'>" + reactInfoStr + "</span>") : "";
                             var infStr = (typeof dec.hop_inf_us === 'number') ? (dec.hop_inf_us.toFixed(2) + " μs") : (dec.hop_inf_us || "0.00 μs");
                             var hopNumStr = (typeof dec.hop_count === 'number') ? (dec.hop_count < 10 ? "0" + dec.hop_count : "" + dec.hop_count) : ("" + dec.hop_count);
 
@@ -1311,7 +1314,7 @@ def inject_hover_highlight_script(html_content: str, G: nx.Graph = None, frames:
 
                             decHtml += "<div style='font-size:11.5px; line-height:1.45; margin-bottom:6px;'>";
                             decHtml += "<div><span style='color:#94a3b8;'>Next Hop:</span> <b style='color:#facc15;'>Port " + dec.port_selected + " &rarr; " + (dec.selected_neighbor || "N/A") + "</b> <span style='color:#4ade80; font-size:10.5px;'>[" + (dec.selection_type || "") + "]</span></div>";
-                            decHtml += "<div><span style='color:#94a3b8;'>Mode:</span> <span style='color:#38bdf8;'>" + (dec.mode || "N/A") + "</span> | <span style='color:#94a3b8;'>Table Route:</span> <span style='color:#60a5fa;'>" + tblTargetStr + "</span>" + optChoiceHtml + "</div>";
+                            decHtml += "<div><span style='color:#94a3b8;'>Mode:</span> <span style='color:#38bdf8;'>" + (dec.mode || "N/A") + "</span> | <span style='color:#94a3b8;'>Table Route:</span> <span style='color:#60a5fa;'>" + tblTargetStr + "</span>" + optChoiceHtml + reactChoiceHtml + "</div>";
                             decHtml += "<div><span style='color:#94a3b8;'>Inference Latency:</span> <span style='color:#c084fc;'>" + infStr + "</span>" + (typeof dec.avg_inf_us === 'number' ? (" <span style='color:#94a3b8;'>(Route Avg: <b style='color:#c084fc;'>" + dec.avg_inf_us.toFixed(2) + " μs</b>)</span>") : "") + "</div>";
                             decHtml += "</div>";
 
@@ -1329,16 +1332,38 @@ def inject_hover_highlight_script(html_content: str, G: nx.Graph = None, frames:
                                 for (var pI = 0; pI < dec.ports.length; pI++) {
                                     var pt = dec.ports[pI];
                                     var isSel = pt.is_selected;
-                                    var isOpt = Boolean(pt.is_optimal);
+                                    var isOpt = Boolean(pt.is_oracle || pt.is_optimal);
+                                    var isLocal = Boolean(pt.is_local_dijkstra || pt.is_reactive);
                                     var isLoopTrigger = Boolean(info.is_loop_detector && isSel && (dIdx === decList.length - 1));
-                                    var rowBg = isLoopTrigger ? "background:rgba(239,68,68,0.28); border-left:3px solid #ff1744;" : (isSel ? "background:rgba(56,189,248,0.18); border-left:3px solid #38bdf8;" : (isOpt ? "background:rgba(250,204,21,0.08); border-left:3px solid #eab308;" : "border-bottom:1px solid rgba(255,255,255,0.03);"));
+                                    var rowBg = isLoopTrigger ? "background:rgba(239,68,68,0.28); border-left:3px solid #ff1744;" : 
+                                                (isSel ? "background:rgba(56,189,248,0.18); border-left:3px solid #38bdf8;" : 
+                                                (isOpt && isLocal ? "background:rgba(250,204,21,0.08); border-left:3px solid #facc15;" :
+                                                (isOpt ? "background:rgba(250,204,21,0.08); border-left:3px solid #facc15;" : 
+                                                (isLocal ? "background:rgba(255,145,0,0.08); border-left:3px solid #ff9100;" : 
+                                                "border-bottom:1px solid rgba(255,255,255,0.03);"))));
                                     var linkColor = (pt.status === 'UP') ? "#4ade80" : ((pt.status === 'DOWN') ? "#f87171" : "#64748b");
                                     var linkText = (pt.status === 'UP') ? "UP" : ((pt.status === 'DOWN') ? "DOWN" : "-");
-                                    var nbrColor = isLoopTrigger ? "#fca5a5; font-weight:bold" : (isSel ? "#38bdf8; font-weight:bold" : (isOpt ? "#facc15; font-weight:bold" : "#cbd5e1"));
-                                    var actColor = isLoopTrigger ? "#ff1744; font-weight:bold" : (isSel ? "#38bdf8; font-weight:bold" : (isOpt ? "#facc15; font-weight:bold" : (pt.is_table ? "#60a5fa" : ((pt.status === 'DOWN') ? "#f87171" : "#94a3b8"))));
+                                    var nbrColor = isLoopTrigger ? "#fca5a5; font-weight:bold" : 
+                                                  (isSel ? "#38bdf8; font-weight:bold" : 
+                                                  (isOpt ? "#facc15; font-weight:bold" : 
+                                                  (isLocal ? "#ff9100; font-weight:bold" : "#cbd5e1")));
+                                    var actColor = isLoopTrigger ? "#ff1744; font-weight:bold" : 
+                                                  (isSel ? "#38bdf8; font-weight:bold" : 
+                                                  (isOpt ? "#facc15; font-weight:bold" : 
+                                                  (isLocal ? "#ff9100; font-weight:bold" : 
+                                                  (pt.is_table ? "#60a5fa" : ((pt.status === 'DOWN') ? "#f87171" : "#94a3b8")))));
                                     var actText = pt.action;
+                                    if (actText.indexOf("[ORACLE CHOICE]") !== -1) {
+                                        actText = actText.replace("[ORACLE CHOICE]", "<span style='color:#facc15; font-weight:bold;'>[ORACLE CHOICE]</span>");
+                                    }
                                     if (actText.indexOf("[OPTIMAL CHOICE]") !== -1) {
-                                        actText = actText.replace("[OPTIMAL CHOICE]", "<span style='color:#facc15; font-weight:bold;'>[OPTIMAL CHOICE]</span>");
+                                        actText = actText.replace("[OPTIMAL CHOICE]", "<span style='color:#facc15; font-weight:bold;'>[ORACLE CHOICE]</span>");
+                                    }
+                                    if (actText.indexOf("[LOCAL DIJKSTRA CHOICE]") !== -1) {
+                                        actText = actText.replace("[LOCAL DIJKSTRA CHOICE]", "<span style='color:#ff9100; font-weight:bold;'>[LOCAL DIJKSTRA CHOICE]</span>");
+                                    }
+                                    if (actText.indexOf("[REACTIVE CHOICE]") !== -1) {
+                                        actText = actText.replace("[REACTIVE CHOICE]", "<span style='color:#ff9100; font-weight:bold;'>[LOCAL DIJKSTRA CHOICE]</span>");
                                     }
                                     if (actText.indexOf("[TABLE TARGET]") !== -1) {
                                         actText = actText.replace("[TABLE TARGET]", "<span style='color:#60a5fa; font-weight:bold;'>[TABLE TARGET]</span>");
@@ -1555,11 +1580,11 @@ def export_visualization_html(fig: go.Figure, output_path: str, G: nx.Graph = No
         pbar.set_postfix_str("Done")
 
 
-def build_3d_arrowheads(positions, indices, color='#00ffcc', name_prefix='Active Route', idx_to_id=None):
+def build_3d_arrowheads(positions, indices, color='#00ffcc', name_prefix='Active Route', idx_to_id=None, pos_frac=0.65):
     """
     Builds solid 3D pyramid arrowheads along a 3D path segment sequence.
     Can accept:
-      - positions: array of 3D vectors, indices: list of index ints, idx_to_id: dict of int->name
+      - positions: array of 3D vectors or dict of int->3D vector, indices: list of index ints, idx_to_id: dict of int->name
       OR
       - G: nx.Graph, path: list of str
     """
@@ -1600,19 +1625,19 @@ def build_3d_arrowheads(positions, indices, color='#00ffcc', name_prefix='Active
         e3 = np.cross(e1, e2)
         e3 = e3 / max(1e-6, float(np.linalg.norm(e3)))
 
-        # Solid 3D pyramid arrowhead (fixed size in 3D space, 65% along segment)
-        tip = p1 + 0.65 * vec
-        w_len = 120000.0   # fixed length (120 km)
-        w_width = 50000.0  # fixed width (50 km)
-        if w_len > 0.4 * L:
-            w_len = 0.4 * L
-            w_width = 0.16 * L
+        # Solid 3D pyramid arrowhead (compact size, just slightly wider than the path lines)
+        tip = p1 + pos_frac * vec
+        w_len = 35000.0    # length: 35 km (down from 120 km)
+        w_width = 12000.0  # width: 12 km (down from 50 km)
+        if w_len > 0.25 * L:
+            w_len = 0.25 * L
+            w_width = 0.08 * L
         base = tip - w_len * e1
 
         v0 = tip
         v1 = base + w_width * e2
         v2 = base - w_width * e2
-        v3 = base + 0.6 * w_width * e3
+        v3 = base + 0.5 * w_width * e3
 
         # Add 4 vertices for this 3D pyramid
         mesh_x.extend([v0[0], v1[0], v2[0], v3[0]])
@@ -1646,9 +1671,9 @@ def build_3d_arrowheads(positions, indices, color='#00ffcc', name_prefix='Active
     )
 
 
-def format_path_metrics_desc(node_positions, visited_indices, opt_indices=None, is_delivered=None, loop_info=None, avg_inf_us=None):
+def format_path_metrics_desc(node_positions, visited_indices, opt_indices=None, is_delivered=None, loop_info=None, avg_inf_us=None, reactive_indices=None):
     """
-    Computes hops, length (km), and latency (ms) for active and optimal paths,
+    Computes hops, length (km), and latency (ms) for active, Global Oracle, and Local Reactive paths,
     as well as distance stretch, hop stretch, and average inference speed. Returns a formatted HTML string.
     """
     if hasattr(node_positions, 'cpu'):
@@ -1658,6 +1683,7 @@ def format_path_metrics_desc(node_positions, visited_indices, opt_indices=None, 
 
     has_vis = bool(visited_indices and len(visited_indices) > 1)
     has_opt = bool(opt_indices and len(opt_indices) > 1)
+    has_react = bool(reactive_indices and len(reactive_indices) > 1)
 
     inf_str = ""
     if avg_inf_us is not None:
@@ -1678,57 +1704,61 @@ def format_path_metrics_desc(node_positions, visited_indices, opt_indices=None, 
         prior = loop_info.get('prior_hops', [])
         prior_str = f" (prior: {', '.join(f'H{p}' for p in prior)})" if prior else ""
         loop_str = f"<b style='color:#ff1744;'>🔄 Loop at Hop {h_count}: {det_name} → {tgt_name}{prior_str}</b>"
+        extra = ""
         if has_opt:
             opt_hops = len(opt_indices) - 1
-            opt_dist_m = _get_path_dist_m(opt_indices)
-            opt_dist_km = opt_dist_m / 1000.0
-            opt_lat_ms = (opt_dist_m / 299792458.0) * 1000.0
-            return f"{loop_str} | Opt: <b>{opt_hops} hops ({opt_dist_km:.1f} km, {opt_lat_ms:.2f} ms)</b>{inf_str}"
-        return f"{loop_str}{inf_str}"
+            opt_dist_km = _get_path_dist_m(opt_indices) / 1000.0
+            extra += f" | Oracle: <b>{opt_hops}h ({opt_dist_km:.1f} km)</b>"
+        if has_react:
+            react_hops = len(reactive_indices) - 1
+            react_dist_km = _get_path_dist_m(reactive_indices) / 1000.0
+            extra += f" | Reactive: <b>{react_hops}h ({react_dist_km:.1f} km)</b>"
+        return f"{loop_str}{extra}{inf_str}"
 
     if not has_vis:
+        extra = ""
         if has_opt:
             opt_hops = len(opt_indices) - 1
-            opt_dist_m = _get_path_dist_m(opt_indices)
-            opt_dist_km = opt_dist_m / 1000.0
-            opt_lat_ms = (opt_dist_m / 299792458.0) * 1000.0
-            return (
-                f"<b style='color:#ff5252;'>Active: Disconnected</b> | "
-                f"Opt: <b>{opt_hops} hops ({opt_dist_km:.1f} km, {opt_lat_ms:.2f} ms)</b>{inf_str}"
-            )
-        return "<b style='color:#ff5252;'>Path Disconnected</b>"
+            opt_dist_km = _get_path_dist_m(opt_indices) / 1000.0
+            extra += f" | Oracle: <b>{opt_hops}h ({opt_dist_km:.1f} km)</b>"
+        if has_react:
+            react_hops = len(reactive_indices) - 1
+            react_dist_km = _get_path_dist_m(reactive_indices) / 1000.0
+            extra += f" | Reactive: <b>{react_hops}h ({react_dist_km:.1f} km)</b>"
+        return f"<b style='color:#ff5252;'>Active: Disconnected</b>{extra}{inf_str}"
 
     sim_hops = len(visited_indices) - 1
     sim_dist_m = _get_path_dist_m(visited_indices)
     sim_dist_km = sim_dist_m / 1000.0
     sim_lat_ms = (sim_dist_m / 299792458.0) * 1000.0
 
+    target_idx = opt_indices[-1] if has_opt else (reactive_indices[-1] if has_react else visited_indices[-1])
+    if is_delivered is None:
+        is_delivered = (visited_indices[-1] == target_idx)
+
+    status_prefix = f"Active: <b>{sim_hops} hops ({sim_dist_km:.1f} km, {sim_lat_ms:.2f} ms)</b>" if is_delivered else f"<b style='color:#ff5252;'>Active: Undelivered ({sim_hops} hops, {sim_dist_km:.1f} km)</b>"
+
+    comparisons = []
     if has_opt:
         opt_hops = len(opt_indices) - 1
         opt_dist_m = _get_path_dist_m(opt_indices)
         opt_dist_km = opt_dist_m / 1000.0
-        opt_lat_ms = (opt_dist_m / 299792458.0) * 1000.0
+        comparisons.append(f"Oracle: <b>{opt_hops}h ({opt_dist_km:.1f} km)</b>")
+        if is_delivered and opt_dist_m > 0:
+            dist_stretch = sim_dist_m / opt_dist_m
+            comparisons.append(f"Str vs Oracle: <b>{dist_stretch:.2f}x</b>")
 
-        if is_delivered is None:
-            is_delivered = (visited_indices[-1] == opt_indices[-1])
+    if has_react:
+        react_hops = len(reactive_indices) - 1
+        react_dist_m = _get_path_dist_m(reactive_indices)
+        react_dist_km = react_dist_m / 1000.0
+        comparisons.append(f"Reactive: <b>{react_hops}h ({react_dist_km:.1f} km)</b>")
+        if is_delivered and react_dist_m > 0:
+            react_stretch = sim_dist_m / react_dist_m
+            comparisons.append(f"Str vs React: <b>{react_stretch:.2f}x</b>")
 
-        if is_delivered:
-            hop_stretch = (float(sim_hops) / float(opt_hops)) if opt_hops > 0 else 1.0
-            dist_stretch = (sim_dist_m / opt_dist_m) if opt_dist_m > 0 else 1.0
-            return (
-                f"Active: <b>{sim_hops} hops ({sim_dist_km:.1f} km, {sim_lat_ms:.2f} ms)</b> | "
-                f"Opt: <b>{opt_hops} hops ({opt_dist_km:.1f} km, {opt_lat_ms:.2f} ms)</b> | "
-                f"Stretch: <b>{dist_stretch:.2f}x</b> dist, <b>{hop_stretch:.2f}x</b> hops"
-                f"{inf_str}"
-            )
-        else:
-            return (
-                f"<b style='color:#ff5252;'>Active: Undelivered ({sim_hops} hops, {sim_dist_km:.1f} km)</b> | "
-                f"Opt: <b>{opt_hops} hops ({opt_dist_km:.1f} km, {opt_lat_ms:.2f} ms)</b>"
-                f"{inf_str}"
-            )
-    else:
-        return f"Active: <b>{sim_hops} hops ({sim_dist_km:.1f} km, {sim_lat_ms:.2f} ms)</b>{inf_str}"
+    comp_str = (" | " + " | ".join(comparisons)) if comparisons else ""
+    return f"{status_prefix}{comp_str}{inf_str}"
 
 
 def export_route_html(
@@ -1747,6 +1777,8 @@ def export_route_html(
     G: nx.Graph = None,
     route_path: list[str] = None,
     opt_path: list[str] = None,
+    reactive_path: list[str] = None,
+    reactive_indices: list[int] = None,
     title: str = None,
     sim_results: dict[float, tuple[nx.Graph, list[dict]]] = None,
     highlight_pair: tuple[str, str] = None,
@@ -1895,10 +1927,11 @@ def export_route_html(
             s_idx = f.get('snap_idx', 0)
             vis = f.get('visited_indices', [])
             opt_p = f.get('opt_indices', [])
+            react_i = f.get('reactive_indices', [])
             
             p_desc = f.get('desc', "")
             if not p_desc:
-                p_desc = format_path_metrics_desc(node_positions, vis, opt_p, loop_info=f.get('loop_info'), avg_inf_us=f.get('avg_inf_us', avg_inf_us))
+                p_desc = format_path_metrics_desc(node_positions, vis, opt_p, loop_info=f.get('loop_info'), avg_inf_us=f.get('avg_inf_us', avg_inf_us), reactive_indices=react_i)
 
             frames_list.append({
                 'node_positions': node_positions,
@@ -1908,6 +1941,7 @@ def export_route_html(
                 'failed_idx_pairs': f_failed,
                 'visited_indices': vis,
                 'opt_indices': opt_p,
+                'reactive_indices': react_i,
                 'model_used_nodes': f.get('model_used_nodes', set()),
                 'topo_graph': topo_graph,
                 'label': f.get('label', f"Snapshot {s_idx}"),
@@ -1939,6 +1973,7 @@ def export_route_html(
                     failed_idx_pairs.add(frozenset({id_to_idx[u], id_to_idx[v]}))
             vis = [id_to_idx[n] for n in route_path if n in id_to_idx] if route_path else (visited_indices or [])
             opt_i = [id_to_idx[n] for n in opt_path if n in id_to_idx] if opt_path else (opt_indices or [])
+            react_i = [id_to_idx[n] for n in reactive_path if n in id_to_idx] if reactive_path else (reactive_indices or [])
         else:
             node_positions = (snap_data.x[:, :3] * 7e6).numpy() if hasattr(snap_data.x, 'numpy') else np.array(snap_data.x[:, :3] * 7e6)
             if snap_data.x.size(1) > 3:
@@ -1973,6 +2008,7 @@ def export_route_html(
                     topo_graph.add_edge(idx_to_id[u_n], idx_to_id[v_n])
             vis = visited_indices or []
             opt_i = opt_indices or []
+            react_i = reactive_indices or []
 
         src_name = idx_to_id[vis[0]] if vis else "Source"
         dst_name = idx_to_id[opt_i[-1]] if (opt_i and len(opt_i) > 0) else (idx_to_id[vis[-1]] if vis else "Destination")
@@ -1982,7 +2018,7 @@ def export_route_html(
             mode_sub = f"Routing Mode: <b>{routing_mode}</b> | " if routing_mode else ""
             base_title = f"Satellite Network Route Visualization: {src_name} → {dst_name}<br><span style='font-size: 13px; color: #cbd5e1; font-weight: normal;'>{dataset_sub}{model_sub}{mode_sub}Snapshot Index: <b>{snap_idx}</b></span>"
 
-        p_desc = format_path_metrics_desc(node_positions, vis, opt_i, loop_info=loop_info, avg_inf_us=avg_inf_us)
+        p_desc = format_path_metrics_desc(node_positions, vis, opt_i, loop_info=loop_info, avg_inf_us=avg_inf_us, reactive_indices=react_i)
 
         frames_list.append({
             'node_positions': node_positions,
@@ -1992,6 +2028,7 @@ def export_route_html(
             'failed_idx_pairs': failed_idx_pairs,
             'visited_indices': vis,
             'opt_indices': opt_i,
+            'reactive_indices': react_i,
             'model_used_nodes': model_used_nodes or set(),
             'topo_graph': topo_graph,
             'label': f"Snapshot {snap_idx}",
@@ -2221,33 +2258,76 @@ def export_route_html(
         else:
             traces.append(go.Mesh3d(x=[], y=[], z=[], i=[], j=[], k=[], visible=is_cur, showlegend=False, legendgroup='model_satellites'))
 
-        # D5. Optimal Path (Yellow line + markers)
+        # Helper to compute lateral multi-lane track offsets for co-located paths
+        def compute_track_positions(indices_list, lateral_offset_m=0.0, altitude_offset_m=0.0):
+            if not indices_list:
+                return []
+            pts = [np.array(pos[idx], dtype=float) for idx in indices_list]
+            if len(pts) == 1:
+                p = pts[0]
+                norm_p = float(np.linalg.norm(p))
+                r = (p / norm_p) if norm_p > 1e-6 else np.array([0.0, 0.0, 1.0])
+                return [p + altitude_offset_m * r]
+
+            lat_vecs = []
+            for i in range(len(pts) - 1):
+                p1, p2 = pts[i], pts[i+1]
+                v = p2 - p1
+                len_v = float(np.linalg.norm(v))
+                e1 = (v / len_v) if len_v > 1e-6 else np.array([1.0, 0.0, 0.0])
+                mid = 0.5 * (p1 + p2)
+                norm_mid = float(np.linalg.norm(mid))
+                r_mid = (mid / norm_mid) if norm_mid > 1e-6 else np.array([0.0, 0.0, 1.0])
+                e2 = np.cross(e1, r_mid)
+                norm_e2 = float(np.linalg.norm(e2))
+                e2 = (e2 / norm_e2) if norm_e2 >= 1e-6 else np.array([0.0, 0.0, 1.0])
+                lat_vecs.append(e2)
+
+            node_lat = []
+            for i in range(len(pts)):
+                if i == 0:
+                    n_vec = lat_vecs[0]
+                elif i == len(pts) - 1:
+                    n_vec = lat_vecs[-1]
+                else:
+                    n_vec = lat_vecs[i-1] + lat_vecs[i]
+                    norm_n = float(np.linalg.norm(n_vec))
+                    n_vec = (n_vec / norm_n) if norm_n >= 1e-6 else lat_vecs[i]
+                node_lat.append(n_vec)
+
+            out_pts = []
+            for i, p in enumerate(pts):
+                norm_p = float(np.linalg.norm(p))
+                r_p = (p / norm_p) if norm_p > 1e-6 else np.array([0.0, 0.0, 1.0])
+                shifted = p + lateral_offset_m * node_lat[i] + altitude_offset_m * r_p
+                out_pts.append(shifted)
+            return out_pts
+
+        # D5. Global Dijkstra (Oracle) Path (Yellow line + markers, Left Lane -10 km)
         if f_opt and len(f_opt) > 1:
-            ox = [pos[n][0] for n in f_opt]
-            oy = [pos[n][1] for n in f_opt]
-            oz = [pos[n][2] for n in f_opt]
-            opt_dist_m = sum(np.linalg.norm(pos[u] - pos[v]) for u, v in zip(f_opt[:-1], f_opt[1:]))
-            opt_dist_km = opt_dist_m / 1000.0
-            opt_lat_ms = (opt_dist_m / 299792458.0) * 1000.0
-            opt_hops = len(f_opt) - 1
+            track_opt = compute_track_positions(f_opt, lateral_offset_m=-10000.0, altitude_offset_m=4000.0)
+            ox = [p[0] for p in track_opt]
+            oy = [p[1] for p in track_opt]
+            oz = [p[2] for p in track_opt]
             traces.append(go.Scatter3d(
                 x=ox, y=oy, z=oz,
                 mode='lines+markers',
                 line=dict(color='#ffd600', width=5),
                 marker=dict(size=6, color='#ffd600'),
-                name=f'Optimal Path',
+                name='Global Dijkstra (Oracle)',
                 legendgroup='opt_path',
                 showlegend=(k == active_idx),
-                hovertext=[f"Opt Hop {i}: {f_idx_to_id[n]}" for i, n in enumerate(f_opt)],
+                hovertext=[f"Oracle Hop {i}: {f_idx_to_id[n]}" for i, n in enumerate(f_opt)],
                 hoverinfo='text',
                 visible=is_cur
             ))
         else:
-            traces.append(go.Scatter3d(x=[], y=[], z=[], mode='lines', name='Optimal Path', legendgroup='opt_path', showlegend=False, visible=is_cur))
+            traces.append(go.Scatter3d(x=[], y=[], z=[], mode='lines', name='Global Dijkstra (Oracle)', legendgroup='opt_path', showlegend=False, visible=is_cur))
 
-        # D6. Optimal Direction Arrows
+        # D6. Optimal Direction Arrows (Left Lane, pos_frac=0.35)
         if f_opt and len(f_opt) > 1:
-            opt_arrow = build_3d_arrowheads(pos, f_opt, '#ffd600', 'Optimal Path', f_idx_to_id)
+            opt_dict = {n: track_opt[i] for i, n in enumerate(f_opt)}
+            opt_arrow = build_3d_arrowheads(opt_dict, f_opt, '#ffd600', 'Global Dijkstra (Oracle)', f_idx_to_id, pos_frac=0.35)
             if opt_arrow:
                 opt_arrow.visible = is_cur
                 opt_arrow.showlegend = False
@@ -2258,7 +2338,43 @@ def export_route_html(
         else:
             traces.append(go.Mesh3d(x=[], y=[], z=[], i=[], j=[], k=[], visible=is_cur, showlegend=False))
 
-        # D7. Active / Simulated Path (Cyan line + markers)
+        # D6b. Local Dijkstra (Reactive) Path (Orange line + markers, Right Lane +10 km)
+        f_react = f.get('reactive_indices', [])
+        if f_react and len(f_react) > 1:
+            track_react = compute_track_positions(f_react, lateral_offset_m=10000.0, altitude_offset_m=4000.0)
+            rx = [p[0] for p in track_react]
+            ry = [p[1] for p in track_react]
+            rz = [p[2] for p in track_react]
+            traces.append(go.Scatter3d(
+                x=rx, y=ry, z=rz,
+                mode='lines+markers',
+                line=dict(color='#ff9100', width=5),
+                marker=dict(size=6, color='#ff9100'),
+                name='Local Dijkstra (Reactive)',
+                legendgroup='reactive_path',
+                showlegend=(k == active_idx),
+                hovertext=[f"Reactive Hop {i}: {f_idx_to_id[n]}" for i, n in enumerate(f_react)],
+                hoverinfo='text',
+                visible=is_cur
+            ))
+        else:
+            traces.append(go.Scatter3d(x=[], y=[], z=[], mode='lines', name='Local Dijkstra (Reactive)', legendgroup='reactive_path', showlegend=False, visible=is_cur))
+
+        # D6c. Reactive Direction Arrows (Right Lane, pos_frac=0.68)
+        if f_react and len(f_react) > 1:
+            react_dict = {n: track_react[i] for i, n in enumerate(f_react)}
+            react_arrow = build_3d_arrowheads(react_dict, f_react, '#ff9100', 'Local Dijkstra (Reactive)', f_idx_to_id, pos_frac=0.68)
+            if react_arrow:
+                react_arrow.visible = is_cur
+                react_arrow.showlegend = False
+                react_arrow.legendgroup = 'reactive_path'
+                traces.append(react_arrow)
+            else:
+                traces.append(go.Mesh3d(x=[], y=[], z=[], i=[], j=[], k=[], visible=is_cur, showlegend=False))
+        else:
+            traces.append(go.Mesh3d(x=[], y=[], z=[], i=[], j=[], k=[], visible=is_cur, showlegend=False))
+
+        # D7. Active / Simulated Path (Cyan line + markers, Center Lane 0 km)
         if f_vis and len(f_vis) > 1:
             rx = [pos[n][0] for n in f_vis]
             ry = [pos[n][1] for n in f_vis]
@@ -2282,8 +2398,8 @@ def export_route_html(
             traces.append(go.Scatter3d(
                 x=rx, y=ry, z=rz,
                 mode='lines+markers',
-                line=dict(color='#00ffcc', width=7),
-                marker=dict(size=8, color=r_colors),
+                line=dict(color='#00ffcc', width=6),
+                marker=dict(size=7, color=r_colors),
                 name=f'{sim_label}',
                 legendgroup='active_route',
                 showlegend=(k == active_idx),
@@ -2294,9 +2410,9 @@ def export_route_html(
         else:
             traces.append(go.Scatter3d(x=[], y=[], z=[], mode='lines', name='Active Route', legendgroup='active_route', showlegend=False, visible=is_cur))
 
-        # D8. Active Route Direction Arrows
+        # D8. Active Route Direction Arrows (Center Lane, pos_frac=0.50)
         if f_vis and len(f_vis) > 1:
-            r_arrow = build_3d_arrowheads(pos, f_vis, '#00ffcc', 'Active Route', f_idx_to_id)
+            r_arrow = build_3d_arrowheads(pos, f_vis, '#00ffcc', 'Active Route', f_idx_to_id, pos_frac=0.50)
             if r_arrow:
                 r_arrow.visible = is_cur
                 r_arrow.showlegend = False
@@ -2376,7 +2492,7 @@ def export_route_html(
     sliders_layout = []
     if num_frames > 1:
         sliders_steps = []
-        K_dynamic = 10
+        K_dynamic = 12
         num_static = 5
         total_dynamic = num_frames * K_dynamic
 
@@ -2395,7 +2511,7 @@ def export_route_html(
             # 3: Satellites Circle Marker (f_has_sats)
             # 4: Model Satellites Circle Marker (f_has_model)
             # Dynamic traces showlegend:
-            # 10 per frame
+            # 12 per frame
             # Plus 1 final entry for Hovered Links (False)
             showlegend_mask = [False, False, has_gs, f_has_sats, f_has_model] + [False] * total_dynamic + [False]
             base_idx = num_static + j * K_dynamic
@@ -2403,12 +2519,14 @@ def export_route_html(
             showlegend_mask[base_idx + 1] = bool(f['failed_idx_pairs'])  # Failed Links
             showlegend_mask[base_idx + 2] = False  # Satellites Mesh (handled by static marker trace 3)
             showlegend_mask[base_idx + 3] = False  # Model Satellites Mesh (handled by static marker trace 4)
-            showlegend_mask[base_idx + 4] = bool(f['opt_indices'] and len(f['opt_indices']) > 1)  # Optimal Path
+            showlegend_mask[base_idx + 4] = bool(f['opt_indices'] and len(f['opt_indices']) > 1)  # Global Dijkstra (Oracle) Path
             showlegend_mask[base_idx + 5] = False  # Optimal Arrows
-            showlegend_mask[base_idx + 6] = bool(f['visited_indices'] and len(f['visited_indices']) > 1)  # Active Route
-            showlegend_mask[base_idx + 7] = False  # Active Arrows
-            showlegend_mask[base_idx + 8] = bool(f.get('loop_info'))  # Routing Loop
-            showlegend_mask[base_idx + 9] = False  # Routing Loop Arrows
+            showlegend_mask[base_idx + 6] = bool(f.get('reactive_indices') and len(f.get('reactive_indices')) > 1)  # Local Dijkstra (Reactive) Path
+            showlegend_mask[base_idx + 7] = False  # Reactive Arrows
+            showlegend_mask[base_idx + 8] = bool(f['visited_indices'] and len(f['visited_indices']) > 1)  # Active Route
+            showlegend_mask[base_idx + 9] = False  # Active Arrows
+            showlegend_mask[base_idx + 10] = bool(f.get('loop_info'))  # Routing Loop
+            showlegend_mask[base_idx + 11] = False  # Routing Loop Arrows
 
             step_title = (
                 f"<b>{base_title}</b><br>"

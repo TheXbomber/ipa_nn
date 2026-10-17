@@ -46,7 +46,7 @@ def main():
     _, val_dataset = torch.utils.data.random_split(full_dataset, [train_size, val_size], generator=generator)
     loader = DataLoader(val_dataset, batch_size=1, shuffle=False, collate_fn=collate_snapshots)
 
-    header_line = f"{'Model Checkpoint':<46} | {'Per-Hop Accuracy':<26} | {'Inf Time':<10} | {'Reachable Deliv':<22} | {'Path Match':<22} | {'Stretch':<8} | {'Loop Rate':<10} | {'Phys Drop':<10} | {'TTL Exceeded':<12}"
+    header_line = f"{'Model Checkpoint':<40} | {'Per-Hop Acc':<22} | {'Inf Time':<9} | {'Reachable Deliv':<20} | {'Oracle Match':<20} | {'Oracle Str':<10} | {'React Match':<20} | {'React Str':<10} | {'Loop Rate':<10} | {'Phys Drop':<10} | {'TTL Exceed':<10}"
     border_line = "=" * len(header_line)
 
     print("\n" + border_line, flush=True)
@@ -55,7 +55,7 @@ def main():
 
     for ckpt_path in args.models:
         if not os.path.exists(ckpt_path):
-            print(f"{os.path.basename(ckpt_path):<46} | FILE NOT FOUND: '{ckpt_path}'", flush=True)
+            print(f"{os.path.basename(ckpt_path):<40} | FILE NOT FOUND: '{ckpt_path}'", flush=True)
             continue
         
         state_dict = torch.load(ckpt_path, map_location=device)
@@ -112,10 +112,20 @@ def main():
         deliv = extract_metric(out, 'Overall Delivery Rate:')
         if deliv == "N/A":
             deliv = extract_metric(out, 'Successful Delivery Rate:')
-        path_match = extract_metric(out, 'Path Match Rate:')
-        if path_match == "N/A":
-            path_match = extract_metric(out, 'Exact Path Match Rate:')
-        stretch = extract_metric(out, 'Average Path Stretch Factor:')
+        
+        oracle_match = extract_metric(out, 'Global Dijkstra (Oracle) Match:')
+        if oracle_match == "N/A":
+            oracle_match = extract_metric(out, 'Path Match Rate:')
+            if oracle_match == "N/A":
+                oracle_match = extract_metric(out, 'Exact Path Match Rate:')
+
+        oracle_stretch = extract_metric(out, 'Global Dijkstra (Oracle) Stretch:')
+        if oracle_stretch == "N/A":
+            oracle_stretch = extract_metric(out, 'Average Path Stretch Factor:')
+
+        react_match = extract_metric(out, 'Local Dijkstra (Reactive) Match:')
+        react_stretch = extract_metric(out, 'Local Dijkstra (Reactive) Stretch:')
+
         loop = extract_metric(out, 'Routing Loop Rate:')
         faulty = extract_metric(out, 'Faulty Interface Drop Rate:')
         drop = extract_metric(out, 'Physical Drop Rate:')
@@ -124,7 +134,7 @@ def main():
         ttl = extract_metric(out, 'TTL Exceeded Rate:')
 
         model_name = os.path.basename(ckpt_path)
-        print(f"{model_name:<46} | {acc:<26} | {inf_time:<10} | {reach_deliv:<22} | {path_match:<22} | {stretch:<8} | {loop:<10} | {drop:<10} | {ttl:<12}", flush=True)
+        print(f"{model_name:<40} | {acc:<22} | {inf_time:<9} | {reach_deliv:<20} | {oracle_match:<20} | {oracle_stretch:<10} | {react_match:<20} | {react_stretch:<10} | {loop:<10} | {drop:<10} | {ttl:<10}", flush=True)
 
     print(border_line + "\n", flush=True)
 

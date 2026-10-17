@@ -232,6 +232,85 @@ class RoutingSolver:
 
         return hops_records
 
+    def solve_reactive_dijkstra_path(
+        self,
+        G: nx.Graph,
+        failed_edges: set,
+        source,
+        target,
+        max_ttl: int = 100,
+        allow_gs_relays: bool = False,
+        gs_nodes: set = None
+    ) -> list:
+        """
+        Computes the path taken by an online / reactive Dijkstra agent without prior
+        knowledge of network failures (Local Dijkstra Reactive). The agent discovers
+        failed incident links locally at visited nodes and re-runs Dijkstra on its
+        discovered topology graph to route around obstacles.
+
+        Args:
+            G: Full baseline network topology (NetworkX Graph).
+            failed_edges: Set of frozenset({u, v}) or tuple(u, v) failed links in the network.
+            source: Source node index or ID.
+            target: Target node index or ID.
+            max_ttl: Maximum hops allowed before dropping.
+            allow_gs_relays: Whether ground stations can be used as intermediate transit nodes.
+            gs_nodes: Optional set of ground station nodes to prevent transit relaying.
+
+        Returns:
+            List of node IDs or indices traversed from source to destination.
+        """
+        if source not in G or target not in G:
+            return [source] if source in G else []
+
+        failed_set = set()
+        for e in (failed_edges or []):
+            pair = list(e)[:2]
+            failed_set.add(frozenset({pair[0], pair[1]}))
+
+        blocked_gs = set()
+        if not allow_gs_relays and gs_nodes:
+            blocked_gs = set(gs_nodes) - {source, target}
+
+        curr = source
+        visited = [curr]
+        encountered_failures = set()
+        ttl_remaining = max_ttl
+
+        while curr != target and ttl_remaining > 0:
+            # Discover local incident failed links at current node
+            for nbr in G.neighbors(curr):
+                if frozenset({curr, nbr}) in failed_set:
+                    encountered_failures.add(frozenset({curr, nbr}))
+
+            # Build reduced topology known to this packet so far
+            G_known = G.copy()
+            for u, v in [list(e) for e in encountered_failures]:
+                if G_known.has_edge(u, v):
+                    G_known.remove_edge(u, v)
+            for g in blocked_gs:
+                if G_known.has_node(g):
+                    G_known.remove_node(g)
+
+            try:
+                path = nx.dijkstra_path(G_known, curr, target, weight='weight')
+                if len(path) < 2:
+                    break
+                next_node = path[1]
+                if frozenset({curr, next_node}) in failed_set:
+                    encountered_failures.add(frozenset({curr, next_node}))
+                    continue
+                if next_node in visited:
+                    visited.append(next_node)  # Loop detected
+                    break
+                curr = next_node
+                visited.append(curr)
+                ttl_remaining -= 1
+            except (nx.NetworkXNoPath, nx.NodeNotFound):
+                break
+
+        return visited
+
     def get_routing_table(self, G: nx.Graph, source: str) -> dict[str, str]:
         """
         Computes the routing table for a given source node (satellite or ground station).
