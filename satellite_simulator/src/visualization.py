@@ -128,6 +128,7 @@ def build_3d_arrowheads_for_path(G: nx.Graph, path: list[str], color: str = '#00
     mesh_x, mesh_y, mesh_z = [], [], []
     mesh_i, mesh_j, mesh_k = [], [], []
     hover_texts = []
+    custom_data = []
     
     vert_count = 0
     positions = [G.nodes[node]['pos'] for node in path]
@@ -175,6 +176,8 @@ def build_3d_arrowheads_for_path(G: nx.Graph, path: list[str], color: str = '#00
         
         lbl = f"{name_prefix} Hop {hop_idx}: {u_id} → Hop {hop_idx+1}: {v_id}"
         hover_texts.extend([lbl, lbl, lbl, lbl])
+        cust_entry = [str(u_id), str(v_id), hop_idx, name_prefix]
+        custom_data.extend([cust_entry, cust_entry, cust_entry, cust_entry])
         
         vert_count += 4
 
@@ -494,6 +497,16 @@ def create_3d_visualization(G: nx.Graph, highlight_path: list[str] = None, title
         visible=True,
         showlegend=False
     ))
+    # Add Hovered Nodes trace (Scatter3d 3D target rings concentric with satellites)
+    fig.add_trace(go.Scatter3d(
+        x=[None], y=[None], z=[None],
+        mode='lines',
+        line=dict(color='#ffd700', width=7),
+        name='Hovered Nodes',
+        hoverinfo='skip',
+        visible=True,
+        showlegend=False
+    ))
     
     fig._network_graph = G
     fig._sim_results = {0.0: (G, [])}
@@ -667,8 +680,18 @@ def create_animated_3d_visualization(sim_results: dict[float, tuple[nx.Graph, li
         visible=True,
         showlegend=False
     ))
+    # Add static Hovered Nodes trace (Static Trace index 11, Scatter3d 3D target rings)
+    fig.add_trace(go.Scatter3d(
+        x=[None], y=[None], z=[None],
+        mode='lines',
+        line=dict(color='#ffd700', width=7),
+        name='Hovered Nodes',
+        hoverinfo='skip',
+        visible=True,
+        showlegend=False
+    ))
     
-    num_static_traces = 11
+    num_static_traces = 12
     K = 9  # Dynamic traces per timestep: Orbits, Intra, Inter, GSL, FailedLinks, Satellites, RoutePath, RouteNodes, RouteArrows
     
     pbar = None
@@ -885,20 +908,34 @@ def create_animated_3d_visualization(sim_results: dict[float, tuple[nx.Graph, li
             fig.add_trace(go.Mesh3d(x=[], y=[], z=[], i=[], j=[], k=[], visible=is_visible, legendgroup='satellite', showlegend=False))
             
         # Route Path (Highlighted links)
-        if highlight_trace['x'] and current_path and len(current_path) >= 2:
+        if current_path and len(current_path) >= 2:
             hops = len(current_path) - 1
-            hover_list = []
-            for idx_h, node in enumerate(current_path):
-                hover_list.extend([f"Hop {idx_h}: {node}", f"Hop {idx_h+1}: {current_path[min(idx_h+1, hops)]}", None])
+            hx, hy, hz = [], [], []
+            path_cust = []
+            path_hover = []
+            for idx_h in range(hops):
+                u_lbl = str(current_path[idx_h])
+                v_lbl = str(current_path[idx_h + 1])
+                pos_u = np.array(G.nodes[current_path[idx_h]]['pos'])
+                pos_v = np.array(G.nodes[current_path[idx_h + 1]]['pos'])
+                for t in np.linspace(0.0, 1.0, 7):
+                    pt = pos_u + t * (pos_v - pos_u)
+                    hx.append(pt[0]); hy.append(pt[1]); hz.append(pt[2])
+                    path_cust.append([u_lbl, v_lbl, idx_h, 'Active Route'])
+                    path_hover.append(f"Hop {idx_h}: {u_lbl} → {v_lbl}")
+                hx.append(None); hy.append(None); hz.append(None)
+                path_cust.append(None)
+                path_hover.append(None)
             fig.add_trace(go.Scatter3d(
-                x=highlight_trace['x'], y=highlight_trace['y'], z=highlight_trace['z'],
+                x=hx, y=hy, z=hz,
                 mode='lines+markers',
                 line=dict(color='#00ffcc', width=6.0),
                 marker=dict(size=6, color='#00ffcc'),
                 name='Active Route Path',
                 legendgroup='active_route',
                 showlegend=False,
-                hovertext=hover_list[:len(highlight_trace['x'])],
+                customdata=path_cust,
+                hovertext=path_hover,
                 hoverinfo='text',
                 visible=is_visible
             ))
@@ -1174,6 +1211,11 @@ def inject_hover_highlight_script(html_content: str, G: nx.Graph = None, frames:
 
     injected_html = f"""
     <!-- NODE LINK CLICK HIGHLIGHTING & HUD INJECTION -->
+    <style>
+    .js-plotly-plot .hoverlayer .hovertext {{
+        display: none !important;
+    }}
+    </style>
     <script>
     window.NODE_ADJACENCY = {adj_json};
     window.NODE_INFO = {info_json};
@@ -1208,6 +1250,17 @@ def export_visualization_html(fig: go.Figure, output_path: str, G: nx.Graph = No
                 mode='lines',
                 line=dict(color='#ff00ff', width=9),
                 name='Hovered Links',
+                hoverinfo='skip',
+                visible=True,
+                showlegend=False
+            ))
+        has_hover_nodes = any(getattr(tr, 'name', '') == 'Hovered Nodes' for tr in fig.data)
+        if not has_hover_nodes:
+            fig.add_trace(go.Scatter3d(
+                x=[None], y=[None], z=[None],
+                mode='lines',
+                line=dict(color='#ffd700', width=7),
+                name='Hovered Nodes',
                 hoverinfo='skip',
                 visible=True,
                 showlegend=False
@@ -1263,6 +1316,7 @@ def build_3d_arrowheads(positions, indices, color='#00ffcc', name_prefix='Active
     mesh_x, mesh_y, mesh_z = [], [], []
     mesh_i, mesh_j, mesh_k = [], [], []
     hover_texts = []
+    custom_data = []
     vert_count = 0
 
     for hop_idx in range(len(indices) - 1):
@@ -1308,10 +1362,12 @@ def build_3d_arrowheads(positions, indices, color='#00ffcc', name_prefix='Active
         mesh_j.extend([vert_count + 1, vert_count + 2, vert_count + 3, vert_count + 3])
         mesh_k.extend([vert_count + 2, vert_count + 3, vert_count + 1, vert_count + 2])
 
-        u_lbl = idx_to_id.get(u_n, str(u_n)) if idx_to_id else str(u_n)
-        v_lbl = idx_to_id.get(v_n, str(v_n)) if idx_to_id else str(v_n)
+        u_lbl = str(idx_to_id.get(u_n, str(u_n)) if idx_to_id else str(u_n))
+        v_lbl = str(idx_to_id.get(v_n, str(v_n)) if idx_to_id else str(v_n))
         lbl = f"{name_prefix} Direction: Hop {hop_idx} ({u_lbl}) → Hop {hop_idx+1} ({v_lbl})"
         hover_texts.extend([lbl, lbl, lbl, lbl])
+        cust_entry = [u_lbl, v_lbl, hop_idx, name_prefix]
+        custom_data.extend([cust_entry, cust_entry, cust_entry, cust_entry])
 
         vert_count += 4
 
@@ -1965,9 +2021,17 @@ def export_route_html(
         # D5. Global Dijkstra (Oracle) Path (Yellow line + markers, Left Lane -10 km)
         if f_opt and len(f_opt) > 1:
             track_opt = compute_track_positions(f_opt, lateral_offset_m=-10000.0, altitude_offset_m=4000.0)
-            ox = [p[0] for p in track_opt]
-            oy = [p[1] for p in track_opt]
-            oz = [p[2] for p in track_opt]
+            ox, oy, oz = [], [], []
+            opt_cust = []
+            for hop_i in range(len(f_opt) - 1):
+                u_idx, v_idx = f_opt[hop_i], f_opt[hop_i+1]
+                u_lbl, v_lbl = str(f_idx_to_id[u_idx]), str(f_idx_to_id[v_idx])
+                p1, p2 = np.array(track_opt[hop_i]), np.array(track_opt[hop_i+1])
+                ox.extend([p1[0], p2[0], None])
+                oy.extend([p1[1], p2[1], None])
+                oz.extend([p1[2], p2[2], None])
+                c_entry = [u_lbl, v_lbl, hop_i, 'Global Dijkstra (Oracle)']
+                opt_cust.extend([c_entry, c_entry, None])
             traces.append(go.Scatter3d(
                 x=ox, y=oy, z=oz,
                 mode='lines+markers',
@@ -1976,7 +2040,7 @@ def export_route_html(
                 name='Global Dijkstra (Oracle)',
                 legendgroup='opt_path',
                 showlegend=(k == active_idx),
-                hovertext=[f"Oracle Hop {i}: {f_idx_to_id[n]}" for i, n in enumerate(f_opt)],
+                customdata=opt_cust,
                 hoverinfo='text',
                 visible=is_cur
             ))
@@ -2001,9 +2065,17 @@ def export_route_html(
         f_react = f.get('reactive_indices', [])
         if f_react and len(f_react) > 1:
             track_react = compute_track_positions(f_react, lateral_offset_m=10000.0, altitude_offset_m=4000.0)
-            rx = [p[0] for p in track_react]
-            ry = [p[1] for p in track_react]
-            rz = [p[2] for p in track_react]
+            rx, ry, rz = [], [], []
+            react_cust = []
+            for hop_i in range(len(f_react) - 1):
+                u_idx, v_idx = f_react[hop_i], f_react[hop_i+1]
+                u_lbl, v_lbl = str(f_idx_to_id[u_idx]), str(f_idx_to_id[v_idx])
+                p1, p2 = np.array(track_react[hop_i]), np.array(track_react[hop_i+1])
+                rx.extend([p1[0], p2[0], None])
+                ry.extend([p1[1], p2[1], None])
+                rz.extend([p1[2], p2[2], None])
+                c_entry = [u_lbl, v_lbl, hop_i, 'Local Dijkstra (Reactive)']
+                react_cust.extend([c_entry, c_entry, None])
             traces.append(go.Scatter3d(
                 x=rx, y=ry, z=rz,
                 mode='lines+markers',
@@ -2012,7 +2084,7 @@ def export_route_html(
                 name='Local Dijkstra (Reactive)',
                 legendgroup='reactive_path',
                 showlegend=(k == active_idx),
-                hovertext=[f"Reactive Hop {i}: {f_idx_to_id[n]}" for i, n in enumerate(f_react)],
+                customdata=react_cust,
                 hoverinfo='text',
                 visible=is_cur
             ))
@@ -2035,11 +2107,9 @@ def export_route_html(
 
         # D7. Active / Simulated Path (Cyan line + markers, Center Lane 0 km)
         if f_vis and len(f_vis) > 1:
-            rx = [pos[n][0] for n in f_vis]
-            ry = [pos[n][1] for n in f_vis]
-            rz = [pos[n][2] for n in f_vis]
-            r_colors = ['#00e676' if n in f_model_nodes else '#00ffcc' for n in f_vis]
-            r_notes = [f"Hop {i:02d}: {f_idx_to_id[n]} [FORWARDED BY MODEL]" if n in f_model_nodes else f"Hop {i:02d}: {f_idx_to_id[n]}" for i, n in enumerate(f_vis)]
+            vx, vy, vz = [], [], []
+            v_colors = []
+            vis_cust = []
             sim_dist_m = sum(np.linalg.norm(pos[u] - pos[v]) for u, v in zip(f_vis[:-1], f_vis[1:]))
             sim_dist_km = sim_dist_m / 1000.0
             sim_lat_ms = (sim_dist_m / 299792458.0) * 1000.0
@@ -2054,15 +2124,28 @@ def export_route_html(
                 d_str = (sim_dist_m / opt_dist_m_cur) if opt_dist_m_cur > 0 else 1.0
                 stretch_tag = f" | Stretch: {d_str:.2f}x dist, {h_str:.2f}x hops"
 
+            for hop_i in range(len(f_vis) - 1):
+                u_idx, v_idx = f_vis[hop_i], f_vis[hop_i+1]
+                u_lbl, v_lbl = str(f_idx_to_id[u_idx]), str(f_idx_to_id[v_idx])
+                p1, p2 = np.array(pos[u_idx]), np.array(pos[v_idx])
+                c1 = '#00e676' if u_idx in f_model_nodes else '#00ffcc'
+                c2 = '#00e676' if v_idx in f_model_nodes else '#00ffcc'
+                vx.extend([p1[0], p2[0], None])
+                vy.extend([p1[1], p2[1], None])
+                vz.extend([p1[2], p2[2], None])
+                v_colors.extend([c1, c2, c2])
+                c_entry = [u_lbl, v_lbl, hop_i, sim_label]
+                vis_cust.extend([c_entry, c_entry, None])
+
             traces.append(go.Scatter3d(
-                x=rx, y=ry, z=rz,
+                x=vx, y=vy, z=vz,
                 mode='lines+markers',
                 line=dict(color='#00ffcc', width=6),
-                marker=dict(size=7, color=r_colors),
+                marker=dict(size=7, color=v_colors),
                 name=f'{sim_label}',
                 legendgroup='active_route',
                 showlegend=(k == active_idx),
-                hovertext=r_notes,
+                customdata=vis_cust,
                 hoverinfo='text',
                 visible=is_cur
             ))
@@ -2087,19 +2170,18 @@ def export_route_html(
         if f_loop:
             det_idx = f_loop['detected_at_idx']
             tgt_idx = f_loop['target_idx']
-            det_id = f_loop.get('detected_at_id', f_idx_to_id.get(det_idx, f"node_{det_idx}"))
-            tgt_id = f_loop.get('target_id', f_idx_to_id.get(tgt_idx, f"node_{tgt_idx}"))
+            det_id = str(f_loop.get('detected_at_id', f_idx_to_id.get(det_idx, f"node_{det_idx}")))
+            tgt_id = str(f_loop.get('target_id', f_idx_to_id.get(tgt_idx, f"node_{tgt_idx}")))
             h_count = f_loop.get('hop_count', '')
             prior = f_loop.get('prior_hops', [])
             prior_str = f"prior: {', '.join(f'H{p}' for p in prior)}" if prior else "prior visit"
 
-            lx = [pos[det_idx][0], pos[tgt_idx][0]]
-            ly = [pos[det_idx][1], pos[tgt_idx][1]]
-            lz = [pos[det_idx][2], pos[tgt_idx][2]]
-            l_notes = [
-                f"🔄 LOOP DETECTOR: {det_id} (Hop {h_count})",
-                f"🔄 LOOP TARGET: {tgt_id} (Re-visited! {prior_str})"
-            ]
+            p1, p2 = np.array(pos[det_idx]), np.array(pos[tgt_idx])
+            lx = [p1[0], p2[0]]
+            ly = [p1[1], p2[1]]
+            lz = [p1[2], p2[2]]
+            c_entry = [det_id, tgt_id, 0, 'Routing Loop']
+            loop_cust = [c_entry, c_entry]
             traces.append(go.Scatter3d(
                 x=lx, y=ly, z=lz,
                 mode='lines+markers',
@@ -2108,7 +2190,7 @@ def export_route_html(
                 name='Routing Loop',
                 legendgroup='routing_loop',
                 showlegend=(k == active_idx),
-                hovertext=l_notes,
+                customdata=loop_cust,
                 hoverinfo='text',
                 visible=is_cur
             ))
@@ -2129,7 +2211,7 @@ def export_route_html(
         if pbar is not None:
             pbar.update(1)
 
-    # Final Trace: Hovered Links trace (Hot magenta beam, drawn last to always render on top of paths and arrowheads)
+    # Final Trace 1: Hovered Links trace (Hot magenta beam, drawn last to always render on top of paths and arrowheads)
     traces.append(go.Scatter3d(
         x=[None],
         y=[None],
@@ -2137,6 +2219,19 @@ def export_route_html(
         mode='lines',
         line=dict(color='#ff00ff', width=12),
         name='Hovered Links',
+        hoverinfo='skip',
+        visible=True,
+        showlegend=False
+    ))
+    # Final Trace 2: Hovered Nodes trace (Scatter3d 3D target rings concentric with satellites)
+    traces.append(go.Scatter3d(
+        x=[None],
+        y=[None],
+        z=[None],
+        mode='lines',
+        line=dict(color='#ffd700', width=7),
+        name='Hovered Nodes',
+        legendgroup='hover_nodes',
         hoverinfo='skip',
         visible=True,
         showlegend=False
@@ -2156,7 +2251,7 @@ def export_route_html(
         total_dynamic = num_frames * K_dynamic
 
         for j, f in enumerate(frames_list):
-            visibility = [True] * num_static + [False] * total_dynamic + [True]
+            visibility = [True] * num_static + [False] * total_dynamic + [True, True]
             for offset in range(K_dynamic):
                 visibility[num_static + j * K_dynamic + offset] = True
 
@@ -2171,8 +2266,8 @@ def export_route_html(
             # 4: Model Satellites Circle Marker (f_has_model)
             # Dynamic traces showlegend:
             # 12 per frame
-            # Plus 1 final entry for Hovered Links (False)
-            showlegend_mask = [False, False, has_gs, f_has_sats, f_has_model] + [False] * total_dynamic + [False]
+            # Plus 2 final entries for Hovered Links (False) and Hovered Nodes (False)
+            showlegend_mask = [False, False, has_gs, f_has_sats, f_has_model] + [False] * total_dynamic + [False, False]
             base_idx = num_static + j * K_dynamic
             showlegend_mask[base_idx + 0] = True  # Active Links
             showlegend_mask[base_idx + 1] = bool(f['failed_idx_pairs'])  # Failed Links

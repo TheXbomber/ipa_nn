@@ -3,6 +3,7 @@
  *
  * Provides:
  *  - Interactive Node Telemetry HUD on Hover and Click
+ *  - Interactive Link Endpoint Highlighting on Link Hover (Highlights both nodes and connecting link)
  *  - Hop-by-Hop Routing Decision Breakdown (logits, probabilities, port choices)
  *  - Radial 3D Link Highlighting (elevated by 35 km)
  *  - Multi-Snapshot Slider State Synchronization
@@ -23,7 +24,7 @@ document.addEventListener("DOMContentLoaded", function() {
             if (gd.layout && gd.layout.sliders && gd.layout.sliders.length > 0 && typeof gd.layout.sliders[0].active === 'number') {
                 return gd.layout.sliders[0].active;
             }
-            var K_dynamic = 10;
+            var K_dynamic = 12;
             var num_static = 5;
             for (var j = 0; j < window.FRAMES_ADJACENCY.length; j++) {
                 var trIdx = num_static + j * K_dynamic;
@@ -58,21 +59,24 @@ document.addEventListener("DOMContentLoaded", function() {
         (gd.parentNode || document.body).appendChild(hud);
 
         var highlightTraceIdx = -1;
+        var highlightNodesTraceIdx = -1;
         for (var k = 0; k < gd.data.length; k++) {
             if (gd.data[k].name === 'Hovered Links') {
                 highlightTraceIdx = k;
-                break;
+            } else if (gd.data[k].name === 'Hovered Nodes') {
+                highlightNodesTraceIdx = k;
             }
         }
 
-        var selectedNodeId = null;
+        var selectedTarget = null;
         var lastClickTime = 0;
-        var lastClickedNodeId = null;
+        var lastClickedKey = null;
+        var restylePending = false;
 
         function extractNodeId(pt) {
             if (!pt) return null;
-            if (Array.isArray(pt.customdata) && pt.customdata.length > 0) {
-                return pt.customdata[0];
+            if (Array.isArray(pt.customdata) && pt.customdata.length === 1) {
+                return String(pt.customdata[0]);
             } else if (typeof pt.customdata === "string") {
                 return pt.customdata;
             } else if (pt.text) {
@@ -83,15 +87,127 @@ document.addEventListener("DOMContentLoaded", function() {
             return null;
         }
 
-        function closeHighlight() {
-            selectedNodeId = null;
-            lastClickedNodeId = null;
-            hud.style.display = "none";
-            hud.style.pointerEvents = "none";
-            applyLinkHighlight(null);
+        function extractHoverTarget(pt) {
+            if (!pt) return null;
+            // 1. Check customdata for link: [u_lbl, v_lbl, hop_idx, path_name]
+            if (Array.isArray(pt.customdata) && pt.customdata.length >= 2 && pt.customdata[0] && pt.customdata[1]) {
+                return {
+                    isLink: true,
+                    u: String(pt.customdata[0]),
+                    v: String(pt.customdata[1]),
+                    hop: pt.customdata[2],
+                    pathName: pt.customdata[3] || 'Path Link'
+                };
+            }
+            // 2. Check text fallback for link or direction arrow
+            if (pt.text) {
+                var rawText = String(pt.text);
+                var arrowMatch = rawText.match(/^(?:(.*)\s+Direction:\s+)?Hop\s*(\d+)\s*\(([^)]+)\)\s*(?:→|->|↔)\s*Hop\s*\d+\s*\(([^)]+)\)/);
+                if (arrowMatch) {
+                    return {
+                        isLink: true,
+                        u: arrowMatch[3].trim(),
+                        v: arrowMatch[4].trim(),
+                        hop: arrowMatch[2] ? parseInt(arrowMatch[2], 10) : null,
+                        pathName: arrowMatch[1] ? arrowMatch[1].trim() : 'Path Link'
+                    };
+                }
+                var linkMatch = rawText.match(/(?:Hop\s*\d+\s*(?:\(([^)]+)\)|:\s*([^\s→]+)))\s*(?:→|->|↔)\s*(?:Hop\s*\d+\s*(?:\(([^)]+)\)|:\s*([^\s→]+)))/);
+                if (linkMatch) {
+                    var u = linkMatch[1] || linkMatch[2];
+                    var v = linkMatch[3] || linkMatch[4];
+                    if (u && v) {
+                        return {
+                            isLink: true,
+                            u: u.trim(),
+                            v: v.trim(),
+                            hop: null,
+                            pathName: 'Path Link'
+                        };
+                    }
+                }
+            }
+            // 3. Otherwise treat as node
+            var nodeId = extractNodeId(pt);
+            if (nodeId) {
+                return { isLink: false, nodeId: nodeId };
+            }
+            return null;
         }
 
-        function renderHud(nodeId, isClicked) {
+        function closeHighlight() {
+            selectedTarget = null;
+            lastClickedKey = null;
+            hud.style.display = "none";
+            hud.style.pointerEvents = "none";
+            clearHighlights();
+        }
+
+        function renderLinkHud(uId, vId, hopIdx, pathName, isClicked) {
+            var nodeInfo = getActiveNodeInfo();
+            var infoU = nodeInfo[uId] || {};
+            var infoV = nodeInfo[vId] || {};
+
+            var typeIconU = (infoU.type === 'Satellite') ? '🛰️' : '📡';
+            var typeIconV = (infoV.type === 'Satellite') ? '🛰️' : '📡';
+            var planeU = (infoU.plane !== null && infoU.plane !== undefined) ? (" (Plane " + infoU.plane + " #" + infoU.sat_idx + ")") : "";
+            var planeV = (infoV.plane !== null && infoV.plane !== undefined) ? (" (Plane " + infoV.plane + " #" + infoV.sat_idx + ")") : "";
+
+            var distStr = "N/A";
+            var propStr = "N/A";
+            if (infoU.pos && infoV.pos) {
+                var dx = infoU.pos[0] - infoV.pos[0];
+                var dy = infoU.pos[1] - infoV.pos[1];
+                var dz = infoU.pos[2] - infoV.pos[2];
+                var distM = Math.sqrt(dx*dx + dy*dy + dz*dz);
+                var distKm = distM / 1000.0;
+                var propMs = (distM / 299792458.0) * 1000.0;
+                distStr = distKm.toLocaleString(undefined, { maximumFractionDigits: 1 }) + " km";
+                propStr = propMs.toFixed(2) + " ms";
+            }
+
+            var hopTag = (hopIdx !== undefined && hopIdx !== null) ? ("Hop " + hopIdx + " &rarr; " + (Number(hopIdx) + 1)) : "Path Link";
+            var pathTag = pathName ? ("<span style='background:rgba(56,189,248,0.2); color:#38bdf8; border:1px solid #38bdf8; border-radius:4px; padding:1px 6px; font-size:10.5px; margin-left:8px;'>" + pathName + "</span>") : "";
+            var statusBadge = isClicked ? "<span style='background:rgba(255,0,255,0.25); color:#ff77ff; border:1px solid #ff00ff; border-radius:4px; padding:1px 6px; font-size:11px; margin-left:8px;'>LINK SELECTED</span>" : "";
+            var closeBtn = isClicked ? "<button id='hud-close-btn' title='Close highlight' style='position:absolute; top:10px; right:10px; background:rgba(255,255,255,0.08); border:1px solid rgba(255,255,255,0.2); border-radius:5px; color:#cbd5e1; font-size:15px; font-weight:bold; line-height:1; width:22px; height:22px; cursor:pointer; display:flex; align-items:center; justify-content:center; transition:all 0.15s ease;' onmouseover='this.style.color=\"#ffffff\";this.style.background=\"rgba(239,68,68,0.5)\";this.style.borderColor=\"#ef4444\";' onmouseout='this.style.color=\"#cbd5e1\";this.style.background=\"rgba(255,255,255,0.08)\";this.style.borderColor=\"rgba(255,255,255,0.2)\";'>&times;</button>" : "";
+            var titlePad = isClicked ? "padding-right:26px;" : "";
+
+            hud.style.minWidth = "300px";
+            hud.style.maxWidth = "440px";
+            hud.style.maxHeight = "";
+            hud.style.overflowY = "";
+            hud.style.display = "block";
+            hud.style.pointerEvents = isClicked ? "auto" : "none";
+
+            hud.innerHTML = closeBtn +
+                "<div style='color:#38bdf8; font-weight:bold; font-size:14px; border-bottom:1px solid rgba(255,255,255,0.12); padding-bottom:5px; margin-bottom:6px; " + titlePad + "'>🔗 " + uId + " &rarr; " + vId + statusBadge + "</div>" +
+                "<div style='font-size:11.5px; color:#94a3b8; margin-bottom:8px;'><span style='color:#facc15; font-weight:bold;'>" + hopTag + "</span>" + pathTag + "</div>" +
+                "<div style='font-size:12px; line-height:1.5; margin-bottom:8px;'>" +
+                "  <div><span style='color:#94a3b8;'>Source:</span> " + typeIconU + " <b style='color:#ffd700;'>" + uId + "</b> <span style='color:#94a3b8;'>(" + (infoU.lat_lon || 'N/A') + planeU + ")</span></div>" +
+                "  <div><span style='color:#94a3b8;'>Target:</span> " + typeIconV + " <b style='color:#4ade80;'>" + vId + "</b> <span style='color:#94a3b8;'>(" + (infoV.lat_lon || 'N/A') + planeV + ")</span></div>" +
+                "</div>" +
+                "<div style='font-size:11.5px; border-top:1px solid rgba(255,255,255,0.1); padding-top:6px; display:flex; justify-content:space-between;'>" +
+                "  <div><span style='color:#94a3b8;'>Distance:</span> <b style='color:#e2e8f0;'>" + distStr + "</b></div>" +
+                "  <div><span style='color:#94a3b8;'>Propagation Delay:</span> <b style='color:#c084fc;'>" + propStr + "</b></div>" +
+                "</div>" +
+                (isClicked ? "<div style='margin-top:8px; font-size:11px; color:#94a3b8; font-style:italic;'>Press &times; to close highlight view</div>" : "<div style='margin-top:8px; font-size:11px; color:#64748b; font-style:italic;'>Click link to inspect & lock view</div>");
+
+            if (isClicked) {
+                var btn = document.getElementById("hud-close-btn");
+                if (btn) {
+                    btn.onmousedown = function(e) { if (e) e.stopPropagation(); };
+                    btn.onclick = function(e) {
+                        if (e) {
+                            e.stopPropagation();
+                            e.preventDefault();
+                        }
+                        closeHighlight();
+                    };
+                }
+            }
+        }
+
+        function renderNodeHud(nodeId, isClicked) {
             var nodeInfo = getActiveNodeInfo();
             var nodeAdjacency = getActiveAdjacency();
             if (!nodeId || !nodeInfo[nodeId]) {
@@ -178,46 +294,32 @@ document.addEventListener("DOMContentLoaded", function() {
                                             (isSel ? "background:rgba(56,189,248,0.18); border-left:3px solid #38bdf8;" : 
                                             (isOpt && isLocal ? "background:rgba(250,204,21,0.08); border-left:3px solid #facc15;" :
                                             (isOpt ? "background:rgba(250,204,21,0.08); border-left:3px solid #facc15;" : 
-                                            (isLocal ? "background:rgba(255,145,0,0.08); border-left:3px solid #ff9100;" : 
-                                            "border-bottom:1px solid rgba(255,255,255,0.03);"))));
-                                var linkColor = (pt.status === 'UP') ? "#4ade80" : ((pt.status === 'DOWN') ? "#f87171" : "#64748b");
-                                var linkText = (pt.status === 'UP') ? "UP" : ((pt.status === 'DOWN') ? "DOWN" : "-");
-                                var nbrColor = isLoopTrigger ? "#fca5a5; font-weight:bold" : 
-                                              (isSel ? "#38bdf8; font-weight:bold" : 
-                                              (isOpt ? "#facc15; font-weight:bold" : 
-                                              (isLocal ? "#ff9100; font-weight:bold" : "#cbd5e1")));
-                                var actColor = isLoopTrigger ? "#ff1744; font-weight:bold" : 
-                                              (isSel ? "#38bdf8; font-weight:bold" : 
-                                              (isOpt ? "#facc15; font-weight:bold" : 
-                                              (isLocal ? "#ff9100; font-weight:bold" : 
-                                              (pt.is_table ? "#60a5fa" : ((pt.status === 'DOWN') ? "#f87171" : "#94a3b8")))));
-                                var actText = pt.action;
-                                if (actText.indexOf("[ORACLE CHOICE]") !== -1) {
-                                    actText = actText.replace("[ORACLE CHOICE]", "<span style='color:#facc15; font-weight:bold;'>[ORACLE CHOICE]</span>");
-                                }
-                                if (actText.indexOf("[OPTIMAL CHOICE]") !== -1) {
-                                    actText = actText.replace("[OPTIMAL CHOICE]", "<span style='color:#facc15; font-weight:bold;'>[ORACLE CHOICE]</span>");
-                                }
-                                if (actText.indexOf("[LOCAL DIJKSTRA CHOICE]") !== -1) {
-                                    actText = actText.replace("[LOCAL DIJKSTRA CHOICE]", "<span style='color:#ff9100; font-weight:bold;'>[LOCAL DIJKSTRA CHOICE]</span>");
-                                }
-                                if (actText.indexOf("[REACTIVE CHOICE]") !== -1) {
-                                    actText = actText.replace("[REACTIVE CHOICE]", "<span style='color:#ff9100; font-weight:bold;'>[LOCAL DIJKSTRA CHOICE]</span>");
-                                }
-                                if (actText.indexOf("[TABLE TARGET]") !== -1) {
-                                    actText = actText.replace("[TABLE TARGET]", "<span style='color:#60a5fa; font-weight:bold;'>[TABLE TARGET]</span>");
-                                }
+                                            (isLocal ? "background:rgba(255,145,0,0.08); border-left:3px solid #ff9100;" : ""))));
+
+                                var logitStr = (typeof pt.logit === 'number') ? pt.logit.toFixed(3) : (pt.logit || '-');
+                                var probStr = (typeof pt.prob === 'number') ? (pt.prob * 100).toFixed(1) + "%" : (pt.prob || '-');
+                                var badge = "";
                                 if (isLoopTrigger) {
-                                    actText += " <span style='background:#ef4444; color:#ffffff; border-radius:3px; padding:1px 4px; font-size:9.5px; font-weight:bold; margin-left:3px;'>LOOP TRIGGER</span>";
+                                    badge = "<span style='color:#ff1744; font-weight:bold; font-size:10px; background:rgba(239,68,68,0.25); padding:1px 4px; border-radius:3px;'>LOOPED</span>";
+                                } else if (isSel) {
+                                    badge = "<span style='color:#38bdf8; font-weight:bold;'>&check; CHOSEN</span>";
+                                } else if (isOpt && isLocal) {
+                                    badge = "<span style='color:#facc15; font-size:10px;'>★ Oracle & Local</span>";
+                                } else if (isOpt) {
+                                    badge = "<span style='color:#facc15; font-size:10px;'>★ Oracle</span>";
+                                } else if (isLocal) {
+                                    badge = "<span style='color:#ff9100; font-size:10px;'>⚡ Local</span>";
                                 }
 
-                                decHtml += "<tr style='" + rowBg + "'>";
-                                decHtml += "<td style='padding:2px 5px; color:#e2e8f0; font-family:monospace;'>Port " + pt.port + "</td>";
-                                decHtml += "<td style='padding:2px 5px; color:" + nbrColor + ";'>" + pt.neighbor + "</td>";
-                                decHtml += "<td style='padding:2px 5px; text-align:center; color:" + linkColor + "; font-weight:bold; font-size:10px;'>" + linkText + "</td>";
-                                decHtml += "<td style='padding:2px 5px; text-align:right; color:#94a3b8; font-family:monospace;'>" + pt.raw_logit + "</td>";
-                                decHtml += "<td style='padding:2px 5px; text-align:right; color:" + (isSel ? "#4ade80; font-weight:bold" : "#e2e8f0") + "; font-family:monospace;'>" + pt.prob + "</td>";
-                                decHtml += "<td style='padding:2px 5px; color:" + actColor + "; font-size:10px;'>" + actText + "</td>";
+                                var linkTag = pt.is_active ? "<span style='color:#4ade80;'>UP</span>" : "<span style='color:#f87171;'>DOWN</span>";
+
+                                decHtml += "<tr style='" + rowBg + " border-bottom:1px solid rgba(255,255,255,0.04);'>";
+                                decHtml += "<td style='padding:3px 5px; font-weight:bold; color:" + (isSel ? "#38bdf8" : "#e2e8f0") + ";'>Port " + pt.port + "</td>";
+                                decHtml += "<td style='padding:3px 5px; color:" + (isSel ? "#facc15" : "#cbd5e1") + ";'>" + pt.neighbor_id + "</td>";
+                                decHtml += "<td style='padding:3px 5px; text-align:center; font-size:10px;'>" + linkTag + "</td>";
+                                decHtml += "<td style='padding:3px 5px; text-align:right; font-family:monospace; color:#94a3b8;'>" + logitStr + "</td>";
+                                decHtml += "<td style='padding:3px 5px; text-align:right; font-family:monospace; font-weight:bold; color:" + (isSel ? "#38bdf8" : "#e2e8f0") + ";'>" + probStr + "</td>";
+                                decHtml += "<td style='padding:3px 5px;'>" + badge + "</td>";
                                 decHtml += "</tr>";
                             }
                             decHtml += "</tbody></table>";
@@ -265,99 +367,231 @@ document.addEventListener("DOMContentLoaded", function() {
             }
         }
 
-        function elevateCoords(p, offsetMeters) {
-            if (!p || p.length < 3) return p;
-            var r = Math.sqrt(p[0]*p[0] + p[1]*p[1] + p[2]*p[2]);
-            if (r === 0) return p;
-            var s = (r + offsetMeters) / r;
-            return [p[0] * s, p[1] * s, p[2] * s];
+        function buildNodeHaloCoords(nodeList) {
+            var nx = [], ny = [], nz = [];
+            var nodeInfo = getActiveNodeInfo();
+            var numPts = 16;
+
+            for (var n = 0; n < nodeList.length; n++) {
+                var nId = nodeList[n];
+                var info = nodeInfo[nId];
+                if (!info || !info.pos) continue;
+
+                var P = info.pos;
+                var normP = Math.sqrt(P[0]*P[0] + P[1]*P[1] + P[2]*P[2]);
+                if (normP === 0) continue;
+
+                var nVec = [P[0] / normP, P[1] / normP, P[2] / normP];
+                var center = [P[0], P[1], P[2]];
+                var radius = 68000.0; // 68 km radius to cleanly frame 55 km satellite sphere
+
+                if (info.type === 'Ground Station') {
+                    center = [
+                        P[0] + 80000.0 * nVec[0],
+                        P[1] + 80000.0 * nVec[1],
+                        P[2] + 80000.0 * nVec[2]
+                    ];
+                    radius = 98000.0; // 98 km radius to cleanly frame 80 km ground station sphere
+                }
+
+                // Compute two orthonormal tangent vectors u and v perpendicular to nVec
+                var ref = (Math.abs(nVec[2]) < 0.9) ? [0, 0, 1] : [0, 1, 0];
+                var ux = nVec[1] * ref[2] - nVec[2] * ref[1];
+                var uy = nVec[2] * ref[0] - nVec[0] * ref[2];
+                var uz = nVec[0] * ref[1] - nVec[1] * ref[0];
+                var normU = Math.sqrt(ux*ux + uy*uy + uz*uz);
+                ux /= normU; uy /= normU; uz /= normU;
+
+                var vx = nVec[1] * uz - nVec[2] * uy;
+                var vy = nVec[2] * ux - nVec[0] * uz;
+                var vz = nVec[0] * uy - nVec[1] * ux;
+
+                // Ring 1: Horizontal/tangent ring (in plane of u and v)
+                for (var i = 0; i <= numPts; i++) {
+                    var theta = (2 * Math.PI * i) / numPts;
+                    var c = Math.cos(theta);
+                    var s = Math.sin(theta);
+                    nx.push(center[0] + radius * (c * ux + s * vx));
+                    ny.push(center[1] + radius * (c * uy + s * vy));
+                    nz.push(center[2] + radius * (c * uz + s * vz));
+                }
+                nx.push(null); ny.push(null); nz.push(null);
+
+                // Ring 2: Vertical/meridian ring (in plane of u and nVec)
+                for (var i = 0; i <= numPts; i++) {
+                    var theta = (2 * Math.PI * i) / numPts;
+                    var c = Math.cos(theta);
+                    var s = Math.sin(theta);
+                    nx.push(center[0] + radius * (c * ux + s * nVec[0]));
+                    ny.push(center[1] + radius * (c * uy + s * nVec[1]));
+                    nz.push(center[2] + radius * (c * uz + s * nVec[2]));
+                }
+                nx.push(null); ny.push(null); nz.push(null);
+            }
+
+            if (nx.length === 0) {
+                return { x: [null], y: [null], z: [null] };
+            }
+            return { x: nx, y: ny, z: nz };
         }
 
-        function applyLinkHighlight(nodeId) {
+        function applyNodeSelectionHighlight(nodeId) {
             var hx = [null], hy = [null], hz = [null];
             var nodeAdjacency = getActiveAdjacency();
+
             if (nodeId && nodeAdjacency[nodeId]) {
                 var links = nodeAdjacency[nodeId];
                 if (links.length > 0) {
                     hx = []; hy = []; hz = [];
-                    var radialOffset = 35000.0; // 35 km outward radial elevation to cleanly overlay active routes and 3D arrowheads
                     for (var i = 0; i < links.length; i++) {
-                        var p1 = elevateCoords(links[i][0], radialOffset);
-                        var p2 = elevateCoords(links[i][1], radialOffset);
+                        var p1 = links[i][0];
+                        var p2 = links[i][1];
                         hx.push(p1[0], p2[0], null);
                         hy.push(p1[1], p2[1], null);
                         hz.push(p1[2], p2[2], null);
                     }
                 }
             }
-            if (highlightTraceIdx >= 0 && highlightTraceIdx < gd.data.length) {
-                gd.data[highlightTraceIdx].x = hx;
-                gd.data[highlightTraceIdx].y = hy;
-                gd.data[highlightTraceIdx].z = hz;
+            var halo = buildNodeHaloCoords([nodeId]);
 
-                if (window.Plotly && typeof Plotly.restyle === "function") {
-                    Plotly.restyle(gd, { x: [hx], y: [hy], z: [hz] }, [highlightTraceIdx]).catch(function(){});
-                } else if (window.Plotly && typeof Plotly.react === "function") {
-                    Plotly.react(gd, gd.data, gd.layout).catch(function(){});
-                }
-            }
+            if (!window.Plotly || typeof Plotly.restyle !== "function") return;
+            if (highlightTraceIdx < 0 || highlightNodesTraceIdx < 0) return;
+
+            if (restylePending) return;
+            restylePending = true;
+
+            requestAnimationFrame(function() {
+                restylePending = false;
+                try {
+                    Plotly.restyle(gd, {
+                        x: [hx, halo.x],
+                        y: [hy, halo.y],
+                        z: [hz, halo.z]
+                    }, [highlightTraceIdx, highlightNodesTraceIdx]).catch(function(){});
+                } catch(e) {}
+            });
         }
 
-        // 1. Hover: Show HUD info when no node is selected; if a node is selected, keep selection locked
-        gd.on('plotly_hover', function(data) {
-            if (selectedNodeId) return; // Keep locked on selected node
-            if (!data || !data.points || data.points.length === 0) return;
-            var nodeId = extractNodeId(data.points[0]);
+        function applyPathLinkSelectionHighlight(uId, vId) {
+            var lx = [null], ly = [null], lz = [null];
             var nodeInfo = getActiveNodeInfo();
-            if (nodeId && nodeInfo[nodeId]) {
-                renderHud(nodeId, false);
+
+            if (uId && vId) {
+                var infoU = nodeInfo[uId];
+                var infoV = nodeInfo[vId];
+                if (infoU && infoV && infoU.pos && infoV.pos) {
+                    var p1 = infoU.pos;
+                    var p2 = infoV.pos;
+                    lx = [p1[0], p2[0], null];
+                    ly = [p1[1], p2[1], null];
+                    lz = [p1[2], p2[2], null];
+                }
+            }
+
+            var halo = buildNodeHaloCoords([uId, vId]);
+
+            if (!window.Plotly || typeof Plotly.restyle !== "function") return;
+            if (highlightTraceIdx < 0 || highlightNodesTraceIdx < 0) return;
+
+            if (restylePending) return;
+            restylePending = true;
+
+            requestAnimationFrame(function() {
+                restylePending = false;
+                try {
+                    Plotly.restyle(gd, {
+                        x: [lx, halo.x],
+                        y: [ly, halo.y],
+                        z: [lz, halo.z]
+                    }, [highlightTraceIdx, highlightNodesTraceIdx]).catch(function(){});
+                } catch(e) {}
+            });
+        }
+
+        function clearHighlights() {
+            if (!window.Plotly || typeof Plotly.restyle !== "function") return;
+            if (highlightTraceIdx < 0 || highlightNodesTraceIdx < 0) return;
+
+            requestAnimationFrame(function() {
+                try {
+                    Plotly.restyle(gd, {
+                        x: [[null], [null]],
+                        y: [[null], [null]],
+                        z: [[null], [null]]
+                    }, [highlightTraceIdx, highlightNodesTraceIdx]).catch(function(){});
+                } catch(e) {}
+            });
+        }
+
+        // 1. Hover: When no element is clicked/selected, show floating HUD (no 3D restyle)
+        gd.on('plotly_hover', function(data) {
+            if (selectedTarget) return; // Keep locked on selected element
+            if (!data || !data.points || data.points.length === 0) return;
+            var pt = data.points[0];
+            if (pt.curveNumber === highlightTraceIdx || pt.curveNumber === highlightNodesTraceIdx) return;
+
+            var target = extractHoverTarget(pt);
+            if (!target) return;
+
+            if (target.isLink) {
+                renderLinkHud(target.u, target.v, target.hop, target.pathName, false);
+            } else if (target.nodeId) {
+                var nodeInfo = getActiveNodeInfo();
+                if (nodeInfo[target.nodeId]) {
+                    renderNodeHud(target.nodeId, false);
+                }
             }
         });
 
         gd.on('plotly_unhover', function(data) {
-            if (selectedNodeId) return; // Keep locked on selected node
+            if (selectedTarget) return; // Keep locked on selected element
             hud.style.display = "none";
             hud.style.pointerEvents = "none";
         });
 
-        // 2. Click: Set selection on click (only closed by pressing the 'x' button in the HUD)
+        // 2. Click: Highlight & lock selected element (Link or Node)
         gd.on('plotly_click', function(data) {
             if (!data || !data.points || data.points.length === 0) return;
-            var clickedNodeId = extractNodeId(data.points[0]);
-            var nodeInfo = getActiveNodeInfo();
-            if (!clickedNodeId || !nodeInfo[clickedNodeId]) return;
+            var pt = data.points[0];
+            if (pt.curveNumber === highlightTraceIdx || pt.curveNumber === highlightNodesTraceIdx) return;
 
+            var target = extractHoverTarget(pt);
+            if (!target) return;
+
+            var clickKey = target.isLink ? (target.u + "--" + target.v) : target.nodeId;
             var now = Date.now();
-            if (clickedNodeId === lastClickedNodeId && (now - lastClickTime) < 500) {
-                return; // Ignore rapid double-fire from mouseup event
+            if (clickKey === lastClickedKey && (now - lastClickTime) < 500) {
+                return; // Debounce rapid double-click
             }
             lastClickTime = now;
-            lastClickedNodeId = clickedNodeId;
+            lastClickedKey = clickKey;
 
-            // Always select the clicked node (do not toggle off by clicking again)
-            selectedNodeId = clickedNodeId;
+            selectedTarget = target;
 
-            renderHud(selectedNodeId, true);
-
-            setTimeout(function() {
-                applyLinkHighlight(selectedNodeId);
-            }, 0);
+            if (target.isLink) {
+                renderLinkHud(target.u, target.v, target.hop, target.pathName, true);
+                applyPathLinkSelectionHighlight(target.u, target.v);
+            } else if (target.nodeId) {
+                var nodeInfo = getActiveNodeInfo();
+                if (nodeInfo[target.nodeId]) {
+                    renderNodeHud(target.nodeId, true);
+                    applyNodeSelectionHighlight(target.nodeId);
+                }
+            }
         });
 
         // 3. Slider Change: When scrubbing through snapshots, update highlight and HUD for the newly active frame
         gd.on('plotly_sliderchange', function(e) {
-            if (selectedNodeId) {
-                renderHud(selectedNodeId, true);
-                applyLinkHighlight(selectedNodeId);
+            if (selectedTarget) {
+                if (selectedTarget.isLink) {
+                    renderLinkHud(selectedTarget.u, selectedTarget.v, selectedTarget.hop, selectedTarget.pathName, true);
+                    applyPathLinkSelectionHighlight(selectedTarget.u, selectedTarget.v);
+                } else if (selectedTarget.nodeId) {
+                    renderNodeHud(selectedTarget.nodeId, true);
+                    applyNodeSelectionHighlight(selectedTarget.nodeId);
+                }
             }
         });
-
-        // Clear initial bounding box placeholder line on startup
-        setTimeout(function() {
-            if (highlightTraceIdx >= 0 && highlightTraceIdx < gd.data.length && !selectedNodeId) {
-                applyLinkHighlight(null);
-            }
-        }, 100);
     }
 
     initClickHighlighting();

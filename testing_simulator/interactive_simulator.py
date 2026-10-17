@@ -810,7 +810,11 @@ class InteractiveRoutingSimulator:
                     d['avg_inf_us'] = avg_inf_us
 
         if multi_snap and len(self.dataset) > 1:
-            num_eval = min(num_snaps or len(self.dataset), len(self.dataset))
+            if num_snaps is None and len(self.dataset) > 20:
+                print("ℹ️ Note: --num-snaps not specified. Generating 20 snapshots for responsive browser 3D rendering (use --num-snaps N to change).")
+                num_eval = 20
+            else:
+                num_eval = min(num_snaps or len(self.dataset), len(self.dataset))
             src_name = idx_to_id.get(src_idx, str(src_idx))
             dst_name = idx_to_id.get(dst_idx, str(dst_idx))
             print(f"\nEvaluating route '{src_name}' → '{dst_name}' across {num_eval} snapshots for multi-snapshot slider...")
