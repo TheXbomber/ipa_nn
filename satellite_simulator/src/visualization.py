@@ -148,19 +148,19 @@ def build_3d_arrowheads_for_path(G: nx.Graph, path: list[str], color: str = '#00
         e3 = np.cross(e1, e2)
         e3 = e3 / max(1e-6, float(np.linalg.norm(e3)))
             
-        # Solid 3D pyramid arrowhead (fixed size in 3D space, 65& along segment)
-        tip = p1 + 0.65 * vec
-        w_len = 120000.0   # fixed length (120 km)
-        w_width = 50000.0  # fixed width (50 km)
-        if w_len > 0.4 * L:
-            w_len = 0.4 * L
-            w_width = 0.16 * L
+        # Solid 3D pyramid arrowhead (55 km length, 60% along segment)
+        tip = p1 + 0.60 * vec
+        w_len = 55000.0    # length (55 km)
+        w_width = 18000.0  # width (18 km)
+        if w_len > 0.28 * L:
+            w_len = 0.28 * L
+            w_width = 0.09 * L
         base = tip - w_len * e1
         
         v0 = tip
         v1 = base + w_width * e2
         v2 = base - w_width * e2
-        v3 = base + 0.6 * w_width * e3
+        v3 = base + 0.5 * w_width * e3
         
         mesh_x.extend([v0[0], v1[0], v2[0], v3[0]])
         mesh_y.extend([v0[1], v1[1], v2[1], v3[1]])
@@ -1580,7 +1580,7 @@ def export_visualization_html(fig: go.Figure, output_path: str, G: nx.Graph = No
         pbar.set_postfix_str("Done")
 
 
-def build_3d_arrowheads(positions, indices, color='#00ffcc', name_prefix='Active Route', idx_to_id=None, pos_frac=0.65):
+def build_3d_arrowheads(positions, indices, color='#00ffcc', name_prefix='Active Route', idx_to_id=None, pos_frac=0.55):
     """
     Builds solid 3D pyramid arrowheads along a 3D path segment sequence.
     Can accept:
@@ -1625,13 +1625,13 @@ def build_3d_arrowheads(positions, indices, color='#00ffcc', name_prefix='Active
         e3 = np.cross(e1, e2)
         e3 = e3 / max(1e-6, float(np.linalg.norm(e3)))
 
-        # Solid 3D pyramid arrowhead (compact size, just slightly wider than the path lines)
+        # Solid 3D pyramid arrowhead (slightly larger, well-proportioned)
         tip = p1 + pos_frac * vec
-        w_len = 35000.0    # length: 35 km (down from 120 km)
-        w_width = 12000.0  # width: 12 km (down from 50 km)
-        if w_len > 0.25 * L:
-            w_len = 0.25 * L
-            w_width = 0.08 * L
+        w_len = 55000.0    # length: 55 km
+        w_width = 18000.0  # width: 18 km
+        if w_len > 0.28 * L:
+            w_len = 0.28 * L
+            w_width = 0.09 * L
         base = tip - w_len * e1
 
         v0 = tip
@@ -2324,10 +2324,10 @@ def export_route_html(
         else:
             traces.append(go.Scatter3d(x=[], y=[], z=[], mode='lines', name='Global Dijkstra (Oracle)', legendgroup='opt_path', showlegend=False, visible=is_cur))
 
-        # D6. Optimal Direction Arrows (Left Lane, pos_frac=0.35)
+        # D6. Optimal Direction Arrows (Left Lane, pos_frac=0.52)
         if f_opt and len(f_opt) > 1:
             opt_dict = {n: track_opt[i] for i, n in enumerate(f_opt)}
-            opt_arrow = build_3d_arrowheads(opt_dict, f_opt, '#ffd600', 'Global Dijkstra (Oracle)', f_idx_to_id, pos_frac=0.35)
+            opt_arrow = build_3d_arrowheads(opt_dict, f_opt, '#ffd600', 'Global Dijkstra (Oracle)', f_idx_to_id, pos_frac=0.52)
             if opt_arrow:
                 opt_arrow.visible = is_cur
                 opt_arrow.showlegend = False
@@ -2360,10 +2360,10 @@ def export_route_html(
         else:
             traces.append(go.Scatter3d(x=[], y=[], z=[], mode='lines', name='Local Dijkstra (Reactive)', legendgroup='reactive_path', showlegend=False, visible=is_cur))
 
-        # D6c. Reactive Direction Arrows (Right Lane, pos_frac=0.68)
+        # D6c. Reactive Direction Arrows (Right Lane, pos_frac=0.58)
         if f_react and len(f_react) > 1:
             react_dict = {n: track_react[i] for i, n in enumerate(f_react)}
-            react_arrow = build_3d_arrowheads(react_dict, f_react, '#ff9100', 'Local Dijkstra (Reactive)', f_idx_to_id, pos_frac=0.68)
+            react_arrow = build_3d_arrowheads(react_dict, f_react, '#ff9100', 'Local Dijkstra (Reactive)', f_idx_to_id, pos_frac=0.58)
             if react_arrow:
                 react_arrow.visible = is_cur
                 react_arrow.showlegend = False
@@ -2410,9 +2410,9 @@ def export_route_html(
         else:
             traces.append(go.Scatter3d(x=[], y=[], z=[], mode='lines', name='Active Route', legendgroup='active_route', showlegend=False, visible=is_cur))
 
-        # D8. Active Route Direction Arrows (Center Lane, pos_frac=0.50)
+        # D8. Active Route Direction Arrows (Center Lane, pos_frac=0.55)
         if f_vis and len(f_vis) > 1:
-            r_arrow = build_3d_arrowheads(pos, f_vis, '#00ffcc', 'Active Route', f_idx_to_id, pos_frac=0.50)
+            r_arrow = build_3d_arrowheads(pos, f_vis, '#00ffcc', 'Active Route', f_idx_to_id, pos_frac=0.55)
             if r_arrow:
                 r_arrow.visible = is_cur
                 r_arrow.showlegend = False

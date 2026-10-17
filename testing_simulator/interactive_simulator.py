@@ -1490,19 +1490,19 @@ def build_3d_arrowheads(positions, indices, color, name_prefix, idx_to_id):
         e3 = np.cross(e1, e2)
         e3 = e3 / max(1e-6, float(np.linalg.norm(e3)))
             
-        # Solid 3D pyramid arrowhead (fixed size in 3D space, 65% along segment)
-        tip = p1 + 0.65 * vec
-        w_len = 120000.0   # fixed length (120 km)
-        w_width = 50000.0  # fixed width (50 km)
-        if w_len > 0.4 * L:
-            w_len = 0.4 * L
-            w_width = 0.16 * L
+        # Solid 3D pyramid arrowhead (55 km length, 60% along segment)
+        tip = p1 + 0.60 * vec
+        w_len = 55000.0    # fixed length (55 km)
+        w_width = 18000.0  # fixed width (18 km)
+        if w_len > 0.28 * L:
+            w_len = 0.28 * L
+            w_width = 0.09 * L
         base = tip - w_len * e1
         
         v0 = tip
         v1 = base + w_width * e2
         v2 = base - w_width * e2
-        v3 = base + 0.6 * w_width * e3
+        v3 = base + 0.5 * w_width * e3
         
         # Add 4 vertices for this 3D pyramid
         mesh_x.extend([v0[0], v1[0], v2[0], v3[0]])
