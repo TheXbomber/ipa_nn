@@ -240,7 +240,8 @@ class RoutingSolver:
         target,
         max_ttl: int = 100,
         allow_gs_relays: bool = False,
-        gs_nodes: set = None
+        gs_nodes: set = None,
+        detect_loops: bool = True
     ) -> list:
         """
         Computes the path taken by an online / reactive Dijkstra agent without prior
@@ -300,7 +301,7 @@ class RoutingSolver:
                 if frozenset({curr, next_node}) in failed_set:
                     encountered_failures.add(frozenset({curr, next_node}))
                     continue
-                if next_node in visited:
+                if detect_loops and next_node in visited:
                     visited.append(next_node)  # Loop detected
                     break
                 curr = next_node

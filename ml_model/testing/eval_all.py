@@ -13,6 +13,8 @@ def main():
     parser.add_argument("--normalize-scale", action="store_true", help="Use scale-invariant normalized features (default: False, uses legacy scale).")
     parser.add_argument("--only-model-routes", "--eval-model-only", action="store_true", help="Only evaluate routes where the model decision was used at least once (excludes pure table routes).")
     parser.add_argument("--eval-path-match", "--eval-path-matches", "--path-match", action="store_true", default=False, help="Evaluate exact path match and stretch against Oracle & Reactive Dijkstra baselines (default: False / disabled).")
+    parser.add_argument("--detect-loops", action=argparse.BooleanOptionalAction, default=True, help="Enable or disable loop detection (default: True). If disabled, loops are not checked/terminated and loop metrics are omitted.")
+    parser.add_argument("--no-loop-detection", dest="detect_loops", action="store_false", help="Disable loop detection.")
     args = parser.parse_args()
 
     import torch
@@ -51,10 +53,29 @@ def main():
     if args.only_model_routes:
         print("\n>>> FILTER ACTIVE: Evaluating ONLY routes where model decision was used (table-only routes excluded) <<<", flush=True)
 
+    cols = [
+        ('Model Checkpoint', 38),
+        ('Per-Hop Acc', 18),
+        ('Inf Time', 9),
+        ('Model Routes', 20),
+        ('Model Invocs', 18),
+        ('Reachable Deliv', 18),
+    ]
     if args.eval_path_match:
-        header_line = f"{'Model Checkpoint':<38} | {'Per-Hop Acc':<18} | {'Inf Time':<9} | {'Model Routes':<20} | {'Model Invocs':<18} | {'Reachable Deliv':<18} | {'Oracle Match':<16} | {'Oracle Str':<10} | {'React Match':<16} | {'React Str':<10} | {'Loop Rate':<10} | {'Phys Drop':<10} | {'TTL Exceed':<10}"
-    else:
-        header_line = f"{'Model Checkpoint':<38} | {'Per-Hop Acc':<18} | {'Inf Time':<9} | {'Model Routes':<20} | {'Model Invocs':<18} | {'Reachable Deliv':<18} | {'Loop Rate':<10} | {'Phys Drop':<10} | {'TTL Exceed':<10}"
+        cols.extend([
+            ('Oracle Match', 16),
+            ('Oracle Str', 10),
+            ('React Match', 16),
+            ('React Str', 10),
+        ])
+    if args.detect_loops:
+        cols.append(('Loop Rate', 10))
+    cols.extend([
+        ('Phys Drop', 10),
+        ('TTL Exceed', 10),
+    ])
+
+    header_line = " | ".join(f"{name:<{w}}" for name, w in cols)
     border_line = "=" * len(header_line)
 
     print("\n" + border_line, flush=True)
@@ -108,7 +129,8 @@ def main():
                 routing_mode=args.routing_mode,
                 target_destination=args.target_destination,
                 only_model_routes=args.only_model_routes,
-                eval_path_match=args.eval_path_match
+                eval_path_match=args.eval_path_match,
+                detect_loops=args.detect_loops
             )
             out = sys.stdout.getvalue()
         finally:
@@ -151,10 +173,28 @@ def main():
         ttl = extract_metric(out, 'TTL Exceeded Rate:')
 
         model_name = os.path.basename(ckpt_path)
+        row_vals = [
+            (model_name, 38),
+            (acc, 18),
+            (inf_time, 9),
+            (model_routes, 20),
+            (model_invocs, 18),
+            (reach_deliv, 18),
+        ]
         if args.eval_path_match:
-            print(f"{model_name:<38} | {acc:<18} | {inf_time:<9} | {model_routes:<20} | {model_invocs:<18} | {reach_deliv:<18} | {oracle_match:<16} | {oracle_stretch:<10} | {react_match:<16} | {react_stretch:<10} | {loop:<10} | {drop:<10} | {ttl:<10}", flush=True)
-        else:
-            print(f"{model_name:<38} | {acc:<18} | {inf_time:<9} | {model_routes:<20} | {model_invocs:<18} | {reach_deliv:<18} | {loop:<10} | {drop:<10} | {ttl:<10}", flush=True)
+            row_vals.extend([
+                (oracle_match, 16),
+                (oracle_stretch, 10),
+                (react_match, 16),
+                (react_stretch, 10),
+            ])
+        if args.detect_loops:
+            row_vals.append((loop, 10))
+        row_vals.extend([
+            (drop, 10),
+            (ttl, 10),
+        ])
+        print(" | ".join(f"{val:<{w}}" for val, w in row_vals), flush=True)
 
     print(border_line + "\n", flush=True)
 

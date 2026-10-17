@@ -18,12 +18,13 @@ def softmax_np(x):
 
 
 class InteractiveRoutingSimulator:
-    def __init__(self, dataset_dir, model_path=None, onnx_path=None, max_hops=100, max_degree=8, snap_idx=0, run_idx=0, routing_mode="loose_pif", allow_gs_relays=True):
+    def __init__(self, dataset_dir, model_path=None, onnx_path=None, max_hops=100, max_degree=8, snap_idx=0, run_idx=0, routing_mode="loose_pif", allow_gs_relays=True, detect_loops=True):
         self.dataset_dir = dataset_dir
         self.max_hops = max_hops
         self.max_degree = max_degree
         self.routing_mode = routing_mode
         self.allow_gs_relays = allow_gs_relays
+        self.detect_loops = detect_loops
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
         # Resolve dataset path (single-file load mode for interactive simulator)
@@ -606,7 +607,7 @@ class InteractiveRoutingSimulator:
             if port_selected >= len(neighbors) or port_selected == self.max_degree:
                 break
             next_node = neighbors[port_selected]
-            if visited.count(next_node) >= 2:
+            if self.detect_loops and visited.count(next_node) >= 2:
                 loop_info = {
                     'detected_at_idx': int(curr),
                     'detected_at_id': str(idx_to_id[curr]),
@@ -1236,7 +1237,7 @@ class InteractiveRoutingSimulator:
 
             # Check Termination Conditions (Packet Drop, TTL Exceeded, or Loop Detected)
             is_loop = False
-            if port_selected < len(neighbors) and visited.count(neighbors[port_selected]) >= 2:
+            if self.detect_loops and port_selected < len(neighbors) and visited.count(neighbors[port_selected]) >= 2:
                 is_loop = True
                 target_node = neighbors[port_selected]
                 loop_info = {
@@ -1259,7 +1260,7 @@ class InteractiveRoutingSimulator:
                         print("\n" + "!"*75)
                         print(f"⏱️ TTL EXCEEDED (Max Hops {self.max_hops} reached). Packet dropped.")
                         print("!"*75 + "\n")
-                    else:
+                    elif is_loop:
                         print("\n" + "!"*75)
                         print(f"🔄 ROUTING LOOP DETECTED! Next node was visited multiple times.")
                         print("!"*75 + "\n")
@@ -1583,6 +1584,8 @@ if __name__ == "__main__":
     parser.add_argument("--multi-snap", "--all-snaps", action="store_true", help="Evaluate route and export multi-snapshot slider in HTML visualization across dataset snapshots.")
     parser.add_argument("--num-snaps", type=int, default=None, help="Number of snapshots to simulate for multi-snapshot slider (default: all available snapshots).")
     parser.add_argument("--run-idx", "--run", type=int, default=0, help="Run index to load from multi-run dataset directory (default: 0).")
+    parser.add_argument("--detect-loops", action=argparse.BooleanOptionalAction, default=True, help="Enable or disable loop detection (default: True). If disabled, loops are not terminated early.")
+    parser.add_argument("--no-loop-detection", dest="detect_loops", action="store_false", help="Disable loop detection.")
     args = parser.parse_args()
 
     import numpy as np
@@ -1629,7 +1632,8 @@ if __name__ == "__main__":
         snap_idx=args.snap_idx,
         run_idx=args.run_idx,
         routing_mode=args.routing_mode,
-        allow_gs_relays=args.allow_gs_relays
+        allow_gs_relays=args.allow_gs_relays,
+        detect_loops=args.detect_loops
     )
 
     export_html_target = args.visualization

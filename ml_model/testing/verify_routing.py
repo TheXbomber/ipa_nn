@@ -22,7 +22,7 @@ try:
 except Exception:
     pass
 
-def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, routing_mode="loose_pif", target_destination=None, only_model_routes=False, eval_path_match=False):
+def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, routing_mode="loose_pif", target_destination=None, only_model_routes=False, eval_path_match=False, detect_loops=True):
     import torch
     import math
     import time
@@ -482,7 +482,7 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
                         route_done = True
                         break
 
-                    if next_node in visited:
+                    if detect_loops and next_node in visited:
                         route_outcome = 'loop'
                         route_done = True
                         break
@@ -594,7 +594,8 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
         print("  Global Dijkstra (Oracle) Stretch: N/A (disabled, pass --eval-path-match to enable)")
         print("  Local Dijkstra (Reactive) Match: N/A (disabled, pass --eval-path-match to enable)")
         print("  Local Dijkstra (Reactive) Stretch: N/A (disabled, pass --eval-path-match to enable)")
-    print(f"  Routing Loop Rate:              {loop_routes} ({loop_routes/max(1,total_routes)*100:.2f}%)")
+    if detect_loops:
+        print(f"  Routing Loop Rate:              {loop_routes} ({loop_routes/max(1,total_routes)*100:.2f}%)")
     print(f"  Physical Drop Rate:             {dropped_routes} ({dropped_routes/max(1,total_routes)*100:.2f}%)")
     print(f"  TTL Exceeded Rate:              {ttl_exceeded_routes} ({ttl_exceeded_routes/max(1,total_routes)*100:.2f}%)")
     print("="*60 + "\n")
@@ -611,6 +612,8 @@ if __name__ == "__main__":
     parser.add_argument("--normalize-scale", action="store_true", help="Use scale-invariant normalized features (default: False, uses legacy scale).")
     parser.add_argument("--only-model-routes", "--eval-model-only", action="store_true", help="Only evaluate routes where the model decision was used at least once (excludes pure table routes).")
     parser.add_argument("--eval-path-match", "--eval-path-matches", "--path-match", action="store_true", default=False, help="Evaluate exact path match and stretch against Oracle & Reactive Dijkstra baselines (default: False / disabled).")
+    parser.add_argument("--detect-loops", action=argparse.BooleanOptionalAction, default=True, help="Enable or disable loop detection (default: True). If disabled, loops are not checked/terminated and loop metrics are omitted.")
+    parser.add_argument("--no-loop-detection", dest="detect_loops", action="store_false", help="Disable loop detection.")
     args = parser.parse_args()
 
     import torch
@@ -689,4 +692,4 @@ if __name__ == "__main__":
     model.load_state_dict(student_state)
     model.eval()
 
-    verify_dataset_routing(model, val_loader, device, max_hops=args.max_hops, routing_mode=args.routing_mode, target_destination=args.target_destination, only_model_routes=args.only_model_routes, eval_path_match=args.eval_path_match)
+    verify_dataset_routing(model, val_loader, device, max_hops=args.max_hops, routing_mode=args.routing_mode, target_destination=args.target_destination, only_model_routes=args.only_model_routes, eval_path_match=args.eval_path_match, detect_loops=args.detect_loops)
