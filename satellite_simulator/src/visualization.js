@@ -286,7 +286,7 @@ document.addEventListener("DOMContentLoaded", function() {
 
                             for (var pI = 0; pI < dec.ports.length; pI++) {
                                 var pt = dec.ports[pI];
-                                var isSel = pt.is_selected;
+                                var isSel = Boolean(pt.is_selected);
                                 var isOpt = Boolean(pt.is_oracle || pt.is_optimal);
                                 var isLocal = Boolean(pt.is_local_dijkstra || pt.is_reactive);
                                 var isLoopTrigger = Boolean(info.is_loop_detector && isSel && (dIdx === decList.length - 1));
@@ -296,8 +296,19 @@ document.addEventListener("DOMContentLoaded", function() {
                                             (isOpt ? "background:rgba(250,204,21,0.08); border-left:3px solid #facc15;" : 
                                             (isLocal ? "background:rgba(255,145,0,0.08); border-left:3px solid #ff9100;" : ""))));
 
-                                var logitStr = (typeof pt.logit === 'number') ? pt.logit.toFixed(3) : (pt.logit || '-');
-                                var probStr = (typeof pt.prob === 'number') ? (pt.prob * 100).toFixed(1) + "%" : (pt.prob || '-');
+                                var nbrName = pt.neighbor || pt.neighbor_id || "N/A";
+
+                                var isUp = (pt.status === "UP") || (pt.is_active === true);
+                                var isDown = (pt.status === "DOWN");
+                                var linkTag = isUp ? "<span style='color:#4ade80; font-weight:bold;'>UP</span>" : (isDown ? "<span style='color:#f87171; font-weight:bold;'>DOWN</span>" : "<span style='color:#94a3b8;'>N/A</span>");
+
+                                var rawLogit = (pt.raw_logit !== undefined && pt.raw_logit !== null) ? pt.raw_logit : pt.logit;
+                                var logitStr = (typeof rawLogit === 'number') ? (rawLogit >= 0 ? "+" + rawLogit.toFixed(3) : rawLogit.toFixed(3)) : (rawLogit ? String(rawLogit).trim() : '-');
+
+                                var rawProb = (pt.prob !== undefined && pt.prob !== null) ? pt.prob : pt.prob_val;
+                                var probStr = (typeof rawProb === 'number') ? (rawProb * 100).toFixed(1) + "%" : (rawProb ? String(rawProb).trim() : '-');
+
+                                var actionStr = pt.action ? String(pt.action).trim() : "";
                                 var badge = "";
                                 if (isLoopTrigger) {
                                     badge = "<span style='color:#ff1744; font-weight:bold; font-size:10px; background:rgba(239,68,68,0.25); padding:1px 4px; border-radius:3px;'>LOOPED</span>";
@@ -311,11 +322,23 @@ document.addEventListener("DOMContentLoaded", function() {
                                     badge = "<span style='color:#ff9100; font-size:10px;'>⚡ Local</span>";
                                 }
 
-                                var linkTag = pt.is_active ? "<span style='color:#4ade80;'>UP</span>" : "<span style='color:#f87171;'>DOWN</span>";
+                                if (actionStr) {
+                                    var actFormatted = actionStr;
+                                    if (actionStr.indexOf("[UNUSED PORT]") !== -1) {
+                                        actFormatted = "<span style='color:#64748b; font-size:10px;'>" + actionStr + "</span>";
+                                    } else if (actionStr.indexOf("MASKED") !== -1) {
+                                        actFormatted = "<span style='color:#f87171; font-size:10px;'>" + actionStr + "</span>";
+                                    } else if (actionStr.indexOf("TABLE TARGET") !== -1 && !isSel) {
+                                        actFormatted = "<span style='color:#60a5fa; font-size:10px;'>" + actionStr + "</span>";
+                                    } else {
+                                        actFormatted = "<span style='color:#94a3b8; font-size:10px;'>" + actionStr + "</span>";
+                                    }
+                                    badge = badge ? (badge + " " + actFormatted) : actFormatted;
+                                }
 
                                 decHtml += "<tr style='" + rowBg + " border-bottom:1px solid rgba(255,255,255,0.04);'>";
                                 decHtml += "<td style='padding:3px 5px; font-weight:bold; color:" + (isSel ? "#38bdf8" : "#e2e8f0") + ";'>Port " + pt.port + "</td>";
-                                decHtml += "<td style='padding:3px 5px; color:" + (isSel ? "#facc15" : "#cbd5e1") + ";'>" + pt.neighbor_id + "</td>";
+                                decHtml += "<td style='padding:3px 5px; color:" + (isSel ? "#facc15" : "#cbd5e1") + ";'>" + nbrName + "</td>";
                                 decHtml += "<td style='padding:3px 5px; text-align:center; font-size:10px;'>" + linkTag + "</td>";
                                 decHtml += "<td style='padding:3px 5px; text-align:right; font-family:monospace; color:#94a3b8;'>" + logitStr + "</td>";
                                 decHtml += "<td style='padding:3px 5px; text-align:right; font-family:monospace; font-weight:bold; color:" + (isSel ? "#38bdf8" : "#e2e8f0") + ";'>" + probStr + "</td>";

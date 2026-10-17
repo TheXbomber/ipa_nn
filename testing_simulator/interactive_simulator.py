@@ -736,8 +736,11 @@ class InteractiveRoutingSimulator:
             ports_info.append({
                 'port': int(p),
                 'neighbor': str(nbr_id),
+                'neighbor_id': str(nbr_id),
                 'status': str(link_status),
+                'is_active': bool(link_status == 'UP'),
                 'raw_logit': str(raw_l),
+                'logit': str(raw_l),
                 'prob': str(prob_s),
                 'action': str(status_tag),
                 'is_selected': bool(is_selected),
