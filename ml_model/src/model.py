@@ -7,22 +7,38 @@ class GCNRouter(nn.Module):
     def __init__(self, in_features: int = 6, hidden_dim: int = 256, num_layers: int = 6, num_ports: int = 8):
         """
         Deep Residual GCN Router for Satellite Constellations with Edge Distance Weighting.
+        
+        Args:
+            in_features: size of the raw feature vector associated with each node (default: 6 for [x, y, z, is_sat, plane_idx, sat_idx]).
+            hidden_dim: size of primary satellite state (default: 256).
+            num_layers: number of GCN layers and hops to look ahead (default: 6).
+            num_ports: number of output ports (default: 8).
         """
         super().__init__()
-        self.in_proj = nn.Linear(in_features, hidden_dim)
-        self.convs = nn.ModuleList([
-            GCNConv(hidden_dim, hidden_dim)
+        self.in_proj = nn.Linear(in_features, hidden_dim)           # Layer 1 - Stage 1 (maps the 6 raw features to a hidden dimension of 256)
+        self.convs = nn.ModuleList([                                # Stage 2 (each satellite inspects neighbor nodes up to 6 hops away)
+            GCNConv(hidden_dim, hidden_dim)                         # Layers 2 to 7
             for _ in range(num_layers)
         ])
         self.norms = nn.ModuleList([
-            nn.LayerNorm(hidden_dim) for _ in range(num_layers)
+            nn.LayerNorm(hidden_dim) for _ in range(num_layers)     # Normalizes the features after each GCN layer
         ])
-        self.classifier = nn.Sequential(
-            nn.Linear(hidden_dim * 2 + 5, hidden_dim),
+        self.classifier = nn.Sequential(                            # Stage 3 (produces forwarding table entries)
+            nn.Linear(hidden_dim * 2 + 5, hidden_dim),              # Layer 8
             nn.ReLU(),
             nn.Dropout(p=0.1),
-            nn.Linear(hidden_dim, num_ports)
+            nn.Linear(hidden_dim, num_ports)                        # Layer 9
         )
+
+        # Stage 1: Node Projection (1 Linear Layer)
+        #   [N, 6]  ──►  Linear(6 → 256)  ──►  [N, 256]
+        #                       │
+        # Stage 2: Graph Backbone (num_layers = 6 GCN Layers)
+        #   [N, 256] ──► [GCNConv(256→256) + Residual + LayerNorm] x 6 ──► [N, 256]
+        #                       │
+        # Stage 3: Decision Classifier (2 Linear Layers)
+        #   Pair Rep: [h_src (256) || h_dst (256) || rel_features (5)] = 517 dims
+        #   517  ──►  Linear(517 → 256) + ReLU + Dropout  ──►  Linear(256 → 8)  ──►  8 Port Logits
 
     def forward(self, x: torch.Tensor, edge_index: torch.Tensor, src_idx: torch.Tensor, dst_idx: torch.Tensor) -> torch.Tensor:
         # Compute normalized 3D edge distances for GCN edge weighting

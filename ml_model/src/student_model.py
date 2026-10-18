@@ -10,14 +10,18 @@ class MLPRouter(nn.Module):
         Args:
             in_features: Number of per-hop features:
                          [8 interface states || 1 ingress || 6 curr || 6 dst || 3 rel_vec || 1 rel_dist || 8 port cosines || 8 distance progress || 1 rel plane] = 42.
-            hidden_dim: Size of primary hidden dimension (128).
+            hidden_dim: Size of primary satellite state (128).
             num_ports: Number of routing ports (classes 0..7). Default: 8.
         """
         super().__init__()
-        self.fc1 = nn.Linear(in_features, hidden_dim)
-        self.fc2 = nn.Linear(hidden_dim, hidden_dim // 2)
-        self.fc3 = nn.Linear(hidden_dim // 2, num_ports)
+        self.fc1 = nn.Linear(in_features, hidden_dim)       # Layer 1
+        self.fc2 = nn.Linear(hidden_dim, hidden_dim // 2)   # Layer 2
+        self.fc3 = nn.Linear(hidden_dim // 2, num_ports)    # Layer 3
         self.dropout = nn.Dropout(p=0.05)
+
+        # Layer 1 (fc1):  Linear(42 → 256)       ── Uses hidden_dim = 256
+        # Layer 2 (fc2):  Linear(256 → 128)      ── hidden_dim // 2
+        # Layer 3 (fc3):  Linear(128 → 8)        ── num_ports = 8
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """
