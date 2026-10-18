@@ -514,36 +514,34 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
                     if is_physically_reachable:
                         reachable_successful_routes += 1
                     full_path = visited + [dst]
+                    sim_dist_m = sum(full_topo_graph[u][v]['weight'] for u, v in zip(full_path[:-1], full_path[1:]))
 
-                    if eval_path_match:
-                        sim_dist_m = sum(full_topo_graph[u][v]['weight'] for u, v in zip(full_path[:-1], full_path[1:]))
+                    # Global Dijkstra (Oracle - full failure knowledge)
+                    try:
+                        opt_p = nx.dijkstra_path(nx_graph, src, dst, weight='weight')
+                        if eval_path_match and full_path == opt_p:
+                            exact_path_matches += 1
+                        opt_dist_m = sum(nx_graph[u][v]['weight'] for u, v in zip(opt_p[:-1], opt_p[1:]))
+                        if opt_dist_m > 0:
+                            path_stretches.append(sim_dist_m / opt_dist_m)
+                    except Exception:
+                        pass
 
-                        # Global Dijkstra (Oracle - full failure knowledge)
+                    # Local Dijkstra (Reactive - online failure discovery)
+                    if solver is not None:
                         try:
-                            opt_p = nx.dijkstra_path(nx_graph, src, dst, weight='weight')
-                            if full_path == opt_p:
-                                exact_path_matches += 1
-                            opt_dist_m = sum(nx_graph[u][v]['weight'] for u, v in zip(opt_p[:-1], opt_p[1:]))
-                            if opt_dist_m > 0:
-                                path_stretches.append(sim_dist_m / opt_dist_m)
+                            reactive_p = solver.solve_reactive_dijkstra_path(
+                                full_topo_graph, failed_set_snap, src, dst,
+                                max_ttl=max_hops, allow_gs_relays=False, gs_nodes=set(gs_nodes)
+                            )
+                            if reactive_p and reactive_p[-1] == dst:
+                                if eval_path_match and full_path == reactive_p:
+                                    reactive_exact_path_matches += 1
+                                react_dist_m = sum(full_topo_graph[u][v]['weight'] for u, v in zip(reactive_p[:-1], reactive_p[1:]))
+                                if react_dist_m > 0:
+                                    reactive_path_stretches.append(sim_dist_m / react_dist_m)
                         except Exception:
                             pass
-
-                        # Local Dijkstra (Reactive - online failure discovery)
-                        if solver is not None:
-                            try:
-                                reactive_p = solver.solve_reactive_dijkstra_path(
-                                    full_topo_graph, failed_set_snap, src, dst,
-                                    max_ttl=max_hops, allow_gs_relays=False, gs_nodes=set(gs_nodes)
-                                )
-                                if reactive_p and reactive_p[-1] == dst:
-                                    if full_path == reactive_p:
-                                        reactive_exact_path_matches += 1
-                                    react_dist_m = sum(full_topo_graph[u][v]['weight'] for u, v in zip(reactive_p[:-1], reactive_p[1:]))
-                                    if react_dist_m > 0:
-                                        reactive_path_stretches.append(sim_dist_m / react_dist_m)
-                            except Exception:
-                                pass
                 elif route_outcome == 'drop':
                     dropped_routes += 1
                 elif route_outcome == 'loop':
@@ -579,21 +577,19 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
         print(f"  Excluded Table-Only Routes:     {total_simulated_routes - routes_with_model} / {total_simulated_routes}")
     print(f"  Total Simulated Routes:         {total_simulated_routes}")
     print(f"  Routes Using Model Decisions:   {routes_with_model} / {total_simulated_routes} ({pct_model_routes:.2f}%)")
-    print(f"  Total Model Invocations:        {total_model_hops} ({avg_model_hops_when_used:.2f} hops/route when used)")
+    print(f"  Total Model Invocations:        {total_model_hops} ({avg_model_hops_when_used:.2f} h/route)")
     print(f"  Total Evaluated Routes:         {total_routes}")
     print(f"  Physically Reachable Routes:    {reachable_routes} / {max(1, total_routes)} ({(reachable_routes/max(1,total_routes))*100.0:.2f}%)")
     print(f"  Reachable Path Delivery Rate:   {reachable_successful_routes} / {max(1, reachable_routes)} ({reachable_deliv_acc:.2f}%)")
     print(f"  Overall Delivery Rate:          {successful_routes} / {max(1, total_routes)} ({route_success_acc:.2f}%)")
+    print(f"  Global Dijkstra (Oracle) Stretch: {avg_stretch:.3f}x")
+    print(f"  Local Dijkstra (Reactive) Stretch: {reactive_avg_stretch:.3f}x")
     if eval_path_match:
         print(f"  Global Dijkstra (Oracle) Match: {exact_path_matches} / {max(1, reachable_routes)} ({exact_match_acc:.2f}%)")
-        print(f"  Global Dijkstra (Oracle) Stretch: {avg_stretch:.3f}x")
         print(f"  Local Dijkstra (Reactive) Match: {reactive_exact_path_matches} / {max(1, reachable_routes)} ({reactive_match_acc:.2f}%)")
-        print(f"  Local Dijkstra (Reactive) Stretch: {reactive_avg_stretch:.3f}x")
     else:
         print("  Global Dijkstra (Oracle) Match: N/A (disabled, pass --eval-path-match to enable)")
-        print("  Global Dijkstra (Oracle) Stretch: N/A (disabled, pass --eval-path-match to enable)")
         print("  Local Dijkstra (Reactive) Match: N/A (disabled, pass --eval-path-match to enable)")
-        print("  Local Dijkstra (Reactive) Stretch: N/A (disabled, pass --eval-path-match to enable)")
     if detect_loops:
         print(f"  Routing Loop Rate:              {loop_routes} ({loop_routes/max(1,total_routes)*100:.2f}%)")
     print(f"  Physical Drop Rate:             {dropped_routes} ({dropped_routes/max(1,total_routes)*100:.2f}%)")
@@ -609,12 +605,12 @@ if __name__ == "__main__":
     parser.add_argument("--routing-mode", "--mode", type=str, default="loose_pif", choices=["loose_pif", "strict_pif", "full_ipa"], help="Routing mode: 'loose_pif' (table-first, return to table after failure), 'strict_pif' (table-first, stick to model after failure), 'full_ipa' (always use model).")
     parser.add_argument("--target-destination", "--target-dst", type=str, default=None, help="Target a specific destination node ID (e.g. 'Sydney', 'Tokyo'). If set or auto-detected, end-to-end evaluation will target this destination.")
     parser.add_argument("--seed", type=int, default=None, help="Optional random seed for validation dataset split (default: None for random unseeded split).")
-    parser.add_argument("--normalize-scale", action="store_true", help="Use scale-invariant normalized features (default: False, uses legacy scale).")
+    parser.add_argument("--normalize-scale", action="store_true", help="Use scale-invariant normalized features to evaluate constellations of different sizes (default: False, uses legacy scale).")
     parser.add_argument("--only-model-routes", "--eval-model-only", action="store_true", help="Only evaluate routes where the model decision was used at least once (excludes pure table routes).")
-    parser.add_argument("--eval-path-match", "--eval-path-matches", "--path-match", action="store_true", default=False, help="Evaluate exact path match and stretch against Oracle & Reactive Dijkstra baselines (default: False / disabled).")
-    parser.add_argument("--detect-loops", action=argparse.BooleanOptionalAction, default=True, help="Enable or disable loop detection (default: True). If disabled, loops are not checked/terminated and loop metrics are omitted.")
-    parser.add_argument("--no-loop-detection", dest="detect_loops", action="store_false", help="Disable loop detection.")
+    parser.add_argument("--eval-path-match", "--eval-path-matches", "--path-match", action="store_true", default=False, help="Evaluate exact path match against Oracle & Reactive Dijkstra baselines (default: False / disabled). Path stretch is always computed.")
+    parser.add_argument("--no-loop-detection", action="store_true", default=False, help="Disable loop detection.")
     args = parser.parse_args()
+    args.detect_loops = not args.no_loop_detection
 
     import torch
     from torch.utils.data import DataLoader

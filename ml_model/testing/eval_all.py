@@ -10,12 +10,12 @@ def main():
     parser.add_argument("--routing-mode", "--mode", type=str, default="loose_pif", choices=["loose_pif", "strict_pif", "full_ipa"], help="Routing mode: 'loose_pif' (table-first, return to table after failure), 'strict_pif' (table-first, stick to model after failure), 'full_ipa' (always use model).")
     parser.add_argument("--target-destination", "--target-dst", type=str, default=None, help="Target a specific destination node ID (e.g. 'Sydney', 'Tokyo'). If set or auto-detected, end-to-end evaluation will target this destination.")
     parser.add_argument("--seed", type=int, default=None, help="Optional random seed for validation dataset split (default: None for random unseeded split).")
-    parser.add_argument("--normalize-scale", action="store_true", help="Use scale-invariant normalized features (default: False, uses legacy scale).")
+    parser.add_argument("--normalize-scale", action="store_true", help="Use scale-invariant normalized features to evaluate constellations of different sizes (default: False, uses legacy scale).")
     parser.add_argument("--only-model-routes", "--eval-model-only", action="store_true", help="Only evaluate routes where the model decision was used at least once (excludes pure table routes).")
-    parser.add_argument("--eval-path-match", "--eval-path-matches", "--path-match", action="store_true", default=False, help="Evaluate exact path match and stretch against Oracle & Reactive Dijkstra baselines (default: False / disabled).")
-    parser.add_argument("--detect-loops", action=argparse.BooleanOptionalAction, default=True, help="Enable or disable loop detection (default: True). If disabled, loops are not checked/terminated and loop metrics are omitted.")
-    parser.add_argument("--no-loop-detection", dest="detect_loops", action="store_false", help="Disable loop detection.")
+    parser.add_argument("--eval-path-match", "--eval-path-matches", "--path-match", action="store_true", default=False, help="Evaluate exact path match against Oracle & Reactive Dijkstra baselines (default: False / disabled). Path stretch is always computed.")
+    parser.add_argument("--no-loop-detection", action="store_true", default=False, help="Disable loop detection.")
     args = parser.parse_args()
+    args.detect_loops = not args.no_loop_detection
 
     import torch
     import io
@@ -50,37 +50,30 @@ def main():
     _, val_dataset = torch.utils.data.random_split(full_dataset, [train_size, val_size], generator=generator)
     loader = DataLoader(val_dataset, batch_size=1, shuffle=False, collate_fn=collate_snapshots)
 
-    if args.only_model_routes:
-        print("\n>>> FILTER ACTIVE: Evaluating ONLY routes where model decision was used (table-only routes excluded) <<<", flush=True)
-
     cols = [
-        ('Model Checkpoint', 38),
-        ('Per-Hop Acc', 18),
-        ('Inf Time', 9),
-        ('Model Routes', 20),
-        ('Model Invocs', 18),
-        ('Reachable Deliv', 18),
+        ('Model Checkpoint', 50),
+        ('Per-Hop Acc', 28),
+        ('Inf Time', 10),
+        ('Model Invocs', 20),
+        ('Reachable Deliv', 20),
+        ('Oracle Str', 10),
+        ('React Str', 10),
     ]
     if args.eval_path_match:
         cols.extend([
-            ('Oracle Match', 16),
-            ('Oracle Str', 10),
-            ('React Match', 16),
-            ('React Str', 10),
+            ('Oracle Match', 12),
+            ('React Match', 12),
         ])
     if args.detect_loops:
-        cols.append(('Loop Rate', 10))
+        cols.append(('Loop Rate', 12))
     cols.extend([
-        ('Phys Drop', 10),
-        ('TTL Exceed', 10),
+        ('Phys Drop', 12),
+        ('TTL Exceed', 12),
     ])
 
     header_line = " | ".join(f"{name:<{w}}" for name, w in cols)
     border_line = "=" * len(header_line)
-
-    print("\n" + border_line, flush=True)
-    print(header_line, flush=True)
-    print(border_line, flush=True)
+    header_printed = False
 
     for ckpt_path in args.models:
         if not os.path.exists(ckpt_path):
@@ -172,31 +165,43 @@ def main():
             drop = extract_metric(out, 'Explicit Model DROP Rate:')
         ttl = extract_metric(out, 'TTL Exceeded Rate:')
 
+        if not header_printed:
+            if args.only_model_routes:
+                print(f"\nRoutes Using Model Decisions: {model_routes} (Table-only routes excluded)")
+                print(">>> FILTER ACTIVE: Evaluating ONLY routes where model decision was used <<<", flush=True)
+            else:
+                print(f"\nRoutes Using Model Decisions: {model_routes} (All simulated routes evaluated)", flush=True)
+
+            print("\n" + border_line, flush=True)
+            print(header_line, flush=True)
+            print(border_line, flush=True)
+            header_printed = True
+
         model_name = os.path.basename(ckpt_path)
         row_vals = [
-            (model_name, 38),
-            (acc, 18),
-            (inf_time, 9),
-            (model_routes, 20),
-            (model_invocs, 18),
-            (reach_deliv, 18),
+            (model_name, 50),
+            (acc, 28),
+            (inf_time, 10),
+            (model_invocs, 20),
+            (reach_deliv, 20),
+            (oracle_stretch, 10),
+            (react_stretch, 10),
         ]
         if args.eval_path_match:
             row_vals.extend([
-                (oracle_match, 16),
-                (oracle_stretch, 10),
-                (react_match, 16),
-                (react_stretch, 10),
+                (oracle_match, 12),
+                (react_match, 12),
             ])
         if args.detect_loops:
-            row_vals.append((loop, 10))
+            row_vals.append((loop, 12))
         row_vals.extend([
-            (drop, 10),
-            (ttl, 10),
+            (drop, 12),
+            (ttl, 12),
         ])
         print(" | ".join(f"{val:<{w}}" for val, w in row_vals), flush=True)
 
-    print(border_line + "\n", flush=True)
+    if header_printed:
+        print(border_line + "\n", flush=True)
 
 if __name__ == "__main__":
     main()

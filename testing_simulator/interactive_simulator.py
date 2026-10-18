@@ -1591,9 +1591,9 @@ if __name__ == "__main__":
     parser.add_argument("--multi-snap", "--all-snaps", action="store_true", help="Evaluate route and export multi-snapshot slider in HTML visualization across dataset snapshots.")
     parser.add_argument("--num-snaps", type=int, default=None, help="Number of snapshots to simulate for multi-snapshot slider (default: all available snapshots).")
     parser.add_argument("--run-idx", "--run", type=int, default=0, help="Run index to load from multi-run dataset directory (default: 0).")
-    parser.add_argument("--detect-loops", action=argparse.BooleanOptionalAction, default=True, help="Enable or disable loop detection (default: True). If disabled, loops are not terminated early.")
-    parser.add_argument("--no-loop-detection", dest="detect_loops", action="store_false", help="Disable loop detection.")
+    parser.add_argument("--no-loop-detection", action="store_true", default=False, help="Disable loop detection.")
     args = parser.parse_args()
+    args.detect_loops = not args.no_loop_detection
 
     import numpy as np
     import torch

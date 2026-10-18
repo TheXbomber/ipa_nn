@@ -312,12 +312,21 @@ class SatelliteDataset(Dataset):
             elif os.path.exists(topo_path_or_dir):
                 dir_name = os.path.dirname(topo_path_or_dir)
                 base_name = os.path.basename(topo_path_or_dir)
-                r_base_name = base_name.replace("topology", "routing")
-                r_file = os.path.join(dir_name, r_base_name)
-                if os.path.exists(r_file):
-                    self._load_file_pair(topo_path_or_dir, r_file)
+                if "routing" in base_name:
+                    t_base_name = base_name.replace("routing", "topology")
+                    t_file = os.path.join(dir_name, t_base_name)
+                    r_file = topo_path_or_dir
                 else:
+                    t_file = topo_path_or_dir
+                    r_base_name = base_name.replace("topology", "routing")
+                    r_file = os.path.join(dir_name, r_base_name)
+
+                if not os.path.exists(t_file):
+                    raise FileNotFoundError(f"Paired topology file '{t_file}' not found for '{topo_path_or_dir}'")
+                if not os.path.exists(r_file):
                     raise FileNotFoundError(f"Paired routing file '{r_file}' not found for '{topo_path_or_dir}'")
+
+                self._load_file_pair(t_file, r_file)
             else:
                 raise FileNotFoundError(f"Directory or file path '{topo_path_or_dir}' does not exist.")
 
