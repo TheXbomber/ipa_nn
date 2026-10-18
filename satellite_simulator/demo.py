@@ -123,7 +123,7 @@ def main(
     gs_1=None, gs_2=None, stations_file=None,
     duration=1800.0, step=60.0,
     min_elevation=25.0, inter_plane_strategy='closest', gsl_strategy='all_visible',
-    export_dataset=True, visualization=True, load_dataset=None, run_idx=0
+    export_dataset=True, visualization="satellite_network_simulation.html", load_dataset=None, run_idx=0
 ):
     import pandas as pd
     from src import (
@@ -211,7 +211,12 @@ def main(
 
     # Generate a 3D HTML visualization
     if visualization:
-        viz_path = "satellite_network_simulation.html"
+        if isinstance(visualization, str) and visualization.lower() not in ("true", "1", "yes"):
+            viz_path = visualization
+        else:
+            viz_path = "satellite_network_simulation.html"
+        if not viz_path.endswith('.html'):
+            viz_path = f"{viz_path}.html"
         if gs_1 and gs_2:
             highlight_pair = (gs_1, gs_2)
             print(f"\nGenerating 3D interactive visualization with timestep slider for {highlight_pair[0]} <-> {highlight_pair[1]}...")
@@ -247,15 +252,17 @@ if __name__ == "__main__":
     parser.add_argument("-d", "--duration", type=float, default=1800.0, help="Simulation duration in seconds (default: 1800.0s / 30 mins)")
     parser.add_argument("-s", "--step", "--timestep", dest="step", type=float, default=60.0, help="Simulation time step in seconds (default: 60.0s)")
     parser.add_argument("--min-elevation", type=float, default=25.0, help="Minimum GSL elevation threshold in degrees (default: 25.0)")
-    parser.add_argument("--inter-plane-strategy", type=str, default="closest", choices=["grid", "closest", "none"], help="Strategy for inter-plane ISLs (default: 'closest')")
+    parser.add_argument("--inter-plane-strategy", type=str, default="closest", choices=["grid", "closest", "closest_adj_plane", "furthest", "plane_agnostic", "knn", "none"], help="Strategy for inter-plane ISLs: 'closest', 'closest_adj_plane', 'furthest', 'grid', 'none' (default: 'closest')")
     parser.add_argument("--gsl-strategy", type=str, default="closest_k", choices=["closest", "closest_k", "all_visible"], help="Strategy for GSL connections (default: 'closest_k')")
     parser.add_argument("--max-gsl-links", type=int, default=8, help="Maximum GSL links per Ground Station for closest_k strategy (default: 8)")
     parser.add_argument("--export-dataset", action=argparse.BooleanOptionalAction, default=True, help="Export topology and routing dataset JSONL files (default: True). Use --no-export-dataset to skip.")
-    parser.add_argument("--visualization", "--viz", dest="visualization", action=argparse.BooleanOptionalAction, default=True, help="Generate interactive 3D HTML visualization (default: True). Use --no-visualization to skip.")
+    parser.add_argument("--visualization", "--viz", dest="visualization", nargs="?", const="satellite_network_simulation.html", default="satellite_network_simulation.html", help="Generate interactive 3D HTML visualization with optional file name (e.g. --visualization [file-name] or --viz [file-name], default: 'satellite_network_simulation.html').")
+    parser.add_argument("--no-visualization", "--no-viz", dest="visualization", action="store_false", help="Skip 3D HTML visualization generation.")
     parser.add_argument("--load-dataset", "--load-dir", dest="load_dataset", type=str, default=None, help="Path to an existing dataset directory or topology_dataset.jsonl file to load instead of generating a new simulation.")
     parser.add_argument("--run-idx", "--run", type=int, default=0, help="Run index to load from multi-run dataset directory (default: 0).")
     
     args = parser.parse_args()
+
     main(
         T=args.satellites,
         P=args.planes,

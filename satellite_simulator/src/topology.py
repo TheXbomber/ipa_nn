@@ -1,3 +1,4 @@
+from collections import defaultdict
 import numpy as np
 import networkx as nx
 from src.constellation import EARTH_RADIUS, WalkerDeltaConstellation
@@ -44,10 +45,11 @@ class NetworkTopology:
     def __init__(self, constellation: WalkerDeltaConstellation, ground_stations: list[GroundStation] = None,
                  max_isl_distance: float = 4500000.0,  # 4500 km
                  min_elevation_deg: float = 25.0,
-                 inter_plane_strategy: str = 'closest',   # 'grid', 'closest', or 'none'
+                 inter_plane_strategy: str = 'closest',   # 'grid', 'closest_adj_plane', 'closest', 'furthest', or 'none'
                  gsl_strategy: str = 'closest_k',         # 'closest', 'closest_k', or 'all_visible'
                  max_gsl_links: int = 8,                 # Max GSL links per GS for closest_k strategy
                  max_node_degree: int = 8,               # Hard cap on total links for ANY node (Sat or GS)
+                 max_inter_isl: int = 2,                 # Maximum inter-plane ISL links per satellite (default: 2)
                  atmosphere_margin_m: float = 80000.0): # 80 km atmospheric margin
         """
         Args:
@@ -55,10 +57,11 @@ class NetworkTopology:
             ground_stations: List of GroundStation instances.
             max_isl_distance: Maximum distance for an Inter-Satellite Link (meters).
             min_elevation_deg: Minimum elevation angle for Ground-to-Satellite Links (degrees).
-            inter_plane_strategy: Strategy for inter-plane ISLs ('grid', 'closest', 'none').
+            inter_plane_strategy: Strategy for inter-plane ISLs ('closest_adj_plane', 'closest', 'furthest', 'grid', 'none').
             gsl_strategy: Strategy for GSL connections ('closest', 'closest_k', 'all_visible').
             max_gsl_links: Maximum GSL links per Ground Station when strategy is 'closest_k'. Default is 8.
             max_node_degree: Maximum total degree cap for any node (satellite or ground station). Default is 8.
+            max_inter_isl: Maximum inter-plane ISL links allowed per satellite. Default is 2.
             atmosphere_margin_m: Atmospheric safety margin for Earth blockage (meters).
         """
         self.constellation = constellation
@@ -69,6 +72,7 @@ class NetworkTopology:
         self.gsl_strategy = gsl_strategy
         self.max_gsl_links = max_gsl_links
         self.max_node_degree = max_node_degree
+        self.max_inter_isl = max_inter_isl
         self.atmosphere_margin_m = atmosphere_margin_m
         
         self.earth_blockage_radius = EARTH_RADIUS + atmosphere_margin_m
@@ -126,6 +130,8 @@ class NetworkTopology:
                     
         # Establish Inter-plane ISLs
         if P > 1 and self.inter_plane_strategy != 'none':
+            inter_isl_degree = defaultdict(int)
+
             if self.inter_plane_strategy == 'grid':
                 # Grid topology: satellite s in plane p connects to satellite s in plane p+1
                 for p in range(P):
@@ -139,15 +145,20 @@ class NetworkTopology:
                         dist = np.linalg.norm(pos2 - pos1)
                         
                         if dist <= self.max_isl_distance and line_of_sight_exists(pos1, pos2, self.earth_blockage_radius):
-                            if G.degree(sat1_id) < self.max_node_degree and G.degree(sat2_id) < self.max_node_degree:
-                                G.add_edge(sat1_id, sat2_id, type='inter_isl', weight=dist, distance=dist)
+                            if inter_isl_degree[sat1_id] < self.max_inter_isl and inter_isl_degree[sat2_id] < self.max_inter_isl:
+                                if G.degree(sat1_id) < self.max_node_degree and G.degree(sat2_id) < self.max_node_degree:
+                                    G.add_edge(sat1_id, sat2_id, type='inter_isl', weight=dist, distance=dist)
+                                    inter_isl_degree[sat1_id] += 1
+                                    inter_isl_degree[sat2_id] += 1
                             
-            elif self.inter_plane_strategy == 'closest':
-                # Connect each satellite in plane p to the closest satellite in plane p+1
+            elif self.inter_plane_strategy in ['closest_adj_plane', 'closest_adjacent']:
+                # Connect each satellite in plane p to the closest satellite in adjacent plane p+1
                 for p in range(P):
                     p_next = (p + 1) % P
                     for s in range(S):
                         sat1_id = f"sat_{p}_{s}"
+                        if inter_isl_degree[sat1_id] >= self.max_inter_isl or G.degree(sat1_id) >= self.max_node_degree:
+                            continue
                         pos1 = sat_positions[sat1_id]
                         
                         best_sat2_id = None
@@ -155,6 +166,10 @@ class NetworkTopology:
                         
                         for s_other in range(S):
                             sat2_id = f"sat_{p_next}_{s_other}"
+                            if inter_isl_degree[sat2_id] >= self.max_inter_isl or G.degree(sat2_id) >= self.max_node_degree:
+                                continue
+                            if G.has_edge(sat1_id, sat2_id):
+                                continue
                             pos2 = sat_positions[sat2_id]
                             dist = np.linalg.norm(pos2 - pos1)
                             
@@ -164,8 +179,60 @@ class NetworkTopology:
                                     best_sat2_id = sat2_id
                                     
                         if best_sat2_id is not None:
-                            if G.degree(sat1_id) < self.max_node_degree and G.degree(best_sat2_id) < self.max_node_degree:
-                                G.add_edge(sat1_id, best_sat2_id, type='inter_isl', weight=min_dist, distance=min_dist)
+                            G.add_edge(sat1_id, best_sat2_id, type='inter_isl', weight=min_dist, distance=min_dist)
+                            inter_isl_degree[sat1_id] += 1
+                            inter_isl_degree[best_sat2_id] += 1
+
+            elif self.inter_plane_strategy in ['closest', 'furthest', 'plane_agnostic', 'knn']:
+                # 'closest' / 'furthest': connects each satellite to up to max_inter_isl
+                # line-of-sight satellites across ANY other plane (p_other != p).
+                is_furthest = (self.inter_plane_strategy == 'furthest')
+                sat_ids = [sat.sat_id for sat in self.constellation.satellites]
+                sat_pos_arr = np.array([sat_positions[s_id] for s_id in sat_ids])
+                sat_plane_arr = np.array([int(s_id.split('_')[1]) for s_id in sat_ids])
+
+                # Multi-pass matching: each satellite seeks up to max_inter_isl links without exceeding the cap
+                for _pass in range(self.max_inter_isl):
+                    for i, sat1_id in enumerate(sat_ids):
+                        if inter_isl_degree[sat1_id] >= self.max_inter_isl or G.degree(sat1_id) >= self.max_node_degree:
+                            continue
+                        p1 = sat_plane_arr[i]
+                        pos1 = sat_pos_arr[i]
+
+                        # Candidates: all satellites in any other plane (p_other != p1)
+                        cand_mask = (sat_plane_arr != p1)
+                        cand_indices = np.where(cand_mask)[0]
+                        cand_positions = sat_pos_arr[cand_indices]
+
+                        dists = np.linalg.norm(cand_positions - pos1, axis=1)
+                        valid_mask = dists <= self.max_isl_distance
+                        if not np.any(valid_mask):
+                            continue
+
+                        valid_dists = dists[valid_mask]
+                        valid_cand_indices = cand_indices[valid_mask]
+                        sort_order = np.argsort(-valid_dists) if is_furthest else np.argsort(valid_dists)
+
+                        for sort_idx in sort_order:
+                            if inter_isl_degree[sat1_id] >= self.max_inter_isl:
+                                break
+                            cand_idx = valid_cand_indices[sort_idx]
+                            sat2_id = sat_ids[cand_idx]
+                            dist = float(valid_dists[sort_idx])
+
+                            if G.has_edge(sat1_id, sat2_id):
+                                continue
+                            if inter_isl_degree[sat2_id] >= self.max_inter_isl:
+                                continue
+                            if G.degree(sat1_id) >= self.max_node_degree or G.degree(sat2_id) >= self.max_node_degree:
+                                continue
+
+                            pos2 = sat_pos_arr[cand_idx]
+                            if line_of_sight_exists(pos1, pos2, self.earth_blockage_radius):
+                                G.add_edge(sat1_id, sat2_id, type='inter_isl', weight=dist, distance=dist)
+                                inter_isl_degree[sat1_id] += 1
+                                inter_isl_degree[sat2_id] += 1
+                                break
 
         # Establish Ground-to-Satellite Links (GSLs)
         sat_ids = [sat.sat_id for sat in self.constellation.satellites]

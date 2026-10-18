@@ -15,7 +15,8 @@ class SatelliteRoutingSimulator:
     def __init__(self, constellation: WalkerDeltaConstellation, ground_stations: list[GroundStation],
                  max_isl_distance: float = 4500000.0, min_elevation_deg: float = 25.0,
                  inter_plane_strategy: str = 'closest', gsl_strategy: str = 'closest_k',
-                 max_gsl_links: int = 8, atmosphere_margin_m: float = 80000.0):
+                 max_gsl_links: int = 8, max_node_degree: int = 8, max_inter_isl: int = 2,
+                 atmosphere_margin_m: float = 80000.0):
         
         self.constellation = constellation
         self.ground_stations = ground_stations
@@ -28,6 +29,8 @@ class SatelliteRoutingSimulator:
             inter_plane_strategy=inter_plane_strategy,
             gsl_strategy=gsl_strategy,
             max_gsl_links=max_gsl_links,
+            max_node_degree=max_node_degree,
+            max_inter_isl=max_inter_isl,
             atmosphere_margin_m=atmosphere_margin_m
         )
         
