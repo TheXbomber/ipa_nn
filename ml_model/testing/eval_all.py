@@ -14,6 +14,9 @@ def main():
     parser.add_argument("--only-model-routes", "--eval-model-only", action="store_true", help="Only evaluate routes where the model decision was used at least once (excludes pure table routes).")
     parser.add_argument("--eval-path-match", "--eval-path-matches", "--path-match", action="store_true", default=False, help="Evaluate exact path match against Oracle & Reactive Dijkstra baselines (default: False / disabled). Path stretch is always computed.")
     parser.add_argument("--no-loop-detection", action="store_true", default=False, help="Disable loop detection.")
+    parser.add_argument("--max-routes", type=int, default=None, help="Maximum routes per snapshot to simulate (default: None for all routes, or set a positive integer like 100).")
+    parser.add_argument("--num-snaps", type=int, default=None, help="Maximum number of snapshots to evaluate (default: None for all snapshots).")
+    parser.add_argument("--no-cache", action="store_true", default=False, help="Disable reading/writing fast disk cache (pyg_cache.pt) and re-parse raw JSONL files.")
     args = parser.parse_args()
     args.detect_loops = not args.no_loop_detection
 
@@ -43,11 +46,13 @@ def main():
 
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
     print(f"Loading dataset from '{args.dir}' on device {device}...", flush=True)
-    full_dataset = SatelliteDataset(topo_path_or_dir=args.dir, verbose=True, normalize_scale=args.normalize_scale)
+    full_dataset = SatelliteDataset(topo_path_or_dir=args.dir, verbose=True, normalize_scale=args.normalize_scale, use_cache=not args.no_cache)
     train_size = int(0.8 * len(full_dataset))
     val_size = len(full_dataset) - train_size
     generator = torch.Generator().manual_seed(args.seed) if args.seed is not None else None
     _, val_dataset = torch.utils.data.random_split(full_dataset, [train_size, val_size], generator=generator)
+    if args.num_snaps is not None and args.num_snaps < len(val_dataset):
+        val_dataset = torch.utils.data.Subset(val_dataset, range(args.num_snaps))
     loader = DataLoader(val_dataset, batch_size=1, shuffle=False, collate_fn=collate_snapshots)
 
     cols = [
@@ -123,7 +128,9 @@ def main():
                 target_destination=args.target_destination,
                 only_model_routes=args.only_model_routes,
                 eval_path_match=args.eval_path_match,
-                detect_loops=args.detect_loops
+                detect_loops=args.detect_loops,
+                max_routes_per_snap=args.max_routes,
+                use_cache=not args.no_cache
             )
             out = sys.stdout.getvalue()
         finally:

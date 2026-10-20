@@ -9,20 +9,215 @@ for p in [project_root, ml_model_dir, sat_sim_dir, script_dir]:
     if p not in sys.path:
         sys.path.insert(0, p)
 
-import importlib.util
+_RoutingSolver = None
+_routing_solver_checked = False
 
-RoutingSolver = None
-try:
-    routing_py_path = os.path.join(project_root, "satellite_simulator", "src", "routing.py")
-    if os.path.exists(routing_py_path):
-        _spec = importlib.util.spec_from_file_location("sat_routing_solver", routing_py_path)
-        _mod = importlib.util.module_from_spec(_spec)
-        _spec.loader.exec_module(_mod)
-        RoutingSolver = getattr(_mod, "RoutingSolver", None)
-except Exception:
-    pass
+def get_routing_solver_cls():
+    global _RoutingSolver, _routing_solver_checked
+    if _routing_solver_checked:
+        return _RoutingSolver
+    _routing_solver_checked = True
+    try:
+        import importlib.util
+        routing_py_path = os.path.join(project_root, "satellite_simulator", "src", "routing.py")
+        if os.path.exists(routing_py_path):
+            _spec = importlib.util.spec_from_file_location("sat_routing_solver", routing_py_path)
+            _mod = importlib.util.module_from_spec(_spec)
+            _spec.loader.exec_module(_mod)
+            _RoutingSolver = getattr(_mod, "RoutingSolver", None)
+    except Exception:
+        _RoutingSolver = None
+    return _RoutingSolver
 
-def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, routing_mode="loose_pif", target_destination=None, only_model_routes=False, eval_path_match=False, detect_loops=True):
+def get_snapshot_eval_cache(data, target_dst_idx=None, max_routes_per_snap=None, max_degree=8, use_cache=True):
+    if use_cache and hasattr(data, '_eval_cache'):
+        return data._eval_cache
+
+    import torch
+    import networkx as nx
+
+    num_nodes = data.x.size(0)
+    node_ids = getattr(data, 'node_ids', None)
+    has_node_ids = (node_ids is not None and len(node_ids) == num_nodes)
+    idx_to_id = {i: nid for i, nid in enumerate(node_ids)} if has_node_ids else {}
+
+    active_g = nx.Graph()
+    full_topo_graph = nx.Graph()
+    active_g.add_nodes_from(range(num_nodes))
+    full_topo_graph.add_nodes_from(range(num_nodes))
+    coords_m = data.x[:, :3] * 7e6
+
+    failed_edges_snap = getattr(data, 'failed_edges', [])
+    failed_set_snap = set(frozenset(e) for e in failed_edges_snap)
+
+    for u, v in data.edge_index.t().tolist():
+        pu, pv = coords_m[u], coords_m[v]
+        dist_m = float(torch.norm(pu - pv).item())
+        active_g.add_edge(u, v, weight=dist_m)
+        full_topo_graph.add_edge(u, v, weight=dist_m)
+
+    for item in failed_edges_snap:
+        if isinstance(item, (list, tuple, set, frozenset)) and len(item) == 2:
+            u_idx, v_idx = list(item)
+            if isinstance(u_idx, int) and isinstance(v_idx, int) and 0 <= u_idx < num_nodes and 0 <= v_idx < num_nodes:
+                pu, pv = coords_m[u_idx], coords_m[v_idx]
+                dist_m = float(torch.norm(pu - pv).item())
+                full_topo_graph.add_edge(u_idx, v_idx, weight=dist_m)
+
+    gs_nodes = [i for i in range(num_nodes) if (data.x[i, 3].item() == 0.0) or (has_node_ids and not idx_to_id[i].startswith("sat_"))]
+    if target_dst_idx is not None:
+        all_sources = gs_nodes if gs_nodes else list(range(num_nodes))
+        distinct_pairs = [(src, target_dst_idx) for src in all_sources if src != target_dst_idx]
+    else:
+        distinct_pairs = [(gs1, gs2) for gs1 in gs_nodes for gs2 in gs_nodes if gs1 != gs2]
+
+    if max_routes_per_snap is not None and max_routes_per_snap > 0:
+        distinct_pairs = distinct_pairs[:max_routes_per_snap]
+
+    g_sat_only = full_topo_graph.copy()
+    for n in gs_nodes:
+        if n in g_sat_only:
+            g_sat_only.remove_node(n)
+
+    neighbors_map = {}
+    for source_node in range(num_nodes):
+        if has_node_ids:
+            raw_nbrs = list(full_topo_graph.neighbors(source_node))
+            is_gs = source_node in gs_nodes
+            if is_gs and hasattr(data, "x"):
+                src_pos = data.x[source_node, :3]
+                def gs_d_v(nbr_idx):
+                    return float(torch.norm(data.x[nbr_idx, :3] - src_pos).item())
+                raw_nbrs.sort(key=gs_d_v)
+            else:
+                raw_nbrs.sort(key=lambda nbr: idx_to_id[nbr])
+            neighbors_map[source_node] = raw_nbrs
+        else:
+            neighbors_map[source_node] = sorted(list(full_topo_graph.neighbors(source_node)))
+
+    sat_paths = {}
+    for sat_node in g_sat_only.nodes():
+        try:
+            sat_paths[sat_node] = nx.single_source_dijkstra(g_sat_only, sat_node, weight='weight')
+        except Exception:
+            pass
+
+    distinct_dsts = set(dst for _, dst in distinct_pairs)
+    table_all = {d: {} for d in distinct_dsts}
+
+    for dst in distinct_dsts:
+        if dst in gs_nodes:
+            gs_dst = dst
+            gs_dst_sat_nbrs = [(nbr, full_topo_graph[gs_dst][nbr].get('weight', 1.0)) for nbr in full_topo_graph.neighbors(gs_dst) if nbr in g_sat_only]
+            if not gs_dst_sat_nbrs:
+                continue
+
+            for sat_src in g_sat_only.nodes():
+                if sat_src not in sat_paths:
+                    table_all[gs_dst][sat_src] = max_degree
+                    continue
+
+                if full_topo_graph.has_edge(sat_src, gs_dst):
+                    nbrs = neighbors_map[sat_src]
+                    if gs_dst in nbrs[:max_degree]:
+                        table_all[gs_dst][sat_src] = nbrs.index(gs_dst)
+                        continue
+
+                distances, paths = sat_paths[sat_src]
+                best_d = float('inf')
+                best_p = None
+                for sat_nbr, w in gs_dst_sat_nbrs:
+                    if sat_nbr in distances:
+                        tot = distances[sat_nbr] + w
+                        if tot < best_d:
+                            best_d = tot
+                            best_p = paths[sat_nbr]
+
+                if best_p is not None and len(best_p) > 1:
+                    next_sat = best_p[1]
+                    nbrs = neighbors_map[sat_src]
+                    if next_sat in nbrs[:max_degree]:
+                        table_all[gs_dst][sat_src] = nbrs.index(next_sat)
+                    else:
+                        table_all[gs_dst][sat_src] = max_degree
+                else:
+                    table_all[gs_dst][sat_src] = max_degree
+
+            for gs_src in gs_nodes:
+                if gs_src == gs_dst:
+                    continue
+                gs_src_nbrs = [(nbr, full_topo_graph[gs_src][nbr].get('weight', 1.0)) for nbr in full_topo_graph.neighbors(gs_src) if nbr in g_sat_only]
+                best_d = float('inf')
+                best_uplink_sat = None
+                for u_sat, w_up in gs_src_nbrs:
+                    if u_sat in sat_paths:
+                        distances, _ = sat_paths[u_sat]
+                        for d_sat, w_down in gs_dst_sat_nbrs:
+                            if d_sat in distances:
+                                tot = w_up + distances[d_sat] + w_down
+                                if tot < best_d:
+                                    best_d = tot
+                                    best_uplink_sat = u_sat
+                if best_uplink_sat is not None:
+                    nbrs = neighbors_map[gs_src]
+                    if best_uplink_sat in nbrs[:max_degree]:
+                        table_all[gs_dst][gs_src] = nbrs.index(best_uplink_sat)
+                    else:
+                        table_all[gs_dst][gs_src] = max_degree
+
+        else:
+            sat_dst = dst
+            for sat_src in g_sat_only.nodes():
+                if sat_src == sat_dst:
+                    table_all[sat_dst][sat_src] = max_degree
+                    continue
+                if sat_src in sat_paths:
+                    distances, paths = sat_paths[sat_src]
+                    if sat_dst in paths and len(paths[sat_dst]) > 1:
+                        next_sat = paths[sat_dst][1]
+                        nbrs = neighbors_map[sat_src]
+                        if next_sat in nbrs[:max_degree]:
+                            table_all[sat_dst][sat_src] = nbrs.index(next_sat)
+                        else:
+                            table_all[sat_dst][sat_src] = max_degree
+                    else:
+                        table_all[sat_dst][sat_src] = max_degree
+
+            for gs_src in gs_nodes:
+                gs_src_nbrs = [(nbr, full_topo_graph[gs_src][nbr].get('weight', 1.0)) for nbr in full_topo_graph.neighbors(gs_src) if nbr in g_sat_only]
+                best_d = float('inf')
+                best_uplink_sat = None
+                for u_sat, w_up in gs_src_nbrs:
+                    if u_sat in sat_paths:
+                        distances, _ = sat_paths[u_sat]
+                        if sat_dst in distances:
+                            tot = w_up + distances[sat_dst]
+                            if tot < best_d:
+                                best_d = tot
+                                best_uplink_sat = u_sat
+                if best_uplink_sat is not None:
+                    nbrs = neighbors_map[gs_src]
+                    if best_uplink_sat in nbrs[:max_degree]:
+                        table_all[sat_dst][gs_src] = nbrs.index(best_uplink_sat)
+                    else:
+                        table_all[sat_dst][gs_src] = max_degree
+
+    eval_cache = {
+        'active_g': active_g,
+        'full_topo_graph': full_topo_graph,
+        'table_all': table_all,
+        'neighbors_map': neighbors_map,
+        'distinct_pairs': distinct_pairs,
+        'gs_nodes': gs_nodes,
+        'failed_set_snap': failed_set_snap,
+        'oracle_paths': {},
+        'reactive_paths': {}
+    }
+    if use_cache:
+        data._eval_cache = eval_cache
+    return eval_cache
+
+def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, routing_mode="loose_pif", target_destination=None, only_model_routes=False, eval_path_match=False, detect_loops=True, max_routes_per_snap=None, use_cache=True):
     import torch
     import math
     import time
@@ -43,7 +238,8 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
     """
     model.eval()
     is_gcn = hasattr(model, 'conv1') or hasattr(model, 'convs') or isinstance(model, GCNRouter) or isinstance(model, ResGATRouter)
-    solver = RoutingSolver() if RoutingSolver is not None else None
+    solver_cls = get_routing_solver_cls()
+    solver = solver_cls() if solver_cls is not None else None
     
     total_samples = 0
     correct_hops = 0
@@ -127,183 +323,25 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
                 forward_predictions += (preds[mask] < max_degree).sum().item()
 
             # --- End-to-End IPA Packet Walk Simulation ---
-            # Reconstruct node features map
-
-            # Build NetworkX graphs: full_topo_graph (nominal) vs active_g (with failures removed)
-            active_g = nx.Graph()
-            full_topo_graph = nx.Graph()
-            active_g.add_nodes_from(range(num_nodes))
-            full_topo_graph.add_nodes_from(range(num_nodes))
-            coords_m = data.x[:, :3] * 7e6
-
-            failed_edges_snap = getattr(data, 'failed_edges', [])
-            failed_set_snap = set(frozenset(e) for e in failed_edges_snap)
-
-            for u, v in data.edge_index.t().tolist():
-                pu, pv = coords_m[u], coords_m[v]
-                dist_m = float(torch.norm(pu - pv).item())
-                active_g.add_edge(u, v, weight=dist_m)
-                full_topo_graph.add_edge(u, v, weight=dist_m)
-
-            # Reconstruct nominal edges for failed links into full_topo_graph
-            for item in failed_edges_snap:
-                if isinstance(item, (list, tuple, set, frozenset)) and len(item) == 2:
-                    u_idx, v_idx = list(item)
-                    if isinstance(u_idx, int) and isinstance(v_idx, int) and 0 <= u_idx < num_nodes and 0 <= v_idx < num_nodes:
-                        pu, pv = coords_m[u_idx], coords_m[v_idx]
-                        dist_m = float(torch.norm(pu - pv).item())
-                        full_topo_graph.add_edge(u_idx, v_idx, weight=dist_m)
-
-            # Use active_g for packet movement neighbor lookups
+            eval_cache = get_snapshot_eval_cache(
+                data,
+                target_dst_idx=target_dst_idx,
+                max_routes_per_snap=max_routes_per_snap,
+                max_degree=max_degree,
+                use_cache=use_cache
+            )
+            active_g = eval_cache['active_g']
+            full_topo_graph = eval_cache['full_topo_graph']
+            table_all = eval_cache['table_all']
+            neighbors_map = eval_cache['neighbors_map']
+            distinct_pairs = eval_cache['distinct_pairs']
+            gs_nodes = eval_cache['gs_nodes']
+            failed_set_snap = eval_cache['failed_set_snap']
             nx_graph = active_g
 
-            # Build Dijkstra Match-Action Routing Table from full_topo_graph (nominal table before link failure)
-            table_all = {}
-            # Extract true End-to-End Ground Station (gs_src -> gs_dst) traffic pairs
-            gs_nodes = [i for i in range(num_nodes) if (data.x[i, 3].item() == 0.0) or (has_node_ids and not idx_to_id[i].startswith("sat_"))]
-
-            if target_dst_idx is not None:
-                all_sources = gs_nodes if gs_nodes else list(range(num_nodes))
-                distinct_pairs = [(src, target_dst_idx) for src in all_sources if src != target_dst_idx][:100]
-            else:
-                distinct_pairs = [(gs1, gs2) for gs1 in gs_nodes for gs2 in gs_nodes if gs1 != gs2][:100]
-            # Subgraph excluding all Ground Stations (ISL mesh only)
-            g_sat_only = full_topo_graph.copy()
-            gs_nodes = []
-            for n in list(full_topo_graph.nodes()):
-                is_n_gs = (data.x[n, 3].item() == 0.0) or (has_node_ids and not idx_to_id[n].startswith("sat_"))
-                if is_n_gs:
-                    gs_nodes.append(n)
-                    if n in g_sat_only:
-                        g_sat_only.remove_node(n)
-
-            # Pre-sort neighbors for every source node
-            neighbors_map = {}
-            for source_node in range(num_nodes):
-                if has_node_ids:
-                    raw_nbrs = list(full_topo_graph.neighbors(source_node))
-                    is_gs = source_node in gs_nodes
-                    if is_gs and hasattr(data, "x"):
-                        src_pos = data.x[source_node, :3]
-                        def gs_d_v(nbr_idx):
-                            return float(torch.norm(data.x[nbr_idx, :3] - src_pos).item())
-                        raw_nbrs.sort(key=gs_d_v)
-                    else:
-                        raw_nbrs.sort(key=lambda nbr: idx_to_id[nbr])
-                    neighbors_map[source_node] = raw_nbrs
-                else:
-                    neighbors_map[source_node] = sorted(list(full_topo_graph.neighbors(source_node)))
-
-            # Compute all-pairs ISL shortest paths once on g_sat_only
-            sat_paths = {}
-            for sat_node in g_sat_only.nodes():
-                try:
-                    sat_paths[sat_node] = nx.single_source_dijkstra(g_sat_only, sat_node, weight='weight')
-                except Exception:
-                    pass
-
-            distinct_dsts = set(dst for _, dst in distinct_pairs)
-            table_all = {d: {} for d in distinct_dsts}
-
-            for dst in distinct_dsts:
-                if dst in gs_nodes:
-                    gs_dst = dst
-                    gs_dst_sat_nbrs = [(nbr, full_topo_graph[gs_dst][nbr].get('weight', 1.0)) for nbr in full_topo_graph.neighbors(gs_dst) if nbr in g_sat_only]
-                    if not gs_dst_sat_nbrs:
-                        continue
-
-                    for sat_src in g_sat_only.nodes():
-                        if sat_src not in sat_paths:
-                            table_all[gs_dst][sat_src] = max_degree
-                            continue
-
-                        if full_topo_graph.has_edge(sat_src, gs_dst):
-                            nbrs = neighbors_map[sat_src]
-                            if gs_dst in nbrs[:max_degree]:
-                                table_all[gs_dst][sat_src] = nbrs.index(gs_dst)
-                                continue
-
-                        distances, paths = sat_paths[sat_src]
-                        best_d = float('inf')
-                        best_p = None
-                        for sat_nbr, w in gs_dst_sat_nbrs:
-                            if sat_nbr in distances:
-                                tot = distances[sat_nbr] + w
-                                if tot < best_d:
-                                    best_d = tot
-                                    best_p = paths[sat_nbr]
-
-                        if best_p is not None and len(best_p) > 1:
-                            next_sat = best_p[1]
-                            nbrs = neighbors_map[sat_src]
-                            if next_sat in nbrs[:max_degree]:
-                                table_all[gs_dst][sat_src] = nbrs.index(next_sat)
-                            else:
-                                table_all[gs_dst][sat_src] = max_degree
-                        else:
-                            table_all[gs_dst][sat_src] = max_degree
-
-                    for gs_src in gs_nodes:
-                        if gs_src == gs_dst:
-                            continue
-                        gs_src_nbrs = [(nbr, full_topo_graph[gs_src][nbr].get('weight', 1.0)) for nbr in full_topo_graph.neighbors(gs_src) if nbr in g_sat_only]
-                        best_d = float('inf')
-                        best_uplink_sat = None
-                        for u_sat, w_up in gs_src_nbrs:
-                            if u_sat in sat_paths:
-                                distances, _ = sat_paths[u_sat]
-                                for d_sat, w_down in gs_dst_sat_nbrs:
-                                    if d_sat in distances:
-                                        tot = w_up + distances[d_sat] + w_down
-                                        if tot < best_d:
-                                            best_d = tot
-                                            best_uplink_sat = u_sat
-                        if best_uplink_sat is not None:
-                            nbrs = neighbors_map[gs_src]
-                            if best_uplink_sat in nbrs[:max_degree]:
-                                table_all[gs_dst][gs_src] = nbrs.index(best_uplink_sat)
-                            else:
-                                table_all[gs_dst][gs_src] = max_degree
-
-                else:
-                    # dst is Satellite Node in g_sat_only
-                    sat_dst = dst
-                    for sat_src in g_sat_only.nodes():
-                        if sat_src == sat_dst:
-                            table_all[sat_dst][sat_src] = max_degree
-                            continue
-                        if sat_src in sat_paths:
-                            distances, paths = sat_paths[sat_src]
-                            if sat_dst in paths and len(paths[sat_dst]) > 1:
-                                next_sat = paths[sat_dst][1]
-                                nbrs = neighbors_map[sat_src]
-                                if next_sat in nbrs[:max_degree]:
-                                    table_all[sat_dst][sat_src] = nbrs.index(next_sat)
-                                else:
-                                    table_all[sat_dst][sat_src] = max_degree
-                            else:
-                                table_all[sat_dst][sat_src] = max_degree
-                        else:
-                            table_all[sat_dst][sat_src] = max_degree
-
-                    for gs_src in gs_nodes:
-                        gs_src_nbrs = [(nbr, full_topo_graph[gs_src][nbr].get('weight', 1.0)) for nbr in full_topo_graph.neighbors(gs_src) if nbr in g_sat_only]
-                        best_d = float('inf')
-                        best_uplink_sat = None
-                        for u_sat, w_up in gs_src_nbrs:
-                            if u_sat in sat_paths:
-                                distances, _ = sat_paths[u_sat]
-                                if sat_dst in distances:
-                                    tot = w_up + distances[sat_dst]
-                                    if tot < best_d:
-                                        best_d = tot
-                                        best_uplink_sat = u_sat
-                        if best_uplink_sat is not None:
-                            nbrs = neighbors_map[gs_src]
-                            if best_uplink_sat in nbrs[:max_degree]:
-                                table_all[sat_dst][gs_src] = nbrs.index(best_uplink_sat)
-                            else:
-                                table_all[sat_dst][gs_src] = max_degree
+            gcn_h = None
+            if is_gcn and hasattr(model, 'compute_backbone'):
+                gcn_h = model.compute_backbone(data.x, data.edge_index)
 
             for src, dst in distinct_pairs:
                 total_simulated_routes += 1
@@ -435,7 +473,10 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
                             dst_t = torch.tensor([dst], dtype=torch.long, device=device)
                             if device.type == 'cuda': torch.cuda.synchronize()
                             t0 = time.perf_counter()
-                            logits_raw = model(data.x, data.edge_index, curr_t, dst_t)[0]
+                            if gcn_h is not None:
+                                logits_raw = model.forward_from_embeddings(gcn_h, data.x, curr_t, dst_t)[0]
+                            else:
+                                logits_raw = model(data.x, data.edge_index, curr_t, dst_t)[0]
                             if device.type == 'cuda': torch.cuda.synchronize()
                             t1 = time.perf_counter()
                         else:
@@ -518,10 +559,16 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
 
                     # Global Dijkstra (Oracle - full failure knowledge)
                     try:
-                        opt_p = nx.dijkstra_path(nx_graph, src, dst, weight='weight')
+                        pair_key = (src, dst)
+                        if pair_key in eval_cache['oracle_paths']:
+                            opt_p, opt_dist_m = eval_cache['oracle_paths'][pair_key]
+                        else:
+                            opt_p = nx.dijkstra_path(nx_graph, src, dst, weight='weight')
+                            opt_dist_m = sum(nx_graph[u][v]['weight'] for u, v in zip(opt_p[:-1], opt_p[1:]))
+                            eval_cache['oracle_paths'][pair_key] = (opt_p, opt_dist_m)
+
                         if eval_path_match and full_path == opt_p:
                             exact_path_matches += 1
-                        opt_dist_m = sum(nx_graph[u][v]['weight'] for u, v in zip(opt_p[:-1], opt_p[1:]))
                         if opt_dist_m > 0:
                             path_stretches.append(sim_dist_m / opt_dist_m)
                     except Exception:
@@ -530,14 +577,20 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
                     # Local Dijkstra (Reactive - online failure discovery)
                     if solver is not None:
                         try:
-                            reactive_p = solver.solve_reactive_dijkstra_path(
-                                full_topo_graph, failed_set_snap, src, dst,
-                                max_ttl=max_hops, allow_gs_relays=False, gs_nodes=set(gs_nodes)
-                            )
+                            pair_key = (src, dst)
+                            if pair_key in eval_cache['reactive_paths']:
+                                reactive_p, react_dist_m = eval_cache['reactive_paths'][pair_key]
+                            else:
+                                reactive_p = solver.solve_reactive_dijkstra_path(
+                                    full_topo_graph, failed_set_snap, src, dst,
+                                    max_ttl=max_hops, allow_gs_relays=False, gs_nodes=set(gs_nodes)
+                                )
+                                react_dist_m = sum(full_topo_graph[u][v]['weight'] for u, v in zip(reactive_p[:-1], reactive_p[1:])) if (reactive_p and reactive_p[-1] == dst) else 0.0
+                                eval_cache['reactive_paths'][pair_key] = (reactive_p, react_dist_m)
+
                             if reactive_p and reactive_p[-1] == dst:
                                 if eval_path_match and full_path == reactive_p:
                                     reactive_exact_path_matches += 1
-                                react_dist_m = sum(full_topo_graph[u][v]['weight'] for u, v in zip(reactive_p[:-1], reactive_p[1:]))
                                 if react_dist_m > 0:
                                     reactive_path_stretches.append(sim_dist_m / react_dist_m)
                         except Exception:
@@ -609,6 +662,9 @@ if __name__ == "__main__":
     parser.add_argument("--only-model-routes", "--eval-model-only", action="store_true", help="Only evaluate routes where the model decision was used at least once (excludes pure table routes).")
     parser.add_argument("--eval-path-match", "--eval-path-matches", "--path-match", action="store_true", default=False, help="Evaluate exact path match against Oracle & Reactive Dijkstra baselines (default: False / disabled). Path stretch is always computed.")
     parser.add_argument("--no-loop-detection", action="store_true", default=False, help="Disable loop detection.")
+    parser.add_argument("--max-routes", type=int, default=None, help="Maximum routes per snapshot to simulate (default: None for all routes, or set a positive integer like 100).")
+    parser.add_argument("--num-snaps", type=int, default=None, help="Maximum number of snapshots to evaluate (default: None for all snapshots).")
+    parser.add_argument("--no-cache", action="store_true", default=False, help="Disable reading/writing fast disk cache (pyg_cache.pt) and re-parse raw JSONL files.")
     args = parser.parse_args()
     args.detect_loops = not args.no_loop_detection
 
@@ -643,12 +699,14 @@ if __name__ == "__main__":
 
     data_dir = args.dir
     print(f"Loading test dataset from: {data_dir}")
-    full_dataset = SatelliteDataset(data_dir, normalize_scale=args.normalize_scale)
+    full_dataset = SatelliteDataset(data_dir, normalize_scale=args.normalize_scale, use_cache=not args.no_cache)
 
     train_size = int(0.8 * len(full_dataset))
     val_size = len(full_dataset) - train_size
     generator = torch.Generator().manual_seed(args.seed) if args.seed is not None else None
     _, val_dataset = torch.utils.data.random_split(full_dataset, [train_size, val_size], generator=generator)
+    if args.num_snaps is not None and args.num_snaps < len(val_dataset):
+        val_dataset = torch.utils.data.Subset(val_dataset, range(args.num_snaps))
     val_loader = DataLoader(val_dataset, batch_size=1, shuffle=False, collate_fn=collate_snapshots)
 
     # Auto-detect ResGATRouter, GCNRouter, or Student MLP from checkpoint
@@ -688,4 +746,14 @@ if __name__ == "__main__":
     model.load_state_dict(student_state)
     model.eval()
 
-    verify_dataset_routing(model, val_loader, device, max_hops=args.max_hops, routing_mode=args.routing_mode, target_destination=args.target_destination, only_model_routes=args.only_model_routes, eval_path_match=args.eval_path_match, detect_loops=args.detect_loops)
+    verify_dataset_routing(
+        model, val_loader, device,
+        max_hops=args.max_hops,
+        routing_mode=args.routing_mode,
+        target_destination=args.target_destination,
+        only_model_routes=args.only_model_routes,
+        eval_path_match=args.eval_path_match,
+        detect_loops=args.detect_loops,
+        max_routes_per_snap=args.max_routes,
+        use_cache=not args.no_cache
+    )

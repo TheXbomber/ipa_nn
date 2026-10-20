@@ -269,10 +269,11 @@ def convert_simulator_data_to_pyg(snap_dict: dict, routing_dict: dict, max_degre
     )
 
 class SatelliteDataset(Dataset):
-    def __init__(self, topo_path_or_dir, routing_path: str = None, verbose: bool = True, normalize_scale: bool = False):
+    def __init__(self, topo_path_or_dir, routing_path: str = None, verbose: bool = True, normalize_scale: bool = False, use_cache: bool = True):
         self.pyg_snapshots = []
         self.verbose = verbose
         self.normalize_scale = normalize_scale
+        self.use_cache = use_cache
         
         entries = topo_path_or_dir if isinstance(topo_path_or_dir, (list, tuple)) else [topo_path_or_dir]
         for entry in entries:
@@ -306,9 +307,39 @@ class SatelliteDataset(Dataset):
                     elif self.verbose:
                         print(f"Warning: Paired routing file '{r_file}' not found for '{t_file}'")
 
+                # Check for existing binary PyG disk cache
+                cache_name = f"pyg_cache{'_norm' if self.normalize_scale else ''}.pt"
+                cache_file = os.path.join(topo_path_or_dir, cache_name)
+                
+                if self.use_cache and os.path.exists(cache_file) and valid_pairs:
+                    try:
+                        latest_jsonl_time = max(max(os.path.getmtime(t), os.path.getmtime(r)) for t, r in valid_pairs)
+                        if os.path.getmtime(cache_file) >= latest_jsonl_time:
+                            cached_data = torch.load(cache_file, weights_only=False)
+                            if isinstance(cached_data, list) and len(cached_data) > 0:
+                                self.pyg_snapshots.extend(cached_data)
+                                if self.verbose:
+                                    print(f"Loaded {len(cached_data)} snapshot(s) from fast cache '{os.path.basename(cache_file)}' in '{os.path.basename(os.path.normpath(topo_path_or_dir))}'")
+                                return
+                    except Exception as e:
+                        if self.verbose:
+                            print(f"Notice: Cache invalid ({e}), reloading from JSONL...")
+
+                start_idx = len(self.pyg_snapshots)
                 pair_iter = tqdm(valid_pairs, desc=f"Loading {os.path.basename(os.path.normpath(topo_path_or_dir))}", unit="file") if (len(valid_pairs) > 1 and self.verbose) else valid_pairs
                 for t_file, r_file in pair_iter:
                     self._load_file_pair(t_file, r_file)
+
+                # Save parsed snapshots to binary cache for instant subsequent loads
+                new_snaps = self.pyg_snapshots[start_idx:]
+                if self.use_cache and new_snaps:
+                    try:
+                        torch.save(new_snaps, cache_file)
+                        if self.verbose:
+                            print(f"Saved {len(new_snaps)} snapshot(s) to fast cache '{os.path.basename(cache_file)}'")
+                    except Exception as e:
+                        if self.verbose:
+                            print(f"Notice: Could not write cache '{cache_file}': {e}")
             elif os.path.exists(topo_path_or_dir):
                 dir_name = os.path.dirname(topo_path_or_dir)
                 base_name = os.path.basename(topo_path_or_dir)

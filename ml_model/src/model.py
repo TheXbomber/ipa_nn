@@ -40,8 +40,8 @@ class GCNRouter(nn.Module):
         #   Pair Rep: [h_src (256) || h_dst (256) || rel_features (5)] = 517 dims
         #   517  ──►  Linear(517 → 256) + ReLU + Dropout  ──►  Linear(256 → 8)  ──►  8 Port Logits
 
-    def forward(self, x: torch.Tensor, edge_index: torch.Tensor, src_idx: torch.Tensor, dst_idx: torch.Tensor) -> torch.Tensor:
-        # Compute normalized 3D edge distances for GCN edge weighting
+    def compute_backbone(self, x: torch.Tensor, edge_index: torch.Tensor) -> torch.Tensor:
+        """Computes and caches GCN node representations for the static graph."""
         src_pos = x[edge_index[0], :3]
         dst_pos = x[edge_index[1], :3]
         edge_dist = torch.norm(dst_pos - src_pos, dim=-1)
@@ -51,7 +51,10 @@ class GCNRouter(nn.Module):
         for conv, norm in zip(self.convs, self.norms):
             h_next = F.relu(conv(h, edge_index, edge_weight=edge_weight))
             h = norm(h + h_next)
+        return h
 
+    def forward_from_embeddings(self, h: torch.Tensor, x: torch.Tensor, src_idx: torch.Tensor, dst_idx: torch.Tensor) -> torch.Tensor:
+        """Fast classifier evaluation using precomputed node embeddings h."""
         h_src = h[src_idx]
         h_dst = h[dst_idx]
 
@@ -61,6 +64,10 @@ class GCNRouter(nn.Module):
 
         pair_rep = torch.cat([h_src, h_dst, rel_pos, rel_dist, rel_plane], dim=-1)
         return self.classifier(pair_rep)
+
+    def forward(self, x: torch.Tensor, edge_index: torch.Tensor, src_idx: torch.Tensor, dst_idx: torch.Tensor) -> torch.Tensor:
+        h = self.compute_backbone(x, edge_index)
+        return self.forward_from_embeddings(h, x, src_idx, dst_idx)
 
 class ResGATRouter(nn.Module):
     def __init__(self, in_features: int = 6, hidden_dim: int = 256, heads: int = 4, num_layers: int = 6, num_ports: int = 8):
@@ -86,8 +93,8 @@ class ResGATRouter(nn.Module):
             nn.Linear(hidden_dim, num_ports)
         )
 
-    def forward(self, x: torch.Tensor, edge_index: torch.Tensor, src_idx: torch.Tensor, dst_idx: torch.Tensor) -> torch.Tensor:
-        # Compute normalized 3D edge distance features [E, 1]
+    def compute_backbone(self, x: torch.Tensor, edge_index: torch.Tensor) -> torch.Tensor:
+        """Computes and caches GATv2 node representations for the static graph."""
         src_pos = x[edge_index[0], :3]
         dst_pos = x[edge_index[1], :3]
         edge_attr = torch.norm(dst_pos - src_pos, dim=-1, keepdim=True)
@@ -95,15 +102,21 @@ class ResGATRouter(nn.Module):
         h = F.relu(self.in_proj(x))
         for conv, norm in zip(self.convs, self.norms):
             h_next = F.relu(conv(h, edge_index, edge_attr=edge_attr))
-            h = norm(h + h_next)  # Residual skip + LayerNorm
+            h = norm(h + h_next)
+        return h
 
+    def forward_from_embeddings(self, h: torch.Tensor, x: torch.Tensor, src_idx: torch.Tensor, dst_idx: torch.Tensor) -> torch.Tensor:
+        """Fast classifier evaluation using precomputed node embeddings h."""
         h_src = h[src_idx]
         h_dst = h[dst_idx]
 
-        # Enriched geometric deltas for policy head
         rel_pos = x[dst_idx, :3] - x[src_idx, :3]
         rel_dist = torch.norm(rel_pos, dim=-1, keepdim=True)
         rel_plane = torch.abs(x[dst_idx, 4:5] - x[src_idx, 4:5])
 
         pair_rep = torch.cat([h_src, h_dst, rel_pos, rel_dist, rel_plane], dim=-1)
         return self.classifier(pair_rep)
+
+    def forward(self, x: torch.Tensor, edge_index: torch.Tensor, src_idx: torch.Tensor, dst_idx: torch.Tensor) -> torch.Tensor:
+        h = self.compute_backbone(x, edge_index)
+        return self.forward_from_embeddings(h, x, src_idx, dst_idx)
