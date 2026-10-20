@@ -17,6 +17,7 @@ def main():
     parser.add_argument("--max-routes", type=int, default=100, help="Maximum routes per snapshot to simulate (default: 100, set 0 for all routes)")
     parser.add_argument("--num-snaps", type=int, default=None, help="Maximum number of snapshots to evaluate (default: None for all snapshots).")
     parser.add_argument("--no-cache", action="store_true", default=False, help="Disable reading/writing fast disk cache (pyg_cache.pt) and re-parse raw JSONL files.")
+    parser.add_argument("--save-md", "--output-md", "-o", type=str, nargs="?", const="test_results/eval_results.md", default=None, help="Save evaluation results as a formatted markdown (.md) table. Can specify a filepath or defaults to 'test_results/eval_results.md'.")
     args = parser.parse_args()
     args.detect_loops = not args.no_loop_detection
 
@@ -79,6 +80,7 @@ def main():
     header_line = " | ".join(f"{name:<{w}}" for name, w in cols)
     border_line = "=" * len(header_line)
     header_printed = False
+    md_rows = []
 
     for ckpt_path in args.models:
         if not os.path.exists(ckpt_path):
@@ -206,9 +208,43 @@ def main():
             (ttl, 12),
         ])
         print(" | ".join(f"{val:<{w}}" for val, w in row_vals), flush=True)
+        md_rows.append([val for val, _ in row_vals])
 
     if header_printed:
         print(border_line + "\n", flush=True)
+
+    if args.save_md and header_printed:
+        import datetime
+        md_col_names = [name for name, _ in cols]
+        md_align = [":---"] + [":---:"] * (len(md_col_names) - 1)
+        
+        target_info = f"`{args.target_destination}`" if args.target_destination else "All Available"
+        filter_str = f"Only routes using model decisions ({model_routes})" if args.only_model_routes else "All simulated routes"
+        md_lines = [
+            "# IPA Routing Batch Evaluation Report\n",
+            f"- **Generated**: {datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
+            f"- **Dataset(s)**: `{', '.join(args.dir) if isinstance(args.dir, list) else args.dir}`",
+            f"- **Target Destination**: {target_info}",
+            f"- **Routing Mode**: `{args.routing_mode}`",
+            f"- **Filter**: `{filter_str}`",
+            f"- **Loop Detection**: `{'Enabled' if args.detect_loops else 'Disabled'}`",
+            f"- **Max Routes / Snapshot**: `{args.max_routes if (args.max_routes and args.max_routes > 0) else 'Uncapped'}`",
+            "",
+            "| " + " | ".join(md_col_names) + " |",
+            "| " + " | ".join(md_align) + " |"
+        ]
+        for row in md_rows:
+            formatted_row = [f"`{row[0]}`"] + row[1:]
+            md_lines.append("| " + " | ".join(formatted_row) + " |")
+        
+        raw_out_path = args.save_md
+        if os.path.dirname(raw_out_path) == "":
+            raw_out_path = os.path.join("test_results", raw_out_path)
+        md_out_path = os.path.abspath(raw_out_path)
+        os.makedirs(os.path.dirname(md_out_path), exist_ok=True)
+        with open(md_out_path, "w", encoding="utf-8") as f:
+            f.write("\n".join(md_lines) + "\n")
+        print(f"Saved evaluation markdown report to: {md_out_path}\n", flush=True)
 
 if __name__ == "__main__":
     main()
