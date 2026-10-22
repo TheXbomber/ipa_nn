@@ -99,13 +99,13 @@ def evaluate_student(teacher, student, loader, device, student_in_features=33):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Distill Knowledge from GCN Teacher to Student MLP.")
-    parser.add_argument("--epochs", "-e", type=int, default=200, help="Number of distillation epochs (default: 200).")
-    parser.add_argument("--patience", "-p", type=int, default=15, help="Number of epochs without validation accuracy improvement before early stopping (0 to disable, default: 15).")
+    parser.add_argument("--epochs", "-e", type=int, default=500, help="Number of distillation epochs (default: 500).")
+    parser.add_argument("--patience", "-p", type=int, default=10, help="Number of epochs without validation accuracy improvement before early stopping (0 to disable, default: 10).")
     parser.add_argument("--dir", "-d", type=str, nargs="+", required=True, help="Space-separated directories or file paths containing dataset files.")
     parser.add_argument("--lr", type=float, default=1e-3, help="Learning rate for student optimization (default: 1e-3).")
     parser.add_argument("--temperature", "-t", type=float, default=4.0, help="Distillation soft softmax temperature T (default: 4.0).")
     parser.add_argument("--alpha", "-a", type=float, default=0.4, help="Distillation loss weight alpha (soft vs hard) (default: 0.4).")
-    parser.add_argument("--hidden-dim", type=int, default=64, help="Student MLP hidden dimension size (default: 64).")
+    parser.add_argument("--hidden-dim", type=int, default=128, help="Student MLP hidden dimension size (default: 128).")
     parser.add_argument("--in-features", type=int, default=42, choices=[21, 25, 33, 42], help="Number of per-hop input features (21=compact, 25=cartesian, 33=full clean, 42=enhanced, default: 42).")
     parser.add_argument("--teacher-model", "-i", type=str, required=True, help="Input path for trained GCN Teacher model checkpoint (.pt).")
     parser.add_argument("--output-model", "-o", type=str, default=None, help="Output name/path for distilled Student MLP model (.pt). Default: checkpoints/student_router.pt")
