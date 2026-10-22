@@ -5,7 +5,7 @@ import argparse
 def main():
     parser = argparse.ArgumentParser(description="Batch Evaluate Multiple Student MLP & Teacher GCN Models for Hop-by-Hop & End-to-End Routing.")
     parser.add_argument("--dir", "-d", type=str, nargs="+", required=True, help="Space-separated directories or file paths containing dataset files.")
-    parser.add_argument("--models", "-m", type=str, nargs="+", required=True, help="Space-separated paths to Student/Teacher model checkpoints (.pt).")
+    parser.add_argument("--models", "-m", type=str, nargs="+", required=True, help="Space-separated paths to model checkpoints (.pt) or directories containing .pt checkpoints.")
     parser.add_argument("--max-hops", "--ttl", type=int, default=100, help="Maximum TTL/hops for packet walk simulation (default: 100).")
     parser.add_argument("--routing-mode", "--mode", type=str, default="loose_pif", choices=["loose_pif", "strict_pif", "full_ipa"], help="Routing mode: 'loose_pif' (table-first, return to table after failure), 'strict_pif' (table-first, stick to model after failure), 'full_ipa' (always use model).")
     parser.add_argument("--target-destination", "--target-dst", type=str, default=None, help="Target a specific destination node ID (e.g. 'Sydney', 'Tokyo'). If set or auto-detected, end-to-end evaluation will target this destination.")
@@ -23,6 +23,7 @@ def main():
 
     import torch
     import io
+    import glob
     from torch.utils.data import DataLoader
 
     script_dir = os.path.dirname(os.path.abspath(__file__))
@@ -82,7 +83,35 @@ def main():
     header_printed = False
     md_rows = []
 
-    for ckpt_path in args.models:
+    model_paths = []
+    for m in args.models:
+        if os.path.isdir(m):
+            found_pts = sorted(glob.glob(os.path.join(m, "*.pt")))
+            if not found_pts:
+                print(f"Warning: No .pt checkpoints found in directory '{m}'", flush=True)
+            model_paths.extend(found_pts)
+        else:
+            matching = sorted(glob.glob(m))
+            if matching:
+                model_paths.extend(matching)
+            else:
+                model_paths.append(m)
+
+    # Deduplicate while preserving order
+    seen = set()
+    deduped_models = []
+    for p in model_paths:
+        abs_p = os.path.abspath(p)
+        if abs_p not in seen:
+            seen.add(abs_p)
+            deduped_models.append(p)
+    model_paths = deduped_models
+
+    if not model_paths:
+        print("Error: No valid model checkpoint files found to evaluate.", flush=True)
+        return
+
+    for ckpt_path in model_paths:
         if not os.path.exists(ckpt_path):
             print(f"{os.path.basename(ckpt_path):<40} | FILE NOT FOUND: '{ckpt_path}'", flush=True)
             continue
