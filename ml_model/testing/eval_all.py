@@ -255,9 +255,9 @@ def main():
             f"- **Dataset(s)**: `{', '.join(args.dir) if isinstance(args.dir, list) else args.dir}`",
             f"- **Target Destination**: {target_info}",
             f"- **Routing Mode**: `{args.routing_mode}`",
-            f"- **Filter**: `{filter_str}`",
-            f"- **Loop Detection**: `{'Enabled' if args.detect_loops else 'Disabled'}`",
-            f"- **Max Routes / Snapshot**: `{args.max_routes if (args.max_routes and args.max_routes > 0) else 'Uncapped'}`",
+            f"- **Filter**: {filter_str}",
+            f"- **Loop Detection**: {'Enabled' if args.detect_loops else 'Disabled'}",
+            f"- **Max Routes / Snapshot**: {args.max_routes if (args.max_routes and args.max_routes > 0) else 'Uncapped'}",
             "",
             "| " + " | ".join(md_col_names) + " |",
             "| " + " | ".join(md_align) + " |"
