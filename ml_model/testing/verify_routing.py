@@ -630,7 +630,7 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
         print(f"  Excluded Table-Only Routes:     {total_simulated_routes - routes_with_model} / {total_simulated_routes}")
     print(f"  Total Simulated Routes:         {total_simulated_routes}")
     print(f"  Routes Using Model Decisions:   {routes_with_model} / {total_simulated_routes} ({pct_model_routes:.2f}%)")
-    print(f"  Total Model Invocations:        {total_model_hops} ({avg_model_hops_when_used:.2f} h/route)")
+    print(f"  Total Model Invocations:        {total_model_hops} ({avg_model_hops_when_used:.2f} hp/rt)")
     print(f"  Total Evaluated Routes:         {total_routes}")
     print(f"  Physically Reachable Routes:    {reachable_routes} / {max(1, total_routes)} ({(reachable_routes/max(1,total_routes))*100.0:.2f}%)")
     print(f"  Reachable Path Delivery Rate:   {reachable_successful_routes} / {max(1, reachable_routes)} ({reachable_deliv_acc:.2f}%)")

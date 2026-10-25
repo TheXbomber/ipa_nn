@@ -226,8 +226,8 @@ def main():
             (model_name, 50),
             (acc, 28),
             (inf_time, 10),
-            (model_invocs, 20),
-            (reach_deliv, 20),
+            (model_invocs, 22),
+            (reach_deliv, 22),
             (oracle_stretch, 10),
             (react_stretch, 10),
         ]
@@ -255,15 +255,21 @@ def main():
         
         target_info = f"`{args.target_destination}`" if args.target_destination else "All Available"
         filter_str = f"Only routes using model decisions ({model_routes})" if args.only_model_routes else "All simulated routes"
+        cmd_str = ("python3 " if sys.argv[0].endswith(".py") else "") + " ".join(sys.argv)
+        seed_str = f"`{args.seed}`" if args.seed is not None else "`None`"
         md_lines = [
             "# IPA Routing Batch Evaluation Report\n",
             f"- **Generated**: {datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
             f"- **Dataset(s)**: `{', '.join(args.dir) if isinstance(args.dir, list) else args.dir}`",
+            f"- **Seed**: {seed_str}",
             f"- **Target Destination**: {target_info}",
             f"- **Routing Mode**: `{args.routing_mode}`",
             f"- **Filter**: {filter_str}",
             f"- **Loop Detection**: {'Enabled' if args.detect_loops else 'Disabled'}",
+            f"- **Scale Normalization**: {'Enabled' if args.normalize_scale else 'Disabled'}",
             f"- **Max Routes / Snapshot**: {args.max_routes if (args.max_routes and args.max_routes > 0) else 'Uncapped'}",
+            f"- **Max Hops**: {args.max_hops}",
+            f"- **Command**: `{cmd_str}`",
             "",
             "| " + " | ".join(md_col_names) + " |",
             "| " + " | ".join(md_align) + " |"
