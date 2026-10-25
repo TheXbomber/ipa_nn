@@ -39,11 +39,13 @@ def main():
         from src.student_model import MLPRouter
         from src.model import GCNRouter, ResGATRouter
         from src.dataset import SatelliteDataset, collate_snapshots
+        from src.onnx_wrapper import ONNXRouterWrapper
         from verify_routing import verify_dataset_routing
     except ImportError:
         from student_model import MLPRouter
         from model import GCNRouter, ResGATRouter
         from dataset import SatelliteDataset, collate_snapshots
+        from onnx_wrapper import ONNXRouterWrapper
         from verify_routing import verify_dataset_routing
 
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
@@ -61,8 +63,8 @@ def main():
         ('Model Checkpoint', 50),
         ('Per-Hop Acc', 28),
         ('Inf Time', 10),
-        ('Model Invocs', 20),
-        ('Reachable Deliv', 20),
+        ('Model Invocs', 22),
+        ('Reachable Deliv', 22),
         ('Oracle Str', 10),
         ('React Str', 10),
     ]
@@ -86,10 +88,10 @@ def main():
     model_paths = []
     for m in args.models:
         if os.path.isdir(m):
-            found_pts = sorted(glob.glob(os.path.join(m, "*.pt")))
-            if not found_pts:
-                print(f"Warning: No .pt checkpoints found in directory '{m}'", flush=True)
-            model_paths.extend(found_pts)
+            found_models = sorted(glob.glob(os.path.join(m, "*.pt")) + glob.glob(os.path.join(m, "*.onnx")))
+            if not found_models:
+                print(f"Warning: No .pt or .onnx models found in directory '{m}'", flush=True)
+            model_paths.extend(found_models)
         else:
             matching = sorted(glob.glob(m))
             if matching:
@@ -116,38 +118,41 @@ def main():
             print(f"{os.path.basename(ckpt_path):<40} | FILE NOT FOUND: '{ckpt_path}'", flush=True)
             continue
         
-        state_dict = torch.load(ckpt_path, map_location=device)
-        has_in_proj = 'in_proj.weight' in state_dict
-        has_att = any('att' in k for k in state_dict)
-        
-        if has_in_proj and has_att:
-            in_features = state_dict['in_proj.weight'].shape[1]
-            hidden_dim = state_dict['in_proj.weight'].shape[0]
-            num_ports = state_dict['classifier.3.weight'].shape[0] if 'classifier.3.weight' in state_dict else 8
-            conv_indices = set(int(k.split('.')[1]) for k in state_dict if k.startswith('convs.') and '.' in k[6:])
-            num_layers = len(conv_indices) if conv_indices else 6
-            heads = 4
-            for att_key in ['convs.0.att', 'convs.0.att_src']:
-                if att_key in state_dict:
-                    att_tensor = state_dict[att_key]
-                    heads = att_tensor.shape[1] if att_tensor.dim() > 1 else att_tensor.shape[0]
-                    break
-            model = ResGATRouter(in_features=in_features, hidden_dim=hidden_dim, heads=heads, num_layers=num_layers, num_ports=num_ports).to(device)
-        elif has_in_proj:
-            in_features = state_dict['in_proj.weight'].shape[1]
-            hidden_dim = state_dict['in_proj.weight'].shape[0]
-            num_ports = state_dict['classifier.3.weight'].shape[0] if 'classifier.3.weight' in state_dict else 8
-            conv_indices = set(int(k.split('.')[1]) for k in state_dict if k.startswith('convs.') and '.' in k[6:])
-            num_layers = len(conv_indices) if conv_indices else 6
-            model = GCNRouter(in_features=in_features, hidden_dim=hidden_dim, num_layers=num_layers, num_ports=num_ports).to(device)
+        if ckpt_path.endswith('.onnx'):
+            model = ONNXRouterWrapper(ckpt_path)
         else:
-            hidden_dim = state_dict['fc1.weight'].shape[0] if 'fc1.weight' in state_dict else 64
-            in_features = state_dict['fc1.weight'].shape[1] if 'fc1.weight' in state_dict else 33
-            num_ports = state_dict['fc3.weight'].shape[0] if 'fc3.weight' in state_dict else 8
-            has_norm = 'norm.weight' in state_dict
-            model = MLPRouter(in_features=in_features, hidden_dim=hidden_dim, num_ports=num_ports, use_norm=has_norm).to(device)
+            state_dict = torch.load(ckpt_path, map_location=device)
+            has_in_proj = 'in_proj.weight' in state_dict
+            has_att = any('att' in k for k in state_dict)
+            
+            if has_in_proj and has_att:
+                in_features = state_dict['in_proj.weight'].shape[1]
+                hidden_dim = state_dict['in_proj.weight'].shape[0]
+                num_ports = state_dict['classifier.3.weight'].shape[0] if 'classifier.3.weight' in state_dict else 8
+                conv_indices = set(int(k.split('.')[1]) for k in state_dict if k.startswith('convs.') and '.' in k[6:])
+                num_layers = len(conv_indices) if conv_indices else 6
+                heads = 4
+                for att_key in ['convs.0.att', 'convs.0.att_src']:
+                    if att_key in state_dict:
+                        att_tensor = state_dict[att_key]
+                        heads = att_tensor.shape[1] if att_tensor.dim() > 1 else att_tensor.shape[0]
+                        break
+                model = ResGATRouter(in_features=in_features, hidden_dim=hidden_dim, heads=heads, num_layers=num_layers, num_ports=num_ports).to(device)
+            elif has_in_proj:
+                in_features = state_dict['in_proj.weight'].shape[1]
+                hidden_dim = state_dict['in_proj.weight'].shape[0]
+                num_ports = state_dict['classifier.3.weight'].shape[0] if 'classifier.3.weight' in state_dict else 8
+                conv_indices = set(int(k.split('.')[1]) for k in state_dict if k.startswith('convs.') and '.' in k[6:])
+                num_layers = len(conv_indices) if conv_indices else 6
+                model = GCNRouter(in_features=in_features, hidden_dim=hidden_dim, num_layers=num_layers, num_ports=num_ports).to(device)
+            else:
+                hidden_dim = state_dict['fc1.weight'].shape[0] if 'fc1.weight' in state_dict else 64
+                in_features = state_dict['fc1.weight'].shape[1] if 'fc1.weight' in state_dict else 33
+                num_ports = state_dict['fc3.weight'].shape[0] if 'fc3.weight' in state_dict else 8
+                has_norm = 'norm.weight' in state_dict
+                model = MLPRouter(in_features=in_features, hidden_dim=hidden_dim, num_ports=num_ports, use_norm=has_norm).to(device)
 
-        model.load_state_dict(state_dict)
+            model.load_state_dict(state_dict)
 
         # Silence stdout of verify_dataset_routing to format clean table row
         old_stdout = sys.stdout

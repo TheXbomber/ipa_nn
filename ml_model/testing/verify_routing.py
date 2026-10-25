@@ -684,10 +684,12 @@ if __name__ == "__main__":
         from src.student_model import MLPRouter
         from src.model import GCNRouter, ResGATRouter
         from src.dataset import SatelliteDataset, collate_snapshots
+        from src.onnx_wrapper import ONNXRouterWrapper
     except ImportError:
         from student_model import MLPRouter
         from model import GCNRouter, ResGATRouter
         from dataset import SatelliteDataset, collate_snapshots
+        from onnx_wrapper import ONNXRouterWrapper
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"Using device: {device}")
@@ -709,43 +711,47 @@ if __name__ == "__main__":
         val_dataset = torch.utils.data.Subset(val_dataset, range(args.num_snaps))
     val_loader = DataLoader(val_dataset, batch_size=1, shuffle=False, collate_fn=collate_snapshots)
 
-    # Auto-detect ResGATRouter, GCNRouter, or Student MLP from checkpoint
-    student_state = torch.load(student_checkpoint, map_location=device)
-    has_in_proj = 'in_proj.weight' in student_state
-    has_att = any('att' in k for k in student_state)
-    
-    if has_in_proj and has_att:
-        auto_in_features = student_state['in_proj.weight'].shape[1]
-        auto_hidden_dim = student_state['in_proj.weight'].shape[0]
-        num_ports = student_state['classifier.3.weight'].shape[0] if 'classifier.3.weight' in student_state else 9
-        conv_indices = set(int(k.split('.')[1]) for k in student_state if k.startswith('convs.') and '.' in k[6:])
-        num_layers = len(conv_indices) if conv_indices else 6
-        heads = 4
-        for att_key in ['convs.0.att', 'convs.0.att_src']:
-            if att_key in student_state:
-                att_tensor = student_state[att_key]
-                heads = att_tensor.shape[1] if att_tensor.dim() > 1 else att_tensor.shape[0]
-                break
-        model = ResGATRouter(in_features=auto_in_features, hidden_dim=auto_hidden_dim, heads=heads, num_layers=num_layers, num_ports=num_ports).to(device)
-        print(f"Loaded Teacher ResGATRouter checkpoint (auto-detected in_features={auto_in_features}, hidden_dim={auto_hidden_dim}, heads={heads}, layers={num_layers}).")
-    elif has_in_proj:
-        auto_in_features = student_state['in_proj.weight'].shape[1]
-        auto_hidden_dim = student_state['in_proj.weight'].shape[0]
-        num_ports = student_state['classifier.3.weight'].shape[0] if 'classifier.3.weight' in student_state else 8
-        conv_indices = set(int(k.split('.')[1]) for k in student_state if k.startswith('convs.') and '.' in k[6:])
-        num_layers = len(conv_indices) if conv_indices else 6
-        model = GCNRouter(in_features=auto_in_features, hidden_dim=auto_hidden_dim, num_layers=num_layers, num_ports=num_ports).to(device)
-        print(f"Loaded Teacher GCNRouter checkpoint (auto-detected in_features={auto_in_features}, hidden_dim={auto_hidden_dim}, layers={num_layers}).")
+    if student_checkpoint.endswith('.onnx'):
+        model = ONNXRouterWrapper(student_checkpoint)
+        print(f"Loaded ONNX Router Model: '{os.path.abspath(student_checkpoint)}' (in_features={model.in_features}, num_ports={model.num_ports}).")
     else:
-        auto_in_features = student_state["fc1.weight"].shape[1] if "fc1.weight" in student_state else 33
-        auto_hidden_dim = student_state["fc1.weight"].shape[0] if "fc1.weight" in student_state else 64
-        num_ports = student_state['fc3.weight'].shape[0] if 'fc3.weight' in student_state else 8
-        has_norm = "norm.weight" in student_state
-        model = MLPRouter(in_features=auto_in_features, hidden_dim=auto_hidden_dim, num_ports=num_ports, use_norm=has_norm).to(device)
-        print(f"Loaded Student MLP checkpoint (auto-detected in_features={auto_in_features}, hidden_dim={auto_hidden_dim}, use_norm={has_norm}).")
+        # Auto-detect ResGATRouter, GCNRouter, or Student MLP from checkpoint
+        student_state = torch.load(student_checkpoint, map_location=device)
+        has_in_proj = 'in_proj.weight' in student_state
+        has_att = any('att' in k for k in student_state)
+        
+        if has_in_proj and has_att:
+            auto_in_features = student_state['in_proj.weight'].shape[1]
+            auto_hidden_dim = student_state['in_proj.weight'].shape[0]
+            num_ports = student_state['classifier.3.weight'].shape[0] if 'classifier.3.weight' in student_state else 9
+            conv_indices = set(int(k.split('.')[1]) for k in student_state if k.startswith('convs.') and '.' in k[6:])
+            num_layers = len(conv_indices) if conv_indices else 6
+            heads = 4
+            for att_key in ['convs.0.att', 'convs.0.att_src']:
+                if att_key in student_state:
+                    att_tensor = student_state[att_key]
+                    heads = att_tensor.shape[1] if att_tensor.dim() > 1 else att_tensor.shape[0]
+                    break
+            model = ResGATRouter(in_features=auto_in_features, hidden_dim=auto_hidden_dim, heads=heads, num_layers=num_layers, num_ports=num_ports).to(device)
+            print(f"Loaded Teacher ResGATRouter checkpoint (auto-detected in_features={auto_in_features}, hidden_dim={auto_hidden_dim}, heads={heads}, layers={num_layers}).")
+        elif has_in_proj:
+            auto_in_features = student_state['in_proj.weight'].shape[1]
+            auto_hidden_dim = student_state['in_proj.weight'].shape[0]
+            num_ports = student_state['classifier.3.weight'].shape[0] if 'classifier.3.weight' in student_state else 8
+            conv_indices = set(int(k.split('.')[1]) for k in student_state if k.startswith('convs.') and '.' in k[6:])
+            num_layers = len(conv_indices) if conv_indices else 6
+            model = GCNRouter(in_features=auto_in_features, hidden_dim=auto_hidden_dim, num_layers=num_layers, num_ports=num_ports).to(device)
+            print(f"Loaded Teacher GCNRouter checkpoint (auto-detected in_features={auto_in_features}, hidden_dim={auto_hidden_dim}, layers={num_layers}).")
+        else:
+            auto_in_features = student_state["fc1.weight"].shape[1] if "fc1.weight" in student_state else 33
+            auto_hidden_dim = student_state["fc1.weight"].shape[0] if "fc1.weight" in student_state else 64
+            num_ports = student_state['fc3.weight'].shape[0] if 'fc3.weight' in student_state else 8
+            has_norm = "norm.weight" in student_state
+            model = MLPRouter(in_features=auto_in_features, hidden_dim=auto_hidden_dim, num_ports=num_ports, use_norm=has_norm).to(device)
+            print(f"Loaded Student MLP checkpoint (auto-detected in_features={auto_in_features}, hidden_dim={auto_hidden_dim}, use_norm={has_norm}).")
 
-    model.load_state_dict(student_state)
-    model.eval()
+        model.load_state_dict(student_state)
+        model.eval()
 
     verify_dataset_routing(
         model, val_loader, device,

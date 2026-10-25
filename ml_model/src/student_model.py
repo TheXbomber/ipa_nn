@@ -16,7 +16,7 @@ class MLPRouter(nn.Module):
         """
         super().__init__()
         self.use_norm = use_norm
-        if self.use_norm:
+        if self.use_norm:   # Optional for backwards compatibility.
             self.norm = nn.LayerNorm(in_features)
         self.fc1 = nn.Linear(in_features, hidden_dim)       # Layer 1
         self.fc2 = nn.Linear(hidden_dim, hidden_dim // 2)   # Layer 2
