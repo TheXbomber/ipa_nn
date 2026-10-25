@@ -442,7 +442,7 @@ class InteractiveRoutingSimulator:
                 solver = None
 
         gs_nodes_set = set(i for i, nid in enumerate(node_ids) if nid.startswith("gs_") or (hasattr(snap_data, "x") and snap_data.x[i, 3].item() == 0.0))
-        reactive_path = solver.solve_reactive_dijkstra_path(full_topo_graph, failed_set, src_idx, dst_idx, max_ttl=self.max_hops, allow_gs_relays=self.allow_gs_relays, gs_nodes=gs_nodes_set) if solver else []
+        reactive_path = solver.solve_reactive_dijkstra_path(full_topo_graph, failed_set, src_idx, dst_idx, max_ttl=self.max_hops, allow_gs_relays=self.allow_gs_relays, gs_nodes=gs_nodes_set, detect_loops=self.detect_loops) if solver else []
 
         mode = routing_mode or self.routing_mode
         curr = src_idx
@@ -978,7 +978,7 @@ class InteractiveRoutingSimulator:
                 solver = None
 
         gs_nodes_set = set(gs_indices)
-        reactive_path = solver.solve_reactive_dijkstra_path(full_topo_graph, failed_set, src_idx, dst_idx, max_ttl=self.max_hops, allow_gs_relays=self.allow_gs_relays, gs_nodes=gs_nodes_set) if solver else []
+        reactive_path = solver.solve_reactive_dijkstra_path(full_topo_graph, failed_set, src_idx, dst_idx, max_ttl=self.max_hops, allow_gs_relays=self.allow_gs_relays, gs_nodes=gs_nodes_set, detect_loops=self.detect_loops) if solver else []
         if not multi_snap and reactive_path and reactive_path[-1] == dst_idx:
             react_dist_km = sum(full_topo_graph[u][v]['weight'] for u, v in zip(reactive_path[:-1], reactive_path[1:])) / 1000.0
             react_latency_ms = (react_dist_km * 1000.0 / 299792458.0) * 1000.0

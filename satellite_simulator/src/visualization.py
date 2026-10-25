@@ -1454,23 +1454,31 @@ def format_path_metrics_desc(node_positions, visited_indices, opt_indices=None, 
     status_prefix = f"Active: <b>{sim_hops} hops ({sim_dist_km:.1f} km, {sim_lat_ms:.2f} ms)</b>" if is_delivered else f"<b style='color:#ff5252;'>Active: Undelivered ({sim_hops} hops, {sim_dist_km:.1f} km)</b>"
 
     comparisons = []
+    opt_delivered = bool(has_opt and target_idx is not None and opt_indices[-1] == target_idx)
     if has_opt:
         opt_hops = len(opt_indices) - 1
         opt_dist_m = _get_path_dist_m(opt_indices)
         opt_dist_km = opt_dist_m / 1000.0
-        comparisons.append(f"Oracle: <b>{opt_hops}h ({opt_dist_km:.1f} km)</b>")
-        if is_delivered and opt_dist_m > 0:
-            dist_stretch = sim_dist_m / opt_dist_m
-            comparisons.append(f"Str vs Oracle: <b>{dist_stretch:.2f}x</b>")
+        if opt_delivered:
+            comparisons.append(f"Oracle: <b>{opt_hops}h ({opt_dist_km:.1f} km)</b>")
+            if is_delivered and opt_dist_m > 0:
+                dist_stretch = sim_dist_m / opt_dist_m
+                comparisons.append(f"Str vs Oracle: <b>{dist_stretch:.2f}x</b>")
+        else:
+            comparisons.append(f"Oracle: <b style='color:#ff5252;'>No Path ({opt_hops}h)</b>")
 
+    react_delivered = bool(has_react and target_idx is not None and reactive_indices[-1] == target_idx)
     if has_react:
         react_hops = len(reactive_indices) - 1
         react_dist_m = _get_path_dist_m(reactive_indices)
         react_dist_km = react_dist_m / 1000.0
-        comparisons.append(f"Reactive: <b>{react_hops}h ({react_dist_km:.1f} km)</b>")
-        if is_delivered and react_dist_m > 0:
-            react_stretch = sim_dist_m / react_dist_m
-            comparisons.append(f"Str vs React: <b>{react_stretch:.2f}x</b>")
+        if react_delivered:
+            comparisons.append(f"Reactive: <b>{react_hops}h ({react_dist_km:.1f} km)</b>")
+            if is_delivered and react_dist_m > 0:
+                react_stretch = sim_dist_m / react_dist_m
+                comparisons.append(f"Str vs React: <b>{react_stretch:.2f}x</b>")
+        else:
+            comparisons.append(f"Reactive: <b style='color:#ff5252;'>Undelivered ({react_hops}h)</b>")
 
     comp_str = (" | " + " | ".join(comparisons)) if comparisons else ""
     return f"{status_prefix}{comp_str}{inf_str}"

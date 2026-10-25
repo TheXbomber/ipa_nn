@@ -583,7 +583,8 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
                             else:
                                 reactive_p = solver.solve_reactive_dijkstra_path(
                                     full_topo_graph, failed_set_snap, src, dst,
-                                    max_ttl=max_hops, allow_gs_relays=False, gs_nodes=set(gs_nodes)
+                                    max_ttl=max_hops, allow_gs_relays=False, gs_nodes=set(gs_nodes),
+                                    detect_loops=detect_loops
                                 )
                                 react_dist_m = sum(full_topo_graph[u][v]['weight'] for u, v in zip(reactive_p[:-1], reactive_p[1:])) if (reactive_p and reactive_p[-1] == dst) else 0.0
                                 eval_cache['reactive_paths'][pair_key] = (reactive_p, react_dist_m)
