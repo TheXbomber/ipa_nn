@@ -53,8 +53,9 @@ if __name__ == "__main__":
     else:
         auto_num_ports = 9
 
-    print(f"Initializing Student MLP (auto-detected in_features={auto_in_features}, hidden_dim={auto_hidden_dim}, num_ports={auto_num_ports})...")
-    model = MLPRouter(in_features=auto_in_features, hidden_dim=auto_hidden_dim, num_ports=auto_num_ports)
+    has_norm = "norm.weight" in model_state
+    print(f"Initializing Student MLP (auto-detected in_features={auto_in_features}, hidden_dim={auto_hidden_dim}, num_ports={auto_num_ports}, use_norm={has_norm})...")
+    model = MLPRouter(in_features=auto_in_features, hidden_dim=auto_hidden_dim, num_ports=auto_num_ports, use_norm=has_norm)
     model.load_state_dict(model_state)
     model.eval()
 

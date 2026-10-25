@@ -740,8 +740,9 @@ if __name__ == "__main__":
         auto_in_features = student_state["fc1.weight"].shape[1] if "fc1.weight" in student_state else 33
         auto_hidden_dim = student_state["fc1.weight"].shape[0] if "fc1.weight" in student_state else 64
         num_ports = student_state['fc3.weight'].shape[0] if 'fc3.weight' in student_state else 8
-        model = MLPRouter(in_features=auto_in_features, hidden_dim=auto_hidden_dim, num_ports=num_ports).to(device)
-        print(f"Loaded Student MLP checkpoint (auto-detected in_features={auto_in_features}, hidden_dim={auto_hidden_dim}).")
+        has_norm = "norm.weight" in student_state
+        model = MLPRouter(in_features=auto_in_features, hidden_dim=auto_hidden_dim, num_ports=num_ports, use_norm=has_norm).to(device)
+        print(f"Loaded Student MLP checkpoint (auto-detected in_features={auto_in_features}, hidden_dim={auto_hidden_dim}, use_norm={has_norm}).")
 
     model.load_state_dict(student_state)
     model.eval()

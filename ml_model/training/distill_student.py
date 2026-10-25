@@ -191,8 +191,8 @@ if __name__ == "__main__":
     avail_features = sample_snap.student_x.shape[1] if hasattr(sample_snap, 'student_x') and sample_snap.student_x.size(0) > 0 else 33
     student_in_features = min(args.in_features, avail_features)
 
-    print(f"Initializing Student MLP (in_features={student_in_features}, hidden_dim={args.hidden_dim}, num_ports={num_ports})...")
-    student = MLPRouter(in_features=student_in_features, hidden_dim=args.hidden_dim, num_ports=num_ports).to(device)
+    print(f"Initializing Student MLP (in_features={student_in_features}, hidden_dim={args.hidden_dim}, num_ports={num_ports}, use_norm=True)...")
+    student = MLPRouter(in_features=student_in_features, hidden_dim=args.hidden_dim, num_ports=num_ports, use_norm=True).to(device)
 
     epochs = args.epochs
     temperature = args.temperature
