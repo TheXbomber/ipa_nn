@@ -147,7 +147,7 @@ def main():
                 model = GCNRouter(in_features=in_features, hidden_dim=hidden_dim, num_layers=num_layers, num_ports=num_ports).to(device)
             else:
                 hidden_dim = state_dict['fc1.weight'].shape[0] if 'fc1.weight' in state_dict else 64
-                in_features = state_dict['fc1.weight'].shape[1] if 'fc1.weight' in state_dict else 33
+                in_features = state_dict['fc1.weight'].shape[1] if 'fc1.weight' in state_dict else 42
                 num_ports = state_dict['fc3.weight'].shape[0] if 'fc3.weight' in state_dict else 8
                 has_norm = 'norm.weight' in state_dict
                 model = MLPRouter(in_features=in_features, hidden_dim=hidden_dim, num_ports=num_ports, use_norm=has_norm).to(device)

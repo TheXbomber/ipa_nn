@@ -18,7 +18,7 @@ def softmax_np(x):
 
 
 class InteractiveRoutingSimulator:
-    def __init__(self, dataset_dir, model_path=None, onnx_path=None, max_hops=100, max_degree=8, snap_idx=0, run_idx=0, routing_mode="loose_pif", allow_gs_relays=True, detect_loops=True):
+    def __init__(self, dataset_dir, model_path=None, max_hops=100, max_degree=8, snap_idx=0, run_idx=0, routing_mode="loose_pif", allow_gs_relays=True, detect_loops=True):
         self.dataset_dir = dataset_dir
         self.max_hops = max_hops
         self.max_degree = max_degree
@@ -58,34 +58,32 @@ class InteractiveRoutingSimulator:
         else:
             print(f"Loaded dataset file '{os.path.basename(target_dataset_path)}' ({len(self.dataset)} snapshot(s)).")
         self.dataset_name = os.path.basename(os.path.normpath(dataset_dir))
-        self.model_name = os.path.basename(model_path) if model_path else (os.path.basename(onnx_path) if onnx_path else "Student MLP")
+        
+        if not model_path:
+            raise ValueError("Must specify --model-path (-m) for routing model inference.")
+        if not os.path.exists(model_path):
+            raise FileNotFoundError(f"Model file '{model_path}' not found.")
 
-        # Load Model (PyTorch or ONNX)
-        self.use_onnx = False
+        self.model_name = os.path.basename(model_path)
+        self.use_onnx = str(model_path).endswith('.onnx')
         self.pytorch_model = None
         self.onnx_session = None
-        
-        if onnx_path is None and model_path is None:
-            raise ValueError("Must specify either --model-path (-m) or --onnx (-ox) for routing model inference.")
+        self.in_features = 42
 
-        if onnx_path is not None:
-            if not os.path.exists(onnx_path):
-                raise FileNotFoundError(f"Specified ONNX model file '{onnx_path}' not found.")
+        if self.use_onnx:
             if ORT_AVAILABLE:
-                print(f"Initializing ONNX Runtime session for '{onnx_path}'...")
-                self.onnx_session = ort.InferenceSession(onnx_path, providers=['CPUExecutionProvider'])
+                print(f"Initializing ONNX Runtime session for '{model_path}'...")
+                self.onnx_session = ort.InferenceSession(model_path, providers=['CPUExecutionProvider'])
                 self.onnx_input_name = self.onnx_session.get_inputs()[0].name
                 self.onnx_output_name = self.onnx_session.get_outputs()[0].name
-                self.use_onnx = True
-                print("ONNX Engine loaded successfully.")
+                raw_shape = self.onnx_session.get_inputs()[0].shape
+                self.in_features = raw_shape[1] if (len(raw_shape) > 1 and isinstance(raw_shape[1], int)) else 42
+                print(f"ONNX Engine loaded successfully (input features: {self.in_features}).")
             else:
-                print("Warning: ONNX Runtime not installed. Falling back to PyTorch model.")
+                raise ImportError("onnxruntime is not installed. Please install onnxruntime to run .onnx models.")
 
         self.is_gcn = False
         if not self.use_onnx:
-            if model_path is None or not os.path.exists(model_path):
-                raise FileNotFoundError(f"Model checkpoint '{model_path}' not found.")
-
             print(f"Loading PyTorch model from '{model_path}'...")
             state_dict = torch.load(model_path, map_location=self.device)
             has_in_proj = 'in_proj.weight' in state_dict
@@ -132,14 +130,14 @@ class InteractiveRoutingSimulator:
                 has_norm = "norm.weight" in state_dict
                 print(f"Loaded PyTorch Student MLP Checkpoint (auto-detected in_features={in_features}, hidden_dim={hidden_dim}, num_ports={num_ports}, use_norm={has_norm}).")
                 self.pytorch_model = MLPRouter(in_features=in_features, hidden_dim=hidden_dim, num_ports=num_ports, use_norm=has_norm).to(self.device)
+                self.in_features = in_features
 
             self.pytorch_model.load_state_dict(state_dict)
             self.pytorch_model.eval()
 
         # Stuff to initialize CUDA/PyTorch graph allocator context
         if self.use_onnx and self.onnx_session is not None:
-            in_dim = self.onnx_session.get_inputs()[0].shape[1] if isinstance(self.onnx_session.get_inputs()[0].shape[1], int) else 33
-            dummy_in = np.zeros((1, in_dim), dtype=np.float32)
+            dummy_in = np.zeros((1, self.in_features), dtype=np.float32)
             self.onnx_session.run([self.onnx_output_name], {self.onnx_input_name: dummy_in})
         elif self.pytorch_model is not None:
             if self.is_gcn:
@@ -150,7 +148,7 @@ class InteractiveRoutingSimulator:
                     _ = self.pytorch_model(sample_snap.x.to(self.device), sample_snap.edge_index.to(self.device), dummy_src, dummy_dst)[0].cpu().numpy()
             else:
                 fc1_module = getattr(self.pytorch_model, 'fc1', None)
-                in_feat = getattr(fc1_module, 'in_features', 33) if fc1_module is not None else 33
+                in_feat = getattr(self, 'in_features', getattr(fc1_module, 'in_features', 42) if fc1_module is not None else 42)
                 dummy_in = torch.zeros((1, in_feat), dtype=torch.float32, device=self.device)
                 with torch.no_grad():
                     _ = self.pytorch_model(dummy_in)[0].cpu().numpy()
@@ -331,7 +329,7 @@ class InteractiveRoutingSimulator:
 
         feat_vector_list = list(if_states) + [ingress_norm] + curr_feat + dst_feat
         fc1_mod = getattr(self.pytorch_model, 'fc1', None)
-        in_feat = getattr(fc1_mod, 'in_features', 33) if fc1_mod is not None else 33
+        in_feat = getattr(self, 'in_features', getattr(fc1_mod, 'in_features', 42) if fc1_mod is not None else 42)
         if in_feat >= 25:
             feat_vector_list += rel_vec + [rel_dist]
         if in_feat >= 33:
@@ -1576,8 +1574,7 @@ def export_route_html(snap_data=None, visited_indices=None, opt_indices=None, id
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Interactive Hop-by-Hop IPA Packet Routing Simulator.")
-    parser.add_argument("--model-path", "--model", "-m", type=str, required=True, default=None, help="Path to Student PyTorch model checkpoint (.pt).")
-    parser.add_argument("--onnx", "-ox", type=str, default=None, help="Path to ONNX model file (.onnx).")
+    parser.add_argument("--model-path", "--model", "-m", type=str, required=True, help="Path to Student PyTorch model checkpoint (.pt) or ONNX model file (.onnx).")
     parser.add_argument("--dir", "-d", type=str, required=True, help="Directory containing dataset files.")
     parser.add_argument("--src", type=str, default=None, help="Source satellite / node ID or index.")
     parser.add_argument("--dst", type=str, default=None, help="Destination satellite / node ID or index.")
@@ -1635,7 +1632,6 @@ if __name__ == "__main__":
     simulator = InteractiveRoutingSimulator(
         dataset_dir=args.dir,
         model_path=args.model_path,
-        onnx_path=args.onnx,
         max_hops=args.max_hops,
         snap_idx=args.snap_idx,
         run_idx=args.run_idx,

@@ -313,7 +313,7 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
                     logits = model(data.x, data.edge_index, data.src_idx, data.dst_idx)
                 else:
                     fc1_module = getattr(model, 'fc1', None)
-                    in_feat = getattr(fc1_module, 'in_features', 33) if fc1_module is not None else 33
+                    in_feat = getattr(model, 'in_features', getattr(fc1_module, 'in_features', 42) if fc1_module is not None else 42)
                     logits = model(data.student_x[:, :in_feat])
                 preds = logits.argmax(dim=-1)
                 
@@ -429,7 +429,7 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
 
                         feat_vec = if_states + [ingress_norm] + curr_feat + dst_feat
                         fc1_module = getattr(model, 'fc1', None)
-                        in_feat = getattr(fc1_module, 'in_features', 33) if fc1_module is not None else 33
+                        in_feat = getattr(model, 'in_features', getattr(fc1_module, 'in_features', 42) if fc1_module is not None else 42)
                         if in_feat >= 25:
                             feat_vec += rel_vec + [rel_dist]
                         if in_feat >= 33:

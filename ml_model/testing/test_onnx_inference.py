@@ -45,9 +45,9 @@ def test_onnx_model(onnx_path, pytorch_path=None, data_dir="data", max_degree=8)
     pytorch_model = None
     if pytorch_path is not None and os.path.exists(pytorch_path):
         state_dict = torch.load(pytorch_path, map_location="cpu")
-        hidden_dim = state_dict["fc1.weight"].shape[0] if "fc1.weight" in state_dict else 128
-        in_features = state_dict["fc1.weight"].shape[1] if "fc1.weight" in state_dict else 33
-        num_ports = state_dict["fc3.weight"].shape[0] if "fc3.weight" in state_dict else 9
+        hidden_dim = state_dict["fc1.weight"].shape[0] if "fc1.weight" in state_dict else 256
+        in_features = state_dict["fc1.weight"].shape[1] if "fc1.weight" in state_dict else 42
+        num_ports = state_dict["fc3.weight"].shape[0] if "fc3.weight" in state_dict else 8
         has_norm = "norm.weight" in state_dict
         pytorch_model = MLPRouter(in_features=in_features, hidden_dim=hidden_dim, num_ports=num_ports, use_norm=has_norm)
         pytorch_model.load_state_dict(state_dict)

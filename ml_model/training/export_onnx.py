@@ -45,13 +45,13 @@ if __name__ == "__main__":
         auto_hidden_dim = model_state["fc1.weight"].shape[0]
         auto_in_features = model_state["fc1.weight"].shape[1]
     else:
-        auto_hidden_dim = 128
-        auto_in_features = 33
+        auto_hidden_dim = 256
+        auto_in_features = 42
 
     if "fc3.weight" in model_state:
         auto_num_ports = model_state["fc3.weight"].shape[0]
     else:
-        auto_num_ports = 9
+        auto_num_ports = 8
 
     has_norm = "norm.weight" in model_state
     print(f"Initializing Student MLP (auto-detected in_features={auto_in_features}, hidden_dim={auto_hidden_dim}, num_ports={auto_num_ports}, use_norm={has_norm})...")
