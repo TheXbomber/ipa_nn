@@ -17,6 +17,8 @@ def main():
     parser.add_argument("--max-routes", type=int, default=100, help="Maximum routes per snapshot to simulate (default: 100, set 0 for all routes)")
     parser.add_argument("--num-snaps", type=int, default=None, help="Maximum number of snapshots to evaluate (default: None for all snapshots).")
     parser.add_argument("--no-cache", action="store_true", default=False, help="Disable reading/writing fast disk cache (pyg_cache.pt) and re-parse raw JSONL files.")
+    parser.add_argument("--filter-models", "--filter", type=str, nargs="+", default=None, help="Filter to only evaluate models containing these keywords (default: ALL keywords must match, e.g. --filter 42ft st_ .onnx).")
+    parser.add_argument("--filter-any", "--filter-or", action="store_true", default=False, help="Match models containing ANY of the filter keywords instead of ALL (OR logic).")
     parser.add_argument("--save-md", "--output-md", "-o", type=str, nargs="?", const="test_results/eval_results.md", default=None, help="Save evaluation results as a formatted markdown (.md) table. Can specify a filepath or defaults to 'test_results/eval_results.md'.")
     args = parser.parse_args()
     args.detect_loops = not args.no_loop_detection
@@ -108,6 +110,28 @@ def main():
             seen.add(abs_p)
             deduped_models.append(p)
     model_paths = deduped_models
+
+    # Apply keyword filter if specified
+    if args.filter_models:
+        raw_keywords = []
+        for item in args.filter_models:
+            raw_keywords.extend(item.strip().split())
+        keywords = [k.lower() for k in raw_keywords if k.strip()]
+
+        if args.filter_any:
+            filtered = [p for p in model_paths if any(k in os.path.basename(p).lower() for k in keywords)]
+        else:
+            filtered = [p for p in model_paths if all(k in os.path.basename(p).lower() for k in keywords)]
+
+        if not filtered:
+            match_mode = "ANY" if args.filter_any else "ALL"
+            print(f"Warning: No models matched {match_mode} filter keywords {keywords}. Evaluating all discovered models.", flush=True)
+        else:
+            match_mode = "ANY" if args.filter_any else "ALL"
+            print(f"Applied {match_mode} filter {keywords}: selected {len(filtered)} / {len(model_paths)} models.", flush=True)
+            for p in filtered:
+                print(f"  -> {os.path.basename(p)}", flush=True)
+            model_paths = filtered
 
     if not model_paths:
         print("Error: No valid model checkpoint files found to evaluate.", flush=True)
