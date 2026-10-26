@@ -217,7 +217,7 @@ def get_snapshot_eval_cache(data, target_dst_idx=None, max_routes_per_snap=None,
         data._eval_cache = eval_cache
     return eval_cache
 
-def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, routing_mode="loose_pif", target_destination=None, only_model_routes=False, eval_path_match=False, detect_loops=True, max_routes_per_snap=None, use_cache=True):
+def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, routing_mode="loose_pif", target_destination=None, only_model_routes=False, eval_path_match=False, detect_loops=False, max_routes_per_snap=None, use_cache=True):
     import torch
     import math
     import time
@@ -662,12 +662,11 @@ if __name__ == "__main__":
     parser.add_argument("--normalize-scale", action="store_true", help="Use scale-invariant normalized features to evaluate constellations of different sizes (default: False, uses legacy scale).")
     parser.add_argument("--only-model-routes", "--eval-model-only", action="store_true", help="Only evaluate routes where the model decision was used at least once (excludes pure table routes).")
     parser.add_argument("--eval-path-match", "--eval-path-matches", "--path-match", action="store_true", default=False, help="Evaluate exact path match against Oracle & Reactive Dijkstra baselines (default: False / disabled). Path stretch is always computed.")
-    parser.add_argument("--no-loop-detection", action="store_true", default=False, help="Disable loop detection.")
+    parser.add_argument("--detect-loops", action="store_true", default=False, help="Enable loop detection (default: False / disabled).")
     parser.add_argument("--max-routes", type=int, default=100, help="Maximum routes per snapshot to simulate (default: 100, set 0 for all routes).")
     parser.add_argument("--num-snaps", type=int, default=None, help="Maximum number of snapshots to evaluate (default: None for all snapshots).")
     parser.add_argument("--no-cache", action="store_true", default=False, help="Disable reading/writing fast disk cache (pyg_cache.pt) and re-parse raw JSONL files.")
     args = parser.parse_args()
-    args.detect_loops = not args.no_loop_detection
 
     import torch
     from torch.utils.data import DataLoader

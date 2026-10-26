@@ -241,7 +241,7 @@ class RoutingSolver:
         max_ttl: int = 100,
         allow_gs_relays: bool = False,
         gs_nodes: set = None,
-        detect_loops: bool = True
+        detect_loops: bool = False
     ) -> list:
         """
         Computes the path taken by an online / reactive Dijkstra agent without prior

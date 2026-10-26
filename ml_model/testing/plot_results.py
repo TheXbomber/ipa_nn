@@ -85,7 +85,7 @@ METRIC_DEFINITIONS = {
     },
     "hops_per_route": {
         "aliases": ["hops", "hops_per_route", "hp/rt", "h/route", "invocs_per_route"],
-        "name": "Average Hops / Route",
+        "name": "Average Invocations (Hops / Route)",
         "unit": "hops",
         "higher_is_better": False,
         "format": "{:.2f}"
@@ -417,7 +417,7 @@ def main():
   oracle_match    : Exact Path Match vs Global Oracle (%)
   react_match     : Exact Path Match vs Local Reactive (%)
   loop_rate       : Routing Loop Rate (%)
-  hops_per_route  : Average Hops per Route
+  hops_per_route  : Average Invocations (Hops per Route)
   total_invocs    : Total Model Invocations (raw count)
   phys_drop       : Physical Port Dead-End Drops (%)
   ttl_exceed      : TTL Exceeded Rate (%)

@@ -18,7 +18,7 @@ def softmax_np(x):
 
 
 class InteractiveRoutingSimulator:
-    def __init__(self, dataset_dir, model_path=None, max_hops=100, max_degree=8, snap_idx=0, run_idx=0, routing_mode="loose_pif", allow_gs_relays=True, detect_loops=True):
+    def __init__(self, dataset_dir, model_path=None, max_hops=100, max_degree=8, snap_idx=0, run_idx=0, routing_mode="loose_pif", allow_gs_relays=True, detect_loops=False):
         self.dataset_dir = dataset_dir
         self.max_hops = max_hops
         self.max_degree = max_degree
@@ -1589,9 +1589,8 @@ if __name__ == "__main__":
     parser.add_argument("--multi-snap", "--all-snaps", action="store_true", help="Evaluate route and export multi-snapshot slider in HTML visualization across dataset snapshots.")
     parser.add_argument("--num-snaps", type=int, default=None, help="Number of snapshots to simulate for multi-snapshot slider (default: all available snapshots).")
     parser.add_argument("--run-idx", "--run", type=int, default=0, help="Run index to load from multi-run dataset directory (default: 0).")
-    parser.add_argument("--no-loop-detection", action="store_true", default=False, help="Disable loop detection.")
+    parser.add_argument("--detect-loops", action="store_true", default=False, help="Enable loop detection (default: False / disabled).")
     args = parser.parse_args()
-    args.detect_loops = not args.no_loop_detection
 
     import numpy as np
     import torch
