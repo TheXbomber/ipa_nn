@@ -1,0 +1,547 @@
+#!/usr/bin/env python3
+"""
+Graph Generation CLI for IPA Testing Reports.
+
+Parses Markdown evaluation tables from `test_results/` and generates
+publication-ready static plots (PNG, PDF, SVG via Matplotlib) and/or
+interactive HTML charts (via Plotly).
+
+Usage examples:
+    # 1. Plot specific metrics (Accuracy & Stretch) as both PNG and HTML:
+    python3 ml_model/testing/plot_results.py -f test_results/hidden_dim_comp_onnx_full_ipa.md -m acc oracle_str
+
+    # 2. Plot all primary metrics for a report:
+    python3 ml_model/testing/plot_results.py -f test_results/hidden_dim_comp_onnx_full_ipa.md --all-metrics
+
+    # 3. Sort models by accuracy and export as PDF:
+    python3 ml_model/testing/plot_results.py -f test_results/santiago_dataset_full_ipa.md -m acc oracle_str inf_time --sort-by acc --format pdf
+
+    # 4. Compare specific models using a name filter:
+    python3 ml_model/testing/plot_results.py -f test_results/hidden_dim_comp_onnx_full_ipa.md --filter 256h quant
+"""
+
+import os
+import sys
+import re
+import argparse
+from typing import List, Dict, Any, Optional
+
+METRIC_DEFINITIONS = {
+    "acc": {
+        "aliases": ["acc", "accuracy", "per_hop_acc", "per-hop-acc"],
+        "name": "Per-Hop Accuracy",
+        "unit": "%",
+        "higher_is_better": True,
+        "format": "{:.2f}%"
+    },
+    "inf_time": {
+        "aliases": ["inf_time", "inftime", "latency", "speed", "inf-time"],
+        "name": "Inference Latency",
+        "unit": "μs",
+        "higher_is_better": False,
+        "format": "{:.1f} μs"
+    },
+    "oracle_str": {
+        "aliases": ["oracle_str", "oracle", "oracle_stretch", "oracle-str"],
+        "name": "Oracle Path Stretch",
+        "unit": "x",
+        "higher_is_better": False,
+        "format": "{:.3f}x"
+    },
+    "react_str": {
+        "aliases": ["react_str", "reactive", "react_stretch", "react-str"],
+        "name": "Reactive Path Stretch",
+        "unit": "x",
+        "higher_is_better": False,
+        "format": "{:.3f}x"
+    },
+    "deliv": {
+        "aliases": ["deliv", "delivery", "reachable_deliv", "reachable-deliv", "reachability"],
+        "name": "Destination Delivery Rate",
+        "unit": "%",
+        "higher_is_better": True,
+        "format": "{:.2f}%"
+    },
+    "oracle_match": {
+        "aliases": ["oracle_match", "oracle-match", "oracle_path_match", "oracle-path-match"],
+        "name": "Oracle Exact Path Match",
+        "unit": "%",
+        "higher_is_better": True,
+        "format": "{:.2f}%"
+    },
+    "react_match": {
+        "aliases": ["react_match", "react-match", "react_path_match", "reactive_match"],
+        "name": "Reactive Exact Path Match",
+        "unit": "%",
+        "higher_is_better": True,
+        "format": "{:.2f}%"
+    },
+    "loop_rate": {
+        "aliases": ["loop_rate", "loop-rate", "loop", "loops", "routing_loop", "routing-loop"],
+        "name": "Routing Loop Rate",
+        "unit": "%",
+        "higher_is_better": False,
+        "format": "{:.2f}%"
+    },
+    "hops_per_route": {
+        "aliases": ["hops", "hops_per_route", "hp/rt", "h/route", "invocs_per_route"],
+        "name": "Average Hops / Route",
+        "unit": "hops",
+        "higher_is_better": False,
+        "format": "{:.2f}"
+    },
+    "total_invocs": {
+        "aliases": ["total_invocs", "invocs", "invocations", "total_model_invocs", "total-invocs"],
+        "name": "Total Model Invocations",
+        "unit": "hops",
+        "higher_is_better": False,
+        "format": "{:,.0f}"
+    },
+    "phys_drop": {
+        "aliases": ["phys_drop", "drop", "physical_drop", "drops"],
+        "name": "Physical Port Dead-End Drops",
+        "unit": "%",
+        "higher_is_better": False,
+        "format": "{:.2f}%"
+    },
+    "ttl_exceed": {
+        "aliases": ["ttl_exceed", "ttl", "ttl_exceeded", "ttl-exceed"],
+        "name": "TTL Exceeded Rate",
+        "unit": "%",
+        "higher_is_better": False,
+        "format": "{:.2f}%"
+    }
+}
+
+
+def resolve_metric_key(user_input: str) -> Optional[str]:
+    """Resolves a user-provided metric string or alias to a canonical key."""
+    norm = user_input.strip().lower()
+    for key, spec in METRIC_DEFINITIONS.items():
+        if norm == key or norm in spec["aliases"]:
+            return key
+    return None
+
+
+def parse_markdown_table(filepath: str) -> List[Dict[str, Any]]:
+    """
+    Parses an IPA evaluation markdown file and extracts model rows and metric values.
+    """
+    if not os.path.exists(filepath):
+        raise FileNotFoundError(f"Report file '{filepath}' does not exist.")
+
+    with open(filepath, "r", encoding="utf-8") as f:
+        lines = f.readlines()
+
+    table_rows = []
+    header_found = False
+    headers = []
+
+    for line in lines:
+        line_str = line.strip()
+        if not line_str.startswith("|"):
+            continue
+
+        cols = [c.strip() for c in line_str.split("|")[1:-1]]
+        if not cols:
+            continue
+
+        if not header_found:
+            # Check if this line is the table header
+            if "Model Checkpoint" in cols[0]:
+                header_found = True
+                headers = [h.strip() for h in cols]
+            continue
+
+        # Skip separator line (e.g. | :--- | :---: |)
+        if all(re.match(r"^:?-+:?$", c) for c in cols):
+            continue
+
+        if len(cols) != len(headers):
+            continue
+
+        raw_row = dict(zip(headers, cols))
+        model_name = raw_row.get("Model Checkpoint", "").replace("`", "").strip()
+        if not model_name:
+            continue
+
+        parsed_metrics: Dict[str, Any] = {"model": model_name}
+
+        for h, val in raw_row.items():
+            h_norm = h.lower()
+            val_clean = val.replace("`", "").strip()
+
+            if "acc" in h_norm:
+                # Format: "1251730 / 1526429 (82.00%)"
+                pct_match = re.search(r"\((\d+\.?\d*)%\)", val_clean)
+                if pct_match:
+                    parsed_metrics["acc"] = float(pct_match.group(1))
+
+            elif "inf time" in h_norm or "latency" in h_norm:
+                # Format: "297.23 μs"
+                val_match = re.search(r"(\d+\.?\d*)", val_clean)
+                if val_match:
+                    parsed_metrics["inf_time"] = float(val_match.group(1))
+
+            elif "invoc" in h_norm:
+                # Format: "17726 (11.82 hp/rt)" or "17726 (11.82 h/route)"
+                hp_match = re.search(r"\((\d+\.?\d*)\s*(?:hp/rt|h/route)\)", val_clean)
+                if hp_match:
+                    parsed_metrics["hops_per_route"] = float(hp_match.group(1))
+                tot_match = re.search(r"^(\d+)", val_clean)
+                if tot_match:
+                    parsed_metrics["total_invocs"] = int(tot_match.group(1))
+
+            elif "deliv" in h_norm or "reach" in h_norm:
+                # Format: "1500 / 1500 (100.00%)"
+                pct_match = re.search(r"\((\d+\.?\d*)%\)", val_clean)
+                if pct_match:
+                    parsed_metrics["deliv"] = float(pct_match.group(1))
+
+            elif "oracle str" in h_norm:
+                # Format: "1.313x"
+                str_match = re.search(r"(\d+\.?\d*)x?", val_clean)
+                if str_match:
+                    parsed_metrics["oracle_str"] = float(str_match.group(1))
+
+            elif "react str" in h_norm:
+                # Format: "1.285x"
+                str_match = re.search(r"(\d+\.?\d*)x?", val_clean)
+                if str_match:
+                    parsed_metrics["react_str"] = float(str_match.group(1))
+
+            elif "oracle match" in h_norm:
+                # Format: "524 / 1000 (52.40%)" or "52.40%"
+                pct_match = re.search(r"\((\d+\.?\d*)%\)", val_clean) or re.search(r"(\d+\.?\d*)%", val_clean)
+                if pct_match:
+                    parsed_metrics["oracle_match"] = float(pct_match.group(1))
+
+            elif "react match" in h_norm:
+                # Format: "524 / 1000 (52.40%)" or "52.40%"
+                pct_match = re.search(r"\((\d+\.?\d*)%\)", val_clean) or re.search(r"(\d+\.?\d*)%", val_clean)
+                if pct_match:
+                    parsed_metrics["react_match"] = float(pct_match.group(1))
+
+            elif "loop" in h_norm:
+                # Format: "0 (0.00%)" or "0.40% (4)" or "0.00%"
+                pct_match = re.search(r"\((\d+\.?\d*)%\)", val_clean) or re.search(r"(\d+\.?\d*)%", val_clean)
+                if pct_match:
+                    parsed_metrics["loop_rate"] = float(pct_match.group(1))
+
+            elif "phys drop" in h_norm:
+                # Format: "0 (0.00%)"
+                pct_match = re.search(r"\((\d+\.?\d*)%\)", val_clean)
+                if pct_match:
+                    parsed_metrics["phys_drop"] = float(pct_match.group(1))
+
+            elif "ttl exceed" in h_norm:
+                # Format: "0 (0.00%)"
+                pct_match = re.search(r"\((\d+\.?\d*)%\)", val_clean)
+                if pct_match:
+                    parsed_metrics["ttl_exceed"] = float(pct_match.group(1))
+
+        table_rows.append(parsed_metrics)
+
+    return table_rows
+
+
+def shorten_model_name(name: str) -> str:
+    """Shortens lengthy model checkpoint names for clean graph labels."""
+    cleaned = os.path.basename(name)
+    cleaned = re.sub(r"^checkpoints/", "", cleaned)
+    cleaned = re.sub(r"^onnx_out/", "", cleaned)
+    return cleaned
+
+
+def plot_with_matplotlib(
+    data: List[Dict[str, Any]],
+    metrics: List[str],
+    output_path: str,
+    title: str = "Model Comparison",
+    dpi: int = 300
+):
+    """Generates a high-quality static plot using Matplotlib."""
+    import matplotlib.pyplot as plt
+
+    n_metrics = len(metrics)
+    models = [shorten_model_name(d["model"]) for d in data]
+
+    # Setup aesthetic figure layout
+    if n_metrics == 1:
+        fig, axes = plt.subplots(1, 1, figsize=(max(8, len(models) * 0.9), 5.5))
+        axes = [axes]
+    elif n_metrics == 2:
+        fig, axes = plt.subplots(1, 2, figsize=(max(12, len(models) * 1.4), 5.5))
+    elif n_metrics <= 4:
+        fig, axes = plt.subplots(2, 2, figsize=(max(14, len(models) * 1.2), 9))
+        axes = axes.flatten()
+    else:
+        rows = (n_metrics + 2) // 3
+        fig, axes = plt.subplots(rows, 3, figsize=(18, rows * 4.5))
+        axes = axes.flatten()
+
+    colors = ["#2563EB", "#10B981", "#F59E0B", "#8B5CF6", "#EC4899", "#06B6D4", "#EF4444", "#64748B"]
+
+    for i, metric in enumerate(metrics):
+        ax = axes[i]
+        spec = METRIC_DEFINITIONS.get(metric, {"name": metric, "unit": "", "format": "{}"})
+        values = [d.get(metric, 0.0) for d in data]
+
+        col = colors[i % len(colors)]
+        bars = ax.bar(range(len(models)), values, color=col, width=0.62, edgecolor="#1E293B", linewidth=0.8, alpha=0.9)
+
+        ax.set_title(f"{spec['name']} ({spec['unit']})" if spec["unit"] else spec["name"], fontsize=12, fontweight="bold", pad=10)
+        ax.set_xticks(range(len(models)))
+        ax.set_xticklabels(models, rotation=35, ha="right", fontsize=9, fontweight="normal")
+        ax.grid(axis="y", linestyle="--", alpha=0.4, zorder=0)
+        ax.set_axisbelow(True)
+
+        # Dynamic y-axis scaling
+        min_v = min(values) if values else 0.0
+        max_v = max(values) if values else 1.0
+        margin = (max_v - min_v) * 0.18 if (max_v - min_v) > 0 else 0.1
+        if min_v >= 0 and metric in ["acc", "deliv"]:
+            ax.set_ylim(max(0, min_v - margin * 1.5), min(100.5, max_v + margin))
+        elif min_v >= 1.0 and "str" in metric:
+            ax.set_ylim(max(0.9, min_v - margin), max_v + margin)
+        else:
+            ax.set_ylim(max(0, min_v - margin * 0.5), max_v + margin)
+
+        # Annotate numbers on top of bars
+        for bar, val in zip(bars, values):
+            h = bar.get_height()
+            formatted_val = spec["format"].format(val)
+            ax.annotate(
+                formatted_val,
+                xy=(bar.get_x() + bar.get_width() / 2, h),
+                xytext=(0, 4),
+                textcoords="offset points",
+                ha="center",
+                va="bottom",
+                fontsize=8,
+                fontweight="bold",
+                color="#0F172A"
+            )
+
+    # Hide extra unused subplots if any
+    for j in range(n_metrics, len(axes)):
+        fig.delaxes(axes[j])
+
+    fig.suptitle(title, fontsize=15, fontweight="bold", y=0.99)
+    plt.tight_layout()
+
+    os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
+    plt.savefig(output_path, dpi=dpi, bbox_inches="tight")
+    plt.close()
+    print(f"📊 Saved static plot to: {output_path}")
+
+
+def plot_with_plotly(
+    data: List[Dict[str, Any]],
+    metrics: List[str],
+    output_path: str,
+    title: str = "Model Comparison"
+):
+    """Generates an interactive HTML plot using Plotly."""
+    import plotly.graph_objects as go
+    from plotly.subplots import make_subplots
+
+    n_metrics = len(metrics)
+    models = [shorten_model_name(d["model"]) for d in data]
+
+    if n_metrics == 1:
+        rows, cols = 1, 1
+    elif n_metrics == 2:
+        rows, cols = 1, 2
+    elif n_metrics <= 4:
+        rows, cols = 2, 2
+    else:
+        rows = (n_metrics + 2) // 3
+        cols = 3
+
+    subplot_titles = [f"{METRIC_DEFINITIONS[m]['name']} ({METRIC_DEFINITIONS[m]['unit']})" if METRIC_DEFINITIONS[m]['unit'] else METRIC_DEFINITIONS[m]['name'] for m in metrics]
+
+    fig = make_subplots(
+        rows=rows,
+        cols=cols,
+        subplot_titles=subplot_titles,
+        vertical_spacing=0.18,
+        horizontal_spacing=0.08
+    )
+
+    colors = ["#2563EB", "#10B981", "#F59E0B", "#8B5CF6", "#EC4899", "#06B6D4", "#EF4444", "#64748B"]
+
+    for i, metric in enumerate(metrics):
+        r = (i // cols) + 1
+        c = (i % cols) + 1
+        spec = METRIC_DEFINITIONS[metric]
+        values = [d.get(metric, 0.0) for d in data]
+        text_labels = [spec["format"].format(v) for v in values]
+
+        bar = go.Bar(
+            x=models,
+            y=values,
+            name=spec["name"],
+            text=text_labels,
+            textposition="outside",
+            marker=dict(color=colors[i % len(colors)], line=dict(color="#1E293B", width=1)),
+            showlegend=False,
+            hovertemplate=f"<b>%{{x}}</b><br>{spec['name']}: %{{y}} {spec['unit']}<extra></extra>"
+        )
+        fig.add_trace(bar, row=r, col=c)
+
+    fig.update_layout(
+        title=dict(text=f"<b>{title}</b>", font=dict(size=18, family="Arial")),
+        template="plotly_white",
+        height=max(480, rows * 360),
+        margin=dict(t=80, b=100, l=60, r=40)
+    )
+
+    fig.update_xaxes(tickangle=-35, tickfont=dict(size=10))
+
+    os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
+    fig.write_html(output_path, include_plotlyjs="cdn")
+    print(f"🌐 Saved interactive HTML plot to: {output_path}")
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Generate comparison graphs (Matplotlib PNG/PDF and Plotly HTML) from IPA evaluation tables.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""Available Metrics:
+  acc             : Per-Hop Accuracy (%)
+  inf_time        : Inference Latency (μs)
+  oracle_str      : Path Distance Stretch vs Global Oracle (x)
+  react_str       : Path Distance Stretch vs Local Reactive (x)
+  deliv           : Reachable Destination Delivery Rate (%)
+  oracle_match    : Exact Path Match vs Global Oracle (%)
+  react_match     : Exact Path Match vs Local Reactive (%)
+  loop_rate       : Routing Loop Rate (%)
+  hops_per_route  : Average Hops per Route
+  total_invocs    : Total Model Invocations (raw count)
+  phys_drop       : Physical Port Dead-End Drops (%)
+  ttl_exceed      : TTL Exceeded Rate (%)
+        """
+    )
+    parser.add_argument("--file", "-f", type=str, nargs="+", required=True, help="Path(s) to markdown evaluation table (.md file(s)).")
+    parser.add_argument(
+        "--metrics", "-m", type=str, nargs="+", default=None,
+        help="Space-separated list of metrics to plot (e.g., -m acc oracle_str inf_time). Defaults to ['acc', 'oracle_str', 'inf_time', 'deliv']."
+    )
+    parser.add_argument("--all-metrics", "-a", action="store_true", help="Plot all available metrics in a grid.")
+    parser.add_argument(
+        "--format", choices=["png", "pdf", "svg", "html", "both", "all"], default="both",
+        help="Output format: 'both' (PNG + HTML, default), 'png', 'pdf', 'svg', 'html', or 'all'."
+    )
+    parser.add_argument("--output", "-o", type=str, default=None, help="Custom output filename or directory path.")
+    parser.add_argument(
+        "--filter-models", "--filter", type=str, nargs="+", default=None,
+        help="Filter to include models containing these keywords (default: all keywords must match, e.g. --filter 42ft st_ .onnx)."
+    )
+    parser.add_argument(
+        "--filter-any", "--filter-or", action="store_true",
+        help="Match models containing ANY of the filter keywords instead of ALL (OR logic)."
+    )
+    parser.add_argument("--sort-by", type=str, default=None, help="Sort models by a metric before plotting (e.g. --sort-by acc or --sort-by oracle_str).")
+    parser.add_argument("--sort-desc", action="store_true", help="Sort in descending order (default: ascending, except for acc/deliv where descending is standard).")
+    parser.add_argument("--title", "-t", type=str, default=None, help="Custom chart title.")
+
+    args = parser.parse_args()
+
+    for file_path in args.file:
+        # 1. Parse rows from Markdown
+        try:
+            rows = parse_markdown_table(file_path)
+        except Exception as e:
+            print(f"Error parsing '{file_path}': {e}", file=sys.stderr)
+            continue
+
+        if not rows:
+            print(f"No valid model rows found in '{file_path}'.", file=sys.stderr)
+            continue
+
+        # 2. Filter models if specified
+        if args.filter_models:
+            # Flatten any space-separated strings
+            raw_keywords = []
+            for item in args.filter_models:
+                raw_keywords.extend(item.strip().split())
+            keywords = [k.lower() for k in raw_keywords if k.strip()]
+
+            if args.filter_any:
+                filtered = [r for r in rows if any(k in r["model"].lower() for k in keywords)]
+            else:
+                filtered = [r for r in rows if all(k in r["model"].lower() for k in keywords)]
+
+            if not filtered:
+                match_mode = "ANY" if args.filter_any else "ALL"
+                print(f"Warning: No models matched {match_mode} filter keywords {keywords} in '{file_path}'. Using all models.")
+            else:
+                rows = filtered
+
+        # 3. Determine metrics to plot
+        if args.all_metrics:
+            chosen_metrics = list(METRIC_DEFINITIONS.keys())
+        elif args.metrics:
+            chosen_metrics = []
+            for m in args.metrics:
+                key = resolve_metric_key(m)
+                if key:
+                    if key not in chosen_metrics:
+                        chosen_metrics.append(key)
+                else:
+                    print(f"Warning: Unrecognized metric '{m}'. Skipping. Valid metrics: {list(METRIC_DEFINITIONS.keys())}")
+            if not chosen_metrics:
+                print(f"Error: No valid metrics selected for '{file_path}'.", file=sys.stderr)
+                continue
+        else:
+            chosen_metrics = ["acc", "oracle_str", "inf_time", "deliv"]
+
+        # Filter out metrics that are not present in the data
+        valid_metrics = [m for m in chosen_metrics if any(m in r for r in rows)]
+        if not valid_metrics:
+            print(f"Error: None of the selected metrics {chosen_metrics} were found in '{file_path}'.", file=sys.stderr)
+            continue
+
+        # 4. Sort models if requested
+        if args.sort_by:
+            sort_key = resolve_metric_key(args.sort_by)
+            if sort_key:
+                higher_better = METRIC_DEFINITIONS[sort_key]["higher_is_better"]
+                descending = args.sort_desc or (higher_better and not args.sort_desc)
+                rows.sort(key=lambda r: r.get(sort_key, 0.0), reverse=descending)
+            else:
+                print(f"Warning: Invalid sort metric '{args.sort_by}'.")
+
+        # 5. Determine output filepaths
+        base_name = os.path.splitext(os.path.basename(file_path))[0]
+        out_dir = "test_results/plots"
+        if args.output:
+            if len(args.file) > 1 or os.path.isdir(args.output) or args.output.endswith("/"):
+                out_dir = args.output
+                base_out = os.path.join(out_dir, base_name)
+            else:
+                base_out = os.path.splitext(args.output)[0]
+                out_dir = os.path.dirname(base_out) or "."
+        else:
+            base_out = os.path.join(out_dir, base_name)
+
+        chart_title = args.title or f"IPA Evaluation Comparison: {base_name.replace('_', ' ').title()}"
+
+        # 6. Generate graphs based on chosen format
+        fmt = args.format.lower()
+        if fmt in ["png", "both", "all"]:
+            plot_with_matplotlib(rows, valid_metrics, f"{base_out}.png", title=chart_title)
+
+        if fmt in ["pdf", "all"]:
+            plot_with_matplotlib(rows, valid_metrics, f"{base_out}.pdf", title=chart_title)
+
+        if fmt in ["svg", "all"]:
+            plot_with_matplotlib(rows, valid_metrics, f"{base_out}.svg", title=chart_title)
+
+        if fmt in ["html", "both", "all"]:
+            plot_with_plotly(rows, valid_metrics, f"{base_out}.html", title=chart_title)
+
+
+if __name__ == "__main__":
+    main()
