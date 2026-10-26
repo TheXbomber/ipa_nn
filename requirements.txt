@@ -13,6 +13,7 @@ onnxruntime>=1.17.0
 onnxscript>=0.1.0
 
 # Visualization & Graphics
+matplotlib>=3.7.0
 plotly>=5.0.0
 pillow>=10.0.0
 
