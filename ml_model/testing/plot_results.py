@@ -433,7 +433,10 @@ def main():
         "--format", choices=["png", "pdf", "svg", "html", "both", "all"], default="both",
         help="Output format: 'both' (PNG + HTML, default), 'png', 'pdf', 'svg', 'html', or 'all'."
     )
-    parser.add_argument("--output", "-o", type=str, default=None, help="Custom output filename or directory path.")
+    parser.add_argument(
+        "--output", "-o", type=str, default=None,
+        help="Custom output filename or directory path (bare filenames default to test_results/plots/)."
+    )
     parser.add_argument(
         "--filter-models", "--filter", type=str, nargs="+", default=None,
         help="Filter to include models containing these keywords (default: all keywords must match, e.g. --filter 42ft st_ .onnx)."
@@ -515,16 +518,24 @@ def main():
 
         # 5. Determine output filepaths
         base_name = os.path.splitext(os.path.basename(file_path))[0]
-        out_dir = "test_results/plots"
+        default_dir = "test_results/plots"
+
         if args.output:
-            if len(args.file) > 1 or os.path.isdir(args.output) or args.output.endswith("/"):
-                out_dir = args.output
+            raw_out = args.output.strip()
+            # If multiple input files or user passed a directory path ending with /
+            if len(args.file) > 1 or os.path.isdir(raw_out) or raw_out.endswith("/") or raw_out.endswith("\\"):
+                out_dir = raw_out
                 base_out = os.path.join(out_dir, base_name)
             else:
-                base_out = os.path.splitext(args.output)[0]
-                out_dir = os.path.dirname(base_out) or "."
+                out_no_ext = os.path.splitext(raw_out)[0]
+                # If only a filename was given without a directory path (e.g. -o my_plot or -o my_plot.png),
+                # save it in the default plots directory (test_results/plots/)
+                if os.path.dirname(out_no_ext) == "":
+                    base_out = os.path.join(default_dir, out_no_ext)
+                else:
+                    base_out = out_no_ext
         else:
-            base_out = os.path.join(out_dir, base_name)
+            base_out = os.path.join(default_dir, base_name)
 
         chart_title = args.title or f"IPA Evaluation Comparison: {base_name.replace('_', ' ').title()}"
 
