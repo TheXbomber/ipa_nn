@@ -99,7 +99,9 @@ def process_timestep_task(task_tuple):
         min_elevation_deg=args.min_elevation,
         inter_plane_strategy=args.inter_plane_strategy,
         gsl_strategy=args.gsl_strategy,
-        max_gsl_links=args.max_gsl_links
+        max_gsl_links=args.max_gsl_links,
+        k_paths=getattr(args, 'k_paths', 2),
+        weight_alpha=getattr(args, 'weight_alpha', 1.0)
     )
     
     # Run simulation step at time t
@@ -231,6 +233,7 @@ def process_timestep_task(task_tuple):
             'type': data['type'],
             'weight': float(data['weight']),
             'distance': float(data['distance']),
+            'usage_count': int(data.get('usage_count', 1)),
             'failed': is_failed
         })
         
@@ -303,7 +306,9 @@ def main():
     parser.add_argument("--max-failures", "-k", type=int, default=6, help="Maximum number of simultaneous link failures K (default: 6).")
     parser.add_argument("--max-isl", type=float, default=4500000.0, help="Maximum ISL distance in meters (default: 4500000.0 = 4500km).")
     parser.add_argument("--min-elevation", type=float, default=25.0, help="Minimum GSL elevation threshold in degrees (default: 25.0).")
-    parser.add_argument("--inter-plane-strategy", type=str, default="closest", choices=["grid", "closest", "closest_adj_plane", "furthest", "plane_agnostic", "knn", "none"], help="Strategy for inter-plane ISLs: 'closest' (closest across any plane), 'closest_adj_plane' (closest in adjacent plane), 'furthest' (furthest across any plane), 'grid', or 'none' (default: 'closest').")
+    parser.add_argument("--inter-plane-strategy", "--topology-strategy", dest="inter_plane_strategy", type=str, default="closest", choices=["grid", "closest", "closest_adj_plane", "furthest", "plane_agnostic", "knn", "gs_k_paths", "gs_paths", "none"], help="Strategy for network topology: 'closest' (default), 'closest_adj_plane', 'grid', 'gs_k_paths' (demand-driven k-shortest edge-disjoint paths between ground stations), or 'none'.")
+    parser.add_argument("--k-paths", type=int, default=2, help="Number of edge-disjoint shortest paths per ground station pair in gs_k_paths strategy (default: 2).")
+    parser.add_argument("--weight-alpha", type=float, default=1.0, help="Backbone preference scaling factor for gs_k_paths: weight = distance / (1 + alpha * (usage_count - 1)) (default: 1.0).")
     parser.add_argument("--gsl-strategy", type=str, default="closest_k", choices=["closest", "closest_k", "all_visible"], help="Strategy for GSL connections ('closest', 'closest_k', or 'all_visible', default: 'closest_k').")
     parser.add_argument("--max-gsl-links", type=int, default=8, help="Maximum GSL links per Ground Station for closest_k strategy (default: 8).")
     parser.add_argument("--seed", type=int, default=42, help="Random seed for reproducibility (default: 42).")

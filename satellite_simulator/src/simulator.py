@@ -16,7 +16,7 @@ class SatelliteRoutingSimulator:
                  max_isl_distance: float = 4500000.0, min_elevation_deg: float = 25.0,
                  inter_plane_strategy: str = 'closest', gsl_strategy: str = 'closest_k',
                  max_gsl_links: int = 8, max_node_degree: int = 8, max_inter_isl: int = 2,
-                 atmosphere_margin_m: float = 80000.0):
+                 atmosphere_margin_m: float = 80000.0, k_paths: int = 2, weight_alpha: float = 1.0):
         
         self.constellation = constellation
         self.ground_stations = ground_stations
@@ -31,7 +31,9 @@ class SatelliteRoutingSimulator:
             max_gsl_links=max_gsl_links,
             max_node_degree=max_node_degree,
             max_inter_isl=max_inter_isl,
-            atmosphere_margin_m=atmosphere_margin_m
+            atmosphere_margin_m=atmosphere_margin_m,
+            k_paths=k_paths,
+            weight_alpha=weight_alpha
         )
         
         self.routing_solver = RoutingSolver()
