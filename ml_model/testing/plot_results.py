@@ -258,13 +258,14 @@ def plot_with_matplotlib(
     metrics: List[str],
     output_path: str,
     title: str = "Model Comparison",
+    xlabel: Optional[str] = None,
     dpi: int = 300
 ):
     """Generates a high-quality static plot using Matplotlib."""
     import matplotlib.pyplot as plt
 
     n_metrics = len(metrics)
-    models = [shorten_model_name(d["model"]) for d in data]
+    models = [d.get("display_name") or shorten_model_name(d["model"]) for d in data]
 
     # Setup aesthetic figure layout
     if n_metrics == 1:
@@ -293,6 +294,8 @@ def plot_with_matplotlib(
         ax.set_title(f"{spec['name']} ({spec['unit']})" if spec["unit"] else spec["name"], fontsize=12, fontweight="bold", pad=10)
         ax.set_xticks(range(len(models)))
         ax.set_xticklabels(models, rotation=35, ha="right", fontsize=9, fontweight="normal")
+        if xlabel:
+            ax.set_xlabel(xlabel, fontsize=10, fontweight="bold", labelpad=8)
         ax.grid(axis="y", linestyle="--", alpha=0.4, zorder=0)
         ax.set_axisbelow(True)
 
@@ -340,14 +343,15 @@ def plot_with_plotly(
     data: List[Dict[str, Any]],
     metrics: List[str],
     output_path: str,
-    title: str = "Model Comparison"
+    title: str = "Model Comparison",
+    xlabel: Optional[str] = None
 ):
     """Generates an interactive HTML plot using Plotly."""
     import plotly.graph_objects as go
     from plotly.subplots import make_subplots
 
     n_metrics = len(metrics)
-    models = [shorten_model_name(d["model"]) for d in data]
+    models = [d.get("display_name") or shorten_model_name(d["model"]) for d in data]
 
     if n_metrics == 1:
         rows, cols = 1, 1
@@ -397,7 +401,10 @@ def plot_with_plotly(
         margin=dict(t=80, b=100, l=60, r=40)
     )
 
-    fig.update_xaxes(tickangle=-35, tickfont=dict(size=10))
+    if xlabel:
+        fig.update_xaxes(title_text=f"<b>{xlabel}</b>", tickangle=-35, tickfont=dict(size=10), title_font=dict(size=11, family="Arial"))
+    else:
+        fig.update_xaxes(tickangle=-35, tickfont=dict(size=10))
 
     os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
     fig.write_html(output_path, include_plotlyjs="cdn")
@@ -445,9 +452,21 @@ def main():
         "--filter-any", "--filter-or", action="store_true",
         help="Match models containing ANY of the filter keywords instead of ALL (OR logic)."
     )
+    parser.add_argument(
+        "--model-names", "--names", "--labels", type=str, nargs="+", default=None,
+        help="Custom display names for models on graphs. Can be positional (1:1 matching models in table) or key=value / key:value pairs (e.g. --names 'PyTorch FP32' 'ONNX INT8' or --names 'closest=Baseline' 'norm=LayerNorm')."
+    )
+    parser.add_argument(
+        "--rename", type=str, nargs="+", default=None,
+        help="Rename models on graphs using key=value or key:value mappings (e.g. --rename 'closest=Baseline' 'norm=LayerNorm')."
+    )
     parser.add_argument("--sort-by", type=str, default=None, help="Sort models by a metric before plotting (e.g. --sort-by acc or --sort-by oracle_str).")
     parser.add_argument("--sort-desc", action="store_true", help="Sort in descending order (default: ascending, except for acc/deliv where descending is standard).")
     parser.add_argument("--title", "-t", type=str, default=None, help="Custom chart title.")
+    parser.add_argument(
+        "--xlabel", "--x-label", type=str, default=None,
+        help="Custom label for the X axis (e.g. --xlabel 'Model Architecture' or --xlabel 'Hidden Dimension')."
+    )
 
     args = parser.parse_args()
 
@@ -482,7 +501,45 @@ def main():
             else:
                 rows = filtered
 
-        # 3. Determine metrics to plot
+        # 3. Apply custom model names / rename rules if specified
+        rename_rules = {}
+        if args.rename:
+            for r_rule in args.rename:
+                if "=" in r_rule:
+                    k, v = r_rule.split("=", 1)
+                    rename_rules[k.strip()] = v.strip()
+                elif ":" in r_rule:
+                    k, v = r_rule.split(":", 1)
+                    rename_rules[k.strip()] = v.strip()
+
+        if args.model_names:
+            is_mapping = any("=" in item or ":" in item for item in args.model_names)
+            if is_mapping:
+                for item in args.model_names:
+                    if "=" in item:
+                        k, v = item.split("=", 1)
+                        rename_rules[k.strip()] = v.strip()
+                    elif ":" in item:
+                        k, v = item.split(":", 1)
+                        rename_rules[k.strip()] = v.strip()
+            else:
+                if len(args.model_names) != len(rows):
+                    print(f"Notice: Provided {len(args.model_names)} custom name(s) for {len(rows)} model(s) in '{file_path}'. Mapping positionally in order.")
+                for idx, row in enumerate(rows):
+                    if idx < len(args.model_names):
+                        row["display_name"] = args.model_names[idx].strip()
+                        row["model"] = args.model_names[idx].strip()
+
+        if rename_rules:
+            for row in rows:
+                curr_name = row.get("display_name") or row["model"]
+                for k, v in rename_rules.items():
+                    if k.lower() in curr_name.lower():
+                        row["display_name"] = v
+                        row["model"] = v
+                        break
+
+        # 4. Determine metrics to plot
         if args.all_metrics:
             chosen_metrics = list(METRIC_DEFINITIONS.keys())
         elif args.metrics:
@@ -542,16 +599,16 @@ def main():
         # 6. Generate graphs based on chosen format
         fmt = args.format.lower()
         if fmt in ["png", "both", "all"]:
-            plot_with_matplotlib(rows, valid_metrics, f"{base_out}.png", title=chart_title)
+            plot_with_matplotlib(rows, valid_metrics, f"{base_out}.png", title=chart_title, xlabel=args.xlabel)
 
         if fmt in ["pdf", "all"]:
-            plot_with_matplotlib(rows, valid_metrics, f"{base_out}.pdf", title=chart_title)
+            plot_with_matplotlib(rows, valid_metrics, f"{base_out}.pdf", title=chart_title, xlabel=args.xlabel)
 
         if fmt in ["svg", "all"]:
-            plot_with_matplotlib(rows, valid_metrics, f"{base_out}.svg", title=chart_title)
+            plot_with_matplotlib(rows, valid_metrics, f"{base_out}.svg", title=chart_title, xlabel=args.xlabel)
 
         if fmt in ["html", "both", "all"]:
-            plot_with_plotly(rows, valid_metrics, f"{base_out}.html", title=chart_title)
+            plot_with_plotly(rows, valid_metrics, f"{base_out}.html", title=chart_title, xlabel=args.xlabel)
 
 
 if __name__ == "__main__":

@@ -19,13 +19,19 @@ def main():
     parser.add_argument("--no-cache", action="store_true", default=False, help="Disable reading/writing fast disk cache (pyg_cache.pt) and re-parse raw JSONL files.")
     parser.add_argument("--filter-models", "--filter", type=str, nargs="+", default=None, help="Filter to only evaluate models containing these keywords (default: ALL keywords must match, e.g. --filter 42ft st_ .onnx).")
     parser.add_argument("--filter-any", "--filter-or", action="store_true", default=False, help="Match models containing ANY of the filter keywords instead of ALL (OR logic).")
+    parser.add_argument("--model-names", "--names", "--labels", type=str, nargs="+", default=None, help="Custom display names for models. Can be positional (1:1 matching model count) or key=value / key:value pairs (e.g. --names 'PyTorch FP32' 'ONNX INT8' or --names 'st_closest=Student' 'tc_closest=Teacher').")
+    parser.add_argument("--rename", type=str, nargs="+", default=None, help="Rename models using key=value or key:value mappings (e.g. --rename 'closest=Baseline' 'norm=LayerNorm').")
     parser.add_argument("--save-md", "--output-md", "-o", type=str, nargs="?", const="test_results/eval_results.md", default=None, help="Save evaluation results as a formatted markdown (.md) table. Can specify a filepath or defaults to 'test_results/eval_results.md'.")
     args = parser.parse_args()
 
     import torch
     import io
     import glob
+    import re
     from torch.utils.data import DataLoader
+
+    def natural_sort_key(s: str):
+        return [int(text) if text.isdigit() else text.lower() for text in re.split(r'(\d+)', s)]
 
     script_dir = os.path.dirname(os.path.abspath(__file__))
     ml_model_dir = os.path.dirname(script_dir)
@@ -60,45 +66,44 @@ def main():
         val_dataset = torch.utils.data.Subset(val_dataset, range(args.num_snaps))
     loader = DataLoader(val_dataset, batch_size=1, shuffle=False, collate_fn=collate_snapshots)
 
-    cols = [
-        ('Model Checkpoint', 50),
-        ('Per-Hop Acc', 28),
-        ('Inf Time', 10),
-        ('Model Invocs', 22),
-        ('Reachable Deliv', 22),
-        ('Oracle Str', 10),
-        ('React Str', 10),
-    ]
-    if args.eval_path_match:
-        cols.extend([
-            ('Oracle Match', 12),
-            ('React Match', 12),
-        ])
-    if args.detect_loops:
-        cols.append(('Loop Rate', 12))
-    cols.extend([
-        ('Phys Drop', 12),
-        ('TTL Exceed', 12),
-    ])
-
-    header_line = " | ".join(f"{name:<{w}}" for name, w in cols)
-    border_line = "=" * len(header_line)
-    header_printed = False
-    md_rows = []
-
     model_paths = []
+    inline_names = {}
     for m in args.models:
-        if os.path.isdir(m):
-            found_models = sorted(glob.glob(os.path.join(m, "*.pt")) + glob.glob(os.path.join(m, "*.onnx")))
+        custom_name = None
+        target_path = m
+        if "=" in m and not os.path.exists(m):
+            part1, part2 = m.split("=", 1)
+            part1_s = part1.strip()
+            part2_s = part2.strip()
+            if os.path.exists(part2_s) or glob.glob(part2_s):
+                custom_name = part1_s
+                target_path = part2_s
+            elif os.path.exists(part1_s) or glob.glob(part1_s):
+                custom_name = part2_s
+                target_path = part1_s
+
+        if os.path.isdir(target_path):
+            found_models = sorted(
+                glob.glob(os.path.join(target_path, "*.pt")) + glob.glob(os.path.join(target_path, "*.onnx")),
+                key=natural_sort_key
+            )
             if not found_models:
-                print(f"Warning: No .pt or .onnx models found in directory '{m}'", flush=True)
-            model_paths.extend(found_models)
+                print(f"Warning: No .pt or .onnx models found in directory '{target_path}'", flush=True)
+            for p in found_models:
+                model_paths.append(p)
+                if custom_name:
+                    inline_names[os.path.abspath(p)] = f"{custom_name} ({os.path.basename(p)})"
         else:
-            matching = sorted(glob.glob(m))
+            matching = sorted(glob.glob(target_path), key=natural_sort_key)
             if matching:
-                model_paths.extend(matching)
+                for p in matching:
+                    model_paths.append(p)
+                    if custom_name:
+                        inline_names[os.path.abspath(p)] = custom_name
             else:
-                model_paths.append(m)
+                model_paths.append(target_path)
+                if custom_name:
+                    inline_names[os.path.abspath(target_path)] = custom_name
 
     # Deduplicate while preserving order
     seen = set()
@@ -135,6 +140,76 @@ def main():
     if not model_paths:
         print("Error: No valid model checkpoint files found to evaluate.", flush=True)
         return
+
+    # Build final mapping of model path -> display name
+    display_name_map = {}
+    display_name_map.update(inline_names)
+
+    rename_rules = {}
+    if args.rename:
+        for r in args.rename:
+            if "=" in r:
+                k, v = r.split("=", 1)
+                rename_rules[k.strip()] = v.strip()
+            elif ":" in r:
+                k, v = r.split(":", 1)
+                rename_rules[k.strip()] = v.strip()
+
+    if args.model_names:
+        is_mapping = any("=" in item or ":" in item for item in args.model_names)
+        if is_mapping:
+            for item in args.model_names:
+                if "=" in item:
+                    k, v = item.split("=", 1)
+                    rename_rules[k.strip()] = v.strip()
+                elif ":" in item:
+                    k, v = item.split(":", 1)
+                    rename_rules[k.strip()] = v.strip()
+        else:
+            if len(args.model_names) != len(model_paths):
+                print(f"Notice: Provided {len(args.model_names)} custom name(s) for {len(model_paths)} model(s). Mapping positionally in order.", flush=True)
+            for idx, p in enumerate(model_paths):
+                if idx < len(args.model_names):
+                    display_name_map[os.path.abspath(p)] = args.model_names[idx].strip()
+
+    for p in model_paths:
+        abs_p = os.path.abspath(p)
+        base_name = os.path.basename(p)
+        if abs_p not in display_name_map:
+            for k, v in rename_rules.items():
+                if k.lower() in base_name.lower() or k.lower() in p.lower():
+                    display_name_map[abs_p] = v
+                    break
+        if abs_p not in display_name_map:
+            display_name_map[abs_p] = base_name
+
+    model_col_w = max(50, max((len(name) for name in display_name_map.values()), default=50) + 2)
+
+    cols = [
+        ('Model Checkpoint', model_col_w),
+        ('Per-Hop Acc', 28),
+        ('Inf Time', 10),
+        ('Model Invocs', 22),
+        ('Reachable Deliv', 22),
+        ('Oracle Str', 10),
+        ('React Str', 10),
+    ]
+    if args.eval_path_match:
+        cols.extend([
+            ('Oracle Match', 12),
+            ('React Match', 12),
+        ])
+    if args.detect_loops:
+        cols.append(('Loop Rate', 12))
+    cols.extend([
+        ('Phys Drop', 12),
+        ('TTL Exceed', 12),
+    ])
+
+    header_line = " | ".join(f"{name:<{w}}" for name, w in cols)
+    border_line = "=" * len(header_line)
+    header_printed = False
+    md_rows = []
 
     for ckpt_path in model_paths:
         if not os.path.exists(ckpt_path):
@@ -244,9 +319,9 @@ def main():
             print(border_line, flush=True)
             header_printed = True
 
-        model_name = os.path.basename(ckpt_path)
+        model_name = display_name_map.get(os.path.abspath(ckpt_path), os.path.basename(ckpt_path))
         row_vals = [
-            (model_name, 50),
+            (model_name, model_col_w),
             (acc, 28),
             (inf_time, 10),
             (model_invocs, 22),
