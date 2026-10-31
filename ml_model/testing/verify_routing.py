@@ -114,7 +114,7 @@ def get_snapshot_eval_cache(data, target_dst_idx=None, max_routes_per_snap=None,
 
             for sat_src in g_sat_only.nodes():
                 if sat_src not in sat_paths:
-                    table_all[gs_dst][sat_src] = max_degree
+                    table_all[gs_dst][sat_src] = None
                     continue
 
                 if full_topo_graph.has_edge(sat_src, gs_dst):
@@ -139,9 +139,9 @@ def get_snapshot_eval_cache(data, target_dst_idx=None, max_routes_per_snap=None,
                     if next_sat in nbrs[:max_degree]:
                         table_all[gs_dst][sat_src] = nbrs.index(next_sat)
                     else:
-                        table_all[gs_dst][sat_src] = max_degree
+                        table_all[gs_dst][sat_src] = None
                 else:
-                    table_all[gs_dst][sat_src] = max_degree
+                    table_all[gs_dst][sat_src] = None
 
             for gs_src in gs_nodes:
                 if gs_src == gs_dst:
@@ -163,13 +163,13 @@ def get_snapshot_eval_cache(data, target_dst_idx=None, max_routes_per_snap=None,
                     if best_uplink_sat in nbrs[:max_degree]:
                         table_all[gs_dst][gs_src] = nbrs.index(best_uplink_sat)
                     else:
-                        table_all[gs_dst][gs_src] = max_degree
+                        table_all[gs_dst][gs_src] = None
 
         else:
             sat_dst = dst
             for sat_src in g_sat_only.nodes():
                 if sat_src == sat_dst:
-                    table_all[sat_dst][sat_src] = max_degree
+                    table_all[sat_dst][sat_src] = None
                     continue
                 if sat_src in sat_paths:
                     distances, paths = sat_paths[sat_src]
@@ -179,9 +179,9 @@ def get_snapshot_eval_cache(data, target_dst_idx=None, max_routes_per_snap=None,
                         if next_sat in nbrs[:max_degree]:
                             table_all[sat_dst][sat_src] = nbrs.index(next_sat)
                         else:
-                            table_all[sat_dst][sat_src] = max_degree
+                            table_all[sat_dst][sat_src] = None
                     else:
-                        table_all[sat_dst][sat_src] = max_degree
+                        table_all[sat_dst][sat_src] = None
 
             for gs_src in gs_nodes:
                 gs_src_nbrs = [(nbr, full_topo_graph[gs_src][nbr].get('weight', 1.0)) for nbr in full_topo_graph.neighbors(gs_src) if nbr in g_sat_only]
@@ -200,7 +200,7 @@ def get_snapshot_eval_cache(data, target_dst_idx=None, max_routes_per_snap=None,
                     if best_uplink_sat in nbrs[:max_degree]:
                         table_all[sat_dst][gs_src] = nbrs.index(best_uplink_sat)
                     else:
-                        table_all[sat_dst][gs_src] = max_degree
+                        table_all[sat_dst][gs_src] = None
 
     eval_cache = {
         'active_g': active_g,
@@ -217,7 +217,7 @@ def get_snapshot_eval_cache(data, target_dst_idx=None, max_routes_per_snap=None,
         data._eval_cache = eval_cache
     return eval_cache
 
-def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, routing_mode="loose_pif", target_destination=None, only_model_routes=False, eval_path_match=False, detect_loops=False, max_routes_per_snap=None, use_cache=True):
+def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, routing_mode="loose_pif", target_destination=None, only_model_routes=False, eval_path_match=False, detect_loops=False, max_routes_per_snap=None, use_cache=True, mask_dead_ports=True):
     import torch
     import math
     import time
@@ -228,14 +228,6 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
     except ImportError:
         from model import GCNRouter, ResGATRouter
 
-    """
-    Evaluates both dataset hop accuracy and simulates true end-to-end hop-by-hop IPA packet
-    walks across the network graph matching Section V (Fig 3 & Fig 4) of Polverini et al.
-    Supports 3 routing modes:
-      - 'loose_pif': Use static Dijkstra table. On link failure, fall back to model, then return to table on next hop if UP.
-      - 'strict_pif': Use static Dijkstra table. On link failure, fall back to model and stick to model for remaining hops.
-      - 'full_ipa': Always use model for all hops.
-    """
     model.eval()
     is_gcn = hasattr(model, 'conv1') or hasattr(model, 'convs') or isinstance(model, GCNRouter) or isinstance(model, ResGATRouter)
     solver_cls = get_routing_solver_cls()
@@ -243,10 +235,7 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
     
     total_samples = 0
     correct_hops = 0
-    drop_predictions = 0
-    forward_predictions = 0
     
-    # End-to-end routing metrics
     total_simulated_routes = 0
     routes_with_model = 0
     total_model_hops = 0
@@ -258,21 +247,18 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
     reachable_successful_routes = 0
     exact_path_matches = 0
     loop_routes = 0
-    faulty_interface_routes = 0
     dropped_routes = 0
     ttl_exceeded_routes = 0
     path_stretches = []
 
-    # Local Dijkstra (Reactive online failure discovery) metrics
     reactive_exact_path_matches = 0
     reactive_path_stretches = []
 
-    # Inference Latency tracking
     total_inf_time_s = 0.0
     total_inf_hops = 0
 
     mode_scope = " (ONLY routes using model decisions)" if only_model_routes else ""
-    print(f"\nStarting IPA Path & Hop-Level Verification (Routing Mode: '{routing_mode}'{mode_scope})...")
+    print(f"\nStarting IPA Path & Hop-Level Verification (Routing Mode: '{routing_mode}'{mode_scope}, Mask Dead Ports: {mask_dead_ports})...")
     
     with torch.no_grad():
         pbar = tqdm(loader, desc="Simulating Packet Walks", unit="snap", leave=False)
@@ -288,7 +274,6 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
             has_node_ids = (node_ids is not None and len(node_ids) == num_nodes)
             idx_to_id = {i: nid for i, nid in enumerate(node_ids)} if has_node_ids else {}
 
-            # Resolve target destination if specified or auto-detect from dataset sample dst_idx
             target_dst_idx = None
             if target_destination is not None and has_node_ids:
                 target_str = str(target_destination).strip().lower()
@@ -302,7 +287,7 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
                 if len(unique_dsts) == 1:
                     target_dst_idx = unique_dsts[0]
 
-            # --- Per-Hop Accuracy vs LOCAL Ground Truth ---
+            # Hop Accuracy (pure node-to-node prediction accuracy)
             if target_dst_idx is not None and hasattr(data, 'dst_idx') and data.dst_idx.numel() == data.y.numel():
                 mask = (data.dst_idx == target_dst_idx)
             else:
@@ -319,10 +304,7 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
                 
                 correct_hops += (preds[mask] == data.y[mask]).sum().item()
                 total_samples += (data.y[mask].size(0) if not isinstance(mask, slice) else data.y.size(0))
-                drop_predictions += (preds[mask] == max_degree).sum().item()
-                forward_predictions += (preds[mask] < max_degree).sum().item()
 
-            # --- End-to-End IPA Packet Walk Simulation ---
             eval_cache = get_snapshot_eval_cache(
                 data,
                 target_dst_idx=target_dst_idx,
@@ -378,25 +360,24 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
                         route_done = True
                         break
 
-                    # Construct per-hop input vector on Visited Node curr
                     failed_edges_snap = getattr(data, 'failed_edges', [])
                     failed_set_snap = set(frozenset(e) for e in failed_edges_snap)
 
                     if_states = []
                     for nbr in neighbors[:max_degree]:
                         if frozenset({curr, nbr}) in failed_set_snap:
-                            if_states.append(0)  # Broken link
+                            if_states.append(0)
                         else:
-                            if_states.append(1)  # Active link
+                            if_states.append(1)
                     if len(if_states) < max_degree:
                         if_states += [0] * (max_degree - len(if_states))
 
                     ingress_port = neighbors.index(ingress_node) if (ingress_node is not None and ingress_node in neighbors) else -1
                     ingress_norm = float(ingress_port + 1) / float(max_degree + 1)
 
-                    # Lookup Match-Action Table Port
-                    table_port = table_all.get(dst, {}).get(curr, max_degree)
+                    table_port = table_all.get(dst, {}).get(curr, None)
                     table_port_valid = (
+                        table_port is not None and
                         table_port < len(neighbors) and
                         table_port < len(if_states) and
                         if_states[table_port] == 1 and
@@ -491,6 +472,11 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
                         total_inf_hops += 1
                         logits = logits_raw.clone()
 
+                        if mask_dead_ports:
+                            for idx_nbr, nbr in enumerate(neighbors[:max_degree]):
+                                if idx_nbr < len(if_states) and if_states[idx_nbr] == 0:
+                                    logits[idx_nbr] = -float('inf')
+
                         if ingress_port >= 0 and ingress_port < max_degree:
                             logits[ingress_port] = -float('inf')
 
@@ -511,12 +497,18 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
                                 port_pred = p
                                 break
 
-                    if port_pred is None:
+                    if port_pred is None or port_pred >= len(neighbors):
                         route_outcome = 'drop'
                         route_done = True
                         break
 
                     next_node = neighbors[port_pred]
+
+                    # Verify physical connectivity
+                    if frozenset({curr, next_node}) in failed_set_snap:
+                        route_outcome = 'drop'
+                        route_done = True
+                        break
 
                     if next_node == dst:
                         route_outcome = 'success'
@@ -542,7 +534,6 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
                     total_model_hops += route_model_hops
                     model_hops_per_route.append(route_model_hops)
 
-                # If only_model_routes is enabled, skip table-only routes from evaluation metrics
                 if only_model_routes and not model_used:
                     continue
 
@@ -557,7 +548,6 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
                     full_path = visited + [dst]
                     sim_dist_m = sum(full_topo_graph[u][v]['weight'] for u, v in zip(full_path[:-1], full_path[1:]))
 
-                    # Global Dijkstra (Oracle - full failure knowledge)
                     try:
                         pair_key = (src, dst)
                         if pair_key in eval_cache['oracle_paths']:
@@ -574,7 +564,6 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
                     except Exception:
                         pass
 
-                    # Local Dijkstra (Reactive - online failure discovery)
                     if solver is not None:
                         try:
                             pair_key = (src, dst)
@@ -656,16 +645,18 @@ if __name__ == "__main__":
     parser.add_argument("--model", "--model-path", "-m", type=str, required=True, help="Path to Student MLP model checkpoint (.pt).")
     parser.add_argument("--dir", "--dataset-dir", "-d", type=str, nargs="+", required=True, help="Space-separated directories or file paths containing dataset files.")
     parser.add_argument("--max-hops", "--ttl", type=int, default=100, help="Maximum TTL/hops for packet walk.")
-    parser.add_argument("--routing-mode", "--mode", type=str, default="loose_pif", choices=["loose_pif", "strict_pif", "full_ipa"], help="Routing mode: 'loose_pif' (table-first, return to table after failure), 'strict_pif' (table-first, stick to model after failure), 'full_ipa' (always use model).")
-    parser.add_argument("--target-destination", "--target-dst", type=str, default=None, help="Target a specific destination node ID (e.g. 'Sydney', 'Tokyo'). If set or auto-detected, end-to-end evaluation will target this destination.")
-    parser.add_argument("--seed", type=int, default=None, help="Optional random seed for validation dataset split (default: None for random unseeded split).")
-    parser.add_argument("--normalize-scale", action="store_true", help="Use scale-invariant normalized features to evaluate constellations of different sizes (default: False, uses legacy scale).")
-    parser.add_argument("--only-model-routes", "--eval-model-only", action="store_true", help="Only evaluate routes where the model decision was used at least once (excludes pure table routes).")
-    parser.add_argument("--eval-path-match", "--eval-path-matches", "--path-match", action="store_true", default=False, help="Evaluate exact path match against Oracle & Reactive Dijkstra baselines (default: False / disabled). Path stretch is always computed.")
-    parser.add_argument("--detect-loops", action="store_true", default=False, help="Enable loop detection (default: False / disabled).")
-    parser.add_argument("--max-routes", type=int, default=100, help="Maximum routes per snapshot to simulate (default: 100, set 0 for all routes).")
-    parser.add_argument("--num-snaps", type=int, default=None, help="Maximum number of snapshots to evaluate (default: None for all snapshots).")
-    parser.add_argument("--no-cache", action="store_true", default=False, help="Disable reading/writing fast disk cache (pyg_cache.pt) and re-parse raw JSONL files.")
+    parser.add_argument("--routing-mode", "--mode", type=str, default="loose_pif", choices=["loose_pif", "strict_pif", "full_ipa"], help="Routing mode.")
+    parser.add_argument("--target-destination", "--target-dst", type=str, default=None, help="Target a specific destination node ID.")
+    parser.add_argument("--seed", type=int, default=None, help="Optional random seed for validation dataset split.")
+    parser.add_argument("--normalize-scale", action="store_true", help="Use scale-invariant normalized features.")
+    parser.add_argument("--only-model-routes", "--eval-model-only", action="store_true", help="Only evaluate routes where the model decision was used.")
+    parser.add_argument("--eval-path-match", "--eval-path-matches", "--path-match", action="store_true", default=False, help="Evaluate exact path match against Oracle & Reactive Dijkstra baselines.")
+    parser.add_argument("--detect-loops", action="store_true", default=False, help="Enable loop detection.")
+    parser.add_argument("--max-routes", type=int, default=100, help="Maximum routes per snapshot to simulate.")
+    parser.add_argument("--num-snaps", type=int, default=None, help="Maximum number of snapshots to evaluate.")
+    parser.add_argument("--no-cache", action="store_true", default=False, help="Disable reading/writing fast disk cache.")
+    parser.add_argument("--mask-dead-ports", dest="mask_dead_ports", action="store_true", default=True, help="Enable switch interface masking for dead links (default: True).")
+    parser.add_argument("--no-mask-dead-ports", dest="mask_dead_ports", action="store_false", help="Disable switch interface masking.")
     args = parser.parse_args()
 
     import torch
@@ -715,7 +706,6 @@ if __name__ == "__main__":
         model = ONNXRouterWrapper(student_checkpoint)
         print(f"Loaded ONNX Router Model: '{os.path.abspath(student_checkpoint)}' (in_features={model.in_features}, num_ports={model.num_ports}).")
     else:
-        # Auto-detect ResGATRouter, GCNRouter, or Student MLP from checkpoint
         student_state = torch.load(student_checkpoint, map_location=device)
         has_in_proj = 'in_proj.weight' in student_state
         has_att = any('att' in k for k in student_state)
@@ -723,7 +713,7 @@ if __name__ == "__main__":
         if has_in_proj and has_att:
             auto_in_features = student_state['in_proj.weight'].shape[1]
             auto_hidden_dim = student_state['in_proj.weight'].shape[0]
-            num_ports = student_state['classifier.3.weight'].shape[0] if 'classifier.3.weight' in student_state else 9
+            num_ports = student_state['classifier.3.weight'].shape[0] if 'classifier.3.weight' in student_state else 8
             conv_indices = set(int(k.split('.')[1]) for k in student_state if k.startswith('convs.') and '.' in k[6:])
             num_layers = len(conv_indices) if conv_indices else 6
             heads = 4
@@ -762,5 +752,6 @@ if __name__ == "__main__":
         eval_path_match=args.eval_path_match,
         detect_loops=args.detect_loops,
         max_routes_per_snap=args.max_routes,
-        use_cache=not args.no_cache
+        use_cache=not args.no_cache,
+        mask_dead_ports=args.mask_dead_ports
     )
