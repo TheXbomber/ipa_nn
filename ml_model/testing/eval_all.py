@@ -16,7 +16,7 @@ def main():
     parser.add_argument("--detect-loops", action="store_true", default=False, help="Enable loop detection (default: False / disabled).")
     parser.add_argument("--max-routes", type=int, default=100, help="Maximum routes per snapshot to simulate (default: 100, set 0 for all routes)")
     parser.add_argument("--num-snaps", type=int, default=None, help="Maximum number of snapshots to evaluate (default: None for all snapshots).")
-    parser.add_argument("--no-cache", action="store_true", default=False, help="Disable reading/writing fast disk cache (pyg_cache.pt) and re-parse raw JSONL files.")
+    parser.add_argument("--no-cache", action="store_true", default=False, help="Disable reading/writing fast disk cache (pyg_cache_v2.pt) and re-parse raw JSONL files.")
     parser.add_argument("--filter-models", "--filter", type=str, nargs="+", default=None, help="Filter to only evaluate models containing these keywords (default: ALL keywords must match, e.g. --filter 42ft st_ .onnx).")
     parser.add_argument("--filter-any", "--filter-or", action="store_true", default=False, help="Match models containing ANY of the filter keywords instead of ALL (OR logic).")
     parser.add_argument("--model-names", "--names", "--labels", type=str, nargs="+", default=None, help="Custom display names for models. Can be positional (1:1 matching model count) or key=value / key:value pairs (e.g. --names 'PyTorch FP32' 'ONNX INT8' or --names 'st_closest=Student' 'tc_closest=Teacher').")
@@ -57,6 +57,8 @@ def main():
 
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
     print(f"Loading dataset from '{args.dir}' on device {device}...", flush=True)
+    if args.seed is None:
+        print("Warning: no --seed provided; the 80/20 validation split is random and results will not be reproducible across invocations.", flush=True)
     full_dataset = SatelliteDataset(topo_path_or_dir=args.dir, verbose=True, normalize_scale=args.normalize_scale, use_cache=not args.no_cache)
     train_size = int(0.8 * len(full_dataset))
     val_size = len(full_dataset) - train_size
@@ -210,6 +212,7 @@ def main():
     border_line = "=" * len(header_line)
     header_printed = False
     md_rows = []
+    report_model_routes = None
 
     for ckpt_path in model_paths:
         if not os.path.exists(ckpt_path):
@@ -281,11 +284,10 @@ def main():
         acc = extract_metric(out, 'Per-Hop Decision Accuracy:')
         inf_time = extract_metric(out, 'Average Per-Hop Inference Time:').split('(')[0].strip()
         model_routes = extract_metric(out, 'Routes Using Model Decisions:')
+        if report_model_routes is None:
+            report_model_routes = model_routes
         model_invocs = extract_metric(out, 'Total Model Invocations:')
         reach_deliv = extract_metric(out, 'Reachable Path Delivery Rate:')
-        deliv = extract_metric(out, 'Overall Delivery Rate:')
-        if deliv == "N/A":
-            deliv = extract_metric(out, 'Successful Delivery Rate:')
         
         oracle_match = extract_metric(out, 'Global Dijkstra (Oracle) Match:')
         if oracle_match == "N/A":
@@ -301,7 +303,6 @@ def main():
         react_stretch = extract_metric(out, 'Local Dijkstra (Reactive) Stretch:')
 
         loop = extract_metric(out, 'Routing Loop Rate:')
-        faulty = extract_metric(out, 'Faulty Interface Drop Rate:')
         drop = extract_metric(out, 'Physical Drop Rate:')
         if drop == "N/A":
             drop = extract_metric(out, 'Explicit Model DROP Rate:')
@@ -309,10 +310,10 @@ def main():
 
         if not header_printed:
             if args.only_model_routes:
-                print(f"\nRoutes Using Model Decisions: {model_routes} (Table-only routes excluded)")
+                print(f"\nRoutes Using Model Decisions: {report_model_routes} (Table-only routes excluded)")
                 print(">>> FILTER ACTIVE: Evaluating ONLY routes where model decision was used <<<", flush=True)
             else:
-                print(f"\nRoutes Using Model Decisions: {model_routes} (All simulated routes evaluated)", flush=True)
+                print(f"\nRoutes Using Model Decisions: {report_model_routes} (All simulated routes evaluated)", flush=True)
 
             print("\n" + border_line, flush=True)
             print(header_line, flush=True)
@@ -352,7 +353,7 @@ def main():
         md_align = [":---"] + [":---:"] * (len(md_col_names) - 1)
         
         target_info = f"`{args.target_destination}`" if args.target_destination else "All Available"
-        filter_str = f"Only routes using model decisions ({model_routes})" if args.only_model_routes else "All simulated routes"
+        filter_str = f"Only routes using model decisions ({report_model_routes})" if args.only_model_routes else "All simulated routes"
         cmd_str = ("python3 " if sys.argv[0].endswith(".py") else "") + " ".join(sys.argv)
         seed_str = f"`{args.seed}`" if args.seed is not None else "`None`"
         md_lines = [

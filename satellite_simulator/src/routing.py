@@ -96,20 +96,24 @@ class RoutingSolver:
                 
         return results
 
-    def _get_path(self, G_reduced: nx.Graph, source: str, target: str, cache: dict = None) -> list[str]:
+    def _get_path(self, G_reduced: nx.Graph, source: str, target: str, cache: dict = None, cache_key=None) -> list[str]:
         """
         Computes or retrieves shortest path from source to target on G_reduced.
         If cache dict is provided, caches single_source_dijkstra_path from target
-        so that all nodes querying the same target on the same G_reduced instance use O(1) lookup.
+        so that all nodes querying the same target on the same reduced graph use
+        O(1) lookup. cache_key must uniquely identify the reduced graph; do not
+        use id(G_reduced), because temporary copies can reuse Python object IDs.
         """
         if cache is not None:
-            cache_key = (id(G_reduced), target)
-            if cache_key not in cache:
+            if cache_key is None:
+                cache_key = id(G_reduced)
+            key = (cache_key, target)
+            if key not in cache:
                 try:
-                    cache[cache_key] = nx.single_source_dijkstra_path(G_reduced, target, weight='weight')
+                    cache[key] = nx.single_source_dijkstra_path(G_reduced, target, weight='weight')
                 except Exception:
-                    cache[cache_key] = {}
-            paths_map = cache[cache_key]
+                    cache[key] = {}
+            paths_map = cache[key]
             if source in paths_map:
                 return list(reversed(paths_map[source]))
             else:
@@ -152,7 +156,9 @@ class RoutingSolver:
         ttl_remaining = max_ttl
 
         while curr != target and ttl_remaining > 0:
-            # Determine local neighbors in baseline topology
+            # Determine local neighbors in baseline topology. This lexicographic
+            # order is the canonical port order used by dataset conversion and
+            # evaluation; keep all three in sync.
             neighbors = sorted(list(G.neighbors(curr)))
             
             # Map ingress node to ingress port index (-1 if source)
@@ -183,7 +189,11 @@ class RoutingSolver:
             next_port = len(neighbors) # Port index equal to degree means DROP
 
             try:
-                path = self._get_path(G_reduced, curr, target, cache=cache)
+                path = self._get_path(
+                    G_reduced, curr, target,
+                    cache=cache,
+                    cache_key=frozenset(encountered_failures)
+                )
                 if len(path) > 1:
                     candidate_next = path[1]
                     # Check if the candidate link is actually functional
@@ -198,7 +208,11 @@ class RoutingSolver:
                             G_reduced = G.copy()
                         if G_reduced.has_edge(curr, candidate_next):
                             G_reduced.remove_edge(curr, candidate_next)
-                        path_retry = self._get_path(G_reduced, curr, target, cache=cache)
+                        path_retry = self._get_path(
+                            G_reduced, curr, target,
+                            cache=cache,
+                            cache_key=frozenset(encountered_failures)
+                        )
                         if len(path_retry) > 1 and frozenset({curr, path_retry[1]}) not in failed_set:
                             next_node = path_retry[1]
                             next_port = neighbors.index(next_node)
@@ -209,6 +223,7 @@ class RoutingSolver:
             record = {
                 'curr_node': curr,
                 'dst_node': target,
+                'ingress_node': ingress_node,
                 'ingress_port': ingress_port,
                 'ttl_remaining': ttl_remaining,
                 'max_ttl': max_ttl,

@@ -1,5 +1,6 @@
 import os
 import json
+import numpy as np
 import pandas as pd
 import networkx as nx
 from src.constellation import WalkerDeltaConstellation
@@ -163,5 +164,3 @@ class SatelliteRoutingSimulator:
                     'local_hop_records': local_records
                 }
                 f_rout.write(json.dumps(rout_record) + '\n')
-
-import numpy as np # import here to satisfy the internal import dependencies

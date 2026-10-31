@@ -25,13 +25,20 @@ def get_routing_solver_cls():
             _mod = importlib.util.module_from_spec(_spec)
             _spec.loader.exec_module(_mod)
             _RoutingSolver = getattr(_mod, "RoutingSolver", None)
-    except Exception:
+    except Exception as e:
         _RoutingSolver = None
+        print(f"Warning: could not import RoutingSolver ({e}); reactive Dijkstra baselines will be unavailable.", flush=True)
     return _RoutingSolver
 
 def get_snapshot_eval_cache(data, target_dst_idx=None, max_routes_per_snap=None, max_degree=8, use_cache=True):
+    # The cache includes route pairs and tables, which depend on the target and
+    # route cap. Reuse it only for the same request; otherwise a later call with
+    # different arguments would silently evaluate the old pairs.
+    cache_signature = (target_dst_idx, max_routes_per_snap, max_degree)
     if use_cache and hasattr(data, '_eval_cache'):
-        return data._eval_cache
+        cached = data._eval_cache
+        if isinstance(cached, dict) and cached.get('signature') == cache_signature:
+            return cached
 
     import torch
     import networkx as nx
@@ -45,7 +52,8 @@ def get_snapshot_eval_cache(data, target_dst_idx=None, max_routes_per_snap=None,
     full_topo_graph = nx.Graph()
     active_g.add_nodes_from(range(num_nodes))
     full_topo_graph.add_nodes_from(range(num_nodes))
-    coords_m = data.x[:, :3] * 7e6
+    coord_scale = float(getattr(data, 'effective_radius', 7e6))
+    coords_m = data.x[:, :3] * coord_scale
 
     failed_edges_snap = getattr(data, 'failed_edges', [])
     failed_set_snap = set(frozenset(e) for e in failed_edges_snap)
@@ -79,21 +87,17 @@ def get_snapshot_eval_cache(data, target_dst_idx=None, max_routes_per_snap=None,
         if n in g_sat_only:
             g_sat_only.remove_node(n)
 
+    # Canonical port order: lexicographic by node ID, matching RoutingSolver
+    # and ml_model/src/dataset.py. Failed links stay in the list because their
+    # physical ports still exist (and are masked via interface_states).
     neighbors_map = {}
     for source_node in range(num_nodes):
+        raw_nbrs = list(full_topo_graph.neighbors(source_node))
         if has_node_ids:
-            raw_nbrs = list(full_topo_graph.neighbors(source_node))
-            is_gs = source_node in gs_nodes
-            if is_gs and hasattr(data, "x"):
-                src_pos = data.x[source_node, :3]
-                def gs_d_v(nbr_idx):
-                    return float(torch.norm(data.x[nbr_idx, :3] - src_pos).item())
-                raw_nbrs.sort(key=gs_d_v)
-            else:
-                raw_nbrs.sort(key=lambda nbr: idx_to_id[nbr])
-            neighbors_map[source_node] = raw_nbrs
+            raw_nbrs.sort(key=lambda nbr: idx_to_id[nbr])
         else:
-            neighbors_map[source_node] = sorted(list(full_topo_graph.neighbors(source_node)))
+            raw_nbrs.sort()
+        neighbors_map[source_node] = raw_nbrs
 
     sat_paths = {}
     for sat_node in g_sat_only.nodes():
@@ -210,6 +214,8 @@ def get_snapshot_eval_cache(data, target_dst_idx=None, max_routes_per_snap=None,
         'distinct_pairs': distinct_pairs,
         'gs_nodes': gs_nodes,
         'failed_set_snap': failed_set_snap,
+        'coord_scale': coord_scale,
+        'signature': cache_signature,
         'oracle_paths': {},
         'reactive_paths': {}
     }
@@ -256,6 +262,7 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
 
     total_inf_time_s = 0.0
     total_inf_hops = 0
+    warned_target_not_found = False
 
     mode_scope = " (ONLY routes using model decisions)" if only_model_routes else ""
     print(f"\nStarting IPA Path & Hop-Level Verification (Routing Mode: '{routing_mode}'{mode_scope}, Mask Dead Ports: {mask_dead_ports})...")
@@ -286,6 +293,14 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
                 unique_dsts = torch.unique(data.dst_idx).tolist()
                 if len(unique_dsts) == 1:
                     target_dst_idx = unique_dsts[0]
+
+            if target_destination is not None and target_dst_idx is None and not warned_target_not_found:
+                print(
+                    f"Warning: target destination '{target_destination}' was not found in the snapshot node IDs; "
+                    "evaluating all ground-station pairs instead.",
+                    flush=True,
+                )
+                warned_target_not_found = True
 
             # Hop Accuracy (pure node-to-node prediction accuracy)
             if target_dst_idx is not None and hasattr(data, 'dst_idx') and data.dst_idx.numel() == data.y.numel():
@@ -319,6 +334,7 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
             distinct_pairs = eval_cache['distinct_pairs']
             gs_nodes = eval_cache['gs_nodes']
             failed_set_snap = eval_cache['failed_set_snap']
+            coord_scale = float(getattr(data, 'effective_radius', eval_cache.get('coord_scale', 7e6)))
             nx_graph = active_g
 
             gcn_h = None
@@ -342,18 +358,9 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
                     node_ids = getattr(data, 'node_ids', None)
                     if node_ids is not None and len(node_ids) == num_nodes:
                         idx_to_id = {i: nid for i, nid in enumerate(node_ids)}
-                        raw_nbrs = list(full_topo_graph.neighbors(curr))
-                        is_gs = (data.x[curr, 3].item() == 0.0) or not idx_to_id[curr].startswith("sat_")
-                        if is_gs and hasattr(data, "x"):
-                            curr_pos = data.x[curr, :3]
-                            def gs_d_v2(nbr_idx):
-                                return float(torch.norm(data.x[nbr_idx, :3] - curr_pos).item())
-                            raw_nbrs.sort(key=gs_d_v2)
-                        else:
-                            raw_nbrs.sort(key=lambda nbr: idx_to_id[nbr])
-                        neighbors = raw_nbrs
+                        neighbors = sorted(full_topo_graph.neighbors(curr), key=lambda nbr: idx_to_id[nbr])
                     else:
-                        neighbors = sorted(list(full_topo_graph.neighbors(curr)))
+                        neighbors = sorted(full_topo_graph.neighbors(curr))
 
                     if not neighbors:
                         route_outcome = 'drop'
@@ -414,9 +421,9 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
                         if in_feat >= 25:
                             feat_vec += rel_vec + [rel_dist]
                         if in_feat >= 33:
-                            curr_pos_m = [curr_feat[0] * 7e6, curr_feat[1] * 7e6, curr_feat[2] * 7e6]
-                            dst_pos_m = [dst_feat[0] * 7e6, dst_feat[1] * 7e6, dst_feat[2] * 7e6]
-                            nbr_positions_m = [[data.x[nbr, 0].item() * 7e6, data.x[nbr, 1].item() * 7e6, data.x[nbr, 2].item() * 7e6] for nbr in neighbors[:max_degree]]
+                            curr_pos_m = [curr_feat[0] * coord_scale, curr_feat[1] * coord_scale, curr_feat[2] * coord_scale]
+                            dst_pos_m = [dst_feat[0] * coord_scale, dst_feat[1] * coord_scale, dst_feat[2] * coord_scale]
+                            nbr_positions_m = [[data.x[nbr, 0].item() * coord_scale, data.x[nbr, 1].item() * coord_scale, data.x[nbr, 2].item() * coord_scale] for nbr in neighbors[:max_degree]]
                             
                             dx, dy, dz = dst_pos_m[0] - curr_pos_m[0], dst_pos_m[1] - curr_pos_m[1], dst_pos_m[2] - curr_pos_m[2]
                             d_norm = (dx**2 + dy**2 + dz**2)**0.5 + 1e-6
@@ -684,6 +691,8 @@ if __name__ == "__main__":
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"Using device: {device}")
+    if args.seed is None:
+        print("Warning: no --seed provided; the 80/20 validation split is random and results will not be reproducible.", flush=True)
 
     student_checkpoint = args.model
     if not os.path.exists(student_checkpoint):

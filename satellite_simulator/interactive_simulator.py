@@ -155,6 +155,11 @@ class InteractiveRoutingSimulator:
             if torch.cuda.is_available():
                 torch.cuda.synchronize()
 
+    @staticmethod
+    def _coord_scale(snap_data):
+        """Physical metres per normalized coordinate unit for this snapshot."""
+        return float(getattr(snap_data, 'effective_radius', 7e6))
+
     def _build_match_action_table(self, full_graph, num_nodes, id_to_idx, idx_to_id, coords_m=None, snap_data=None):
         """Builds static Dijkstra Match-Action Routing Tables for all satellite nodes targeting Ground Station destinations."""
         g = nx.Graph()
@@ -171,21 +176,12 @@ class InteractiveRoutingSimulator:
                 if n in g_sat_only:
                     g_sat_only.remove_node(n)
 
-        # Pre-sort neighbor lists for every node
+        # Pre-sort neighbor lists for every node. Canonical port order is
+        # lexicographic by node ID, matching RoutingSolver and dataset.py.
         neighbors_map = {}
         for node in range(num_nodes):
             raw_nbrs = list(full_graph.neighbors(node))
-            if node in gs_nodes:
-                if coords_m is not None:
-                    curr_pos = coords_m[node][:3]
-                    def gs_dist(nbr_idx):
-                        n_pos = coords_m[nbr_idx][:3]
-                        return float(torch.norm(n_pos - curr_pos).item())
-                    raw_nbrs.sort(key=gs_dist)
-                else:
-                    raw_nbrs.sort(key=lambda nbr: idx_to_id[nbr])
-            else:
-                raw_nbrs.sort(key=lambda nbr: idx_to_id[nbr])
+            raw_nbrs.sort(key=lambda nbr: idx_to_id[nbr])
             neighbors_map[node] = raw_nbrs
 
         # Compute all-pairs ISL shortest paths once on g_sat_only
@@ -333,9 +329,10 @@ class InteractiveRoutingSimulator:
         if in_feat >= 25:
             feat_vector_list += rel_vec + [rel_dist]
         if in_feat >= 33:
-            curr_pos_m = [curr_feat[0] * 7e6, curr_feat[1] * 7e6, curr_feat[2] * 7e6]
-            dst_pos_m = [dst_feat[0] * 7e6, dst_feat[1] * 7e6, dst_feat[2] * 7e6]
-            nbr_positions_m = [[snap_data.x[nbr, 0].item() * 7e6, snap_data.x[nbr, 1].item() * 7e6, snap_data.x[nbr, 2].item() * 7e6] for nbr in neighbors[:self.max_degree]]
+            coord_scale = self._coord_scale(snap_data)
+            curr_pos_m = [curr_feat[0] * coord_scale, curr_feat[1] * coord_scale, curr_feat[2] * coord_scale]
+            dst_pos_m = [dst_feat[0] * coord_scale, dst_feat[1] * coord_scale, dst_feat[2] * coord_scale]
+            nbr_positions_m = [[snap_data.x[nbr, 0].item() * coord_scale, snap_data.x[nbr, 1].item() * coord_scale, snap_data.x[nbr, 2].item() * coord_scale] for nbr in neighbors[:self.max_degree]]
             
             dx, dy, dz = dst_pos_m[0] - curr_pos_m[0], dst_pos_m[1] - curr_pos_m[1], dst_pos_m[2] - curr_pos_m[2]
             d_norm = (dx**2 + dy**2 + dz**2)**0.5 + 1e-6
@@ -376,7 +373,7 @@ class InteractiveRoutingSimulator:
             from src.visualization import format_path_metrics_desc
         except ImportError:
             from satellite_simulator.src.visualization import format_path_metrics_desc
-        coords_m = snap_data.x[:, :3] * 7e6
+        coords_m = snap_data.x[:, :3] * self._coord_scale(snap_data)
         node_pos_np = coords_m.cpu().numpy() if hasattr(coords_m, 'cpu') else np.array(coords_m)
         is_deliv = (len(visited) > 1 and visited[-1] == dst_idx)
         return format_path_metrics_desc(node_pos_np, visited, opt_path, is_delivered=is_deliv, loop_info=loop_info, avg_inf_us=avg_inf_us, reactive_indices=reactive_path)
@@ -395,7 +392,7 @@ class InteractiveRoutingSimulator:
         failed_edges_snap = getattr(snap_data, 'failed_edges', [])
         failed_set = set(frozenset(e) for e in failed_edges_snap)
 
-        coords_m = snap_data.x[:, :3] * 7e6
+        coords_m = snap_data.x[:, :3] * self._coord_scale(snap_data)
         full_topo_graph = nx.Graph()
         full_topo_graph.add_nodes_from(range(num_nodes))
         for u, v in snap_data.edge_index.t().tolist():
@@ -457,14 +454,8 @@ class InteractiveRoutingSimulator:
         inf_hops_count = 0
 
         while len(visited) <= self.max_hops and curr != dst_idx:
-            raw_nbrs = list(full_topo_graph.neighbors(curr))
-            is_curr_gs = idx_to_id[curr].startswith("gs_") or (hasattr(snap_data, "x") and snap_data.x[curr, 3].item() == 0.0)
-            if is_curr_gs:
-                curr_pos = coords_m[curr][:3]
-                raw_nbrs.sort(key=lambda nbr: float(torch.norm(coords_m[nbr][:3] - curr_pos).item()))
-            else:
-                raw_nbrs.sort(key=lambda nbr: idx_to_id[nbr])
-            neighbors = raw_nbrs
+            # Canonical port order: lexicographic by node ID.
+            neighbors = sorted(full_topo_graph.neighbors(curr), key=lambda nbr: idx_to_id[nbr])
 
             if_states = [0 if frozenset({curr, nbr}) in failed_set else 1 for nbr in neighbors[:self.max_degree]]
             if len(if_states) < self.max_degree:
@@ -872,7 +863,7 @@ class InteractiveRoutingSimulator:
         # Build full topology graph (including failed links)
         full_topo_graph = nx.Graph()
         full_topo_graph.add_nodes_from(range(num_nodes))
-        coords_m = snap_data.x[:, :3] * 7e6  # Denormalize XYZ coordinates to meters
+        coords_m = snap_data.x[:, :3] * self._coord_scale(snap_data)  # Denormalize XYZ coordinates to meters
 
         for u, v in snap_data.edge_index.t().tolist():
             pu, pv = coords_m[u], coords_m[v]
@@ -1041,18 +1032,8 @@ class InteractiveRoutingSimulator:
                     self._export_session_html(snap_data, visited, opt_p, idx_to_id, export_html, snap_idx, failed_set, current_mode, model_used_nodes, multi_snap=multi_snap, num_snaps=num_snaps, src_idx=src_idx, dst_idx=dst_idx, hop_decisions=hop_decisions, loop_info=None, avg_inf_us=avg_inf_us, reactive_p=reactive_path)
                 break
 
-            # Determine Neighbors from full topology
-            raw_nbrs = list(full_topo_graph.neighbors(curr))
-            is_curr_gs = idx_to_id[curr].startswith("gs_") or (hasattr(snap_data, "x") and snap_data.x[curr, 3].item() == 0.0)
-            if is_curr_gs:
-                curr_pos = coords_m[curr][:3]
-                def gs_dist(nbr_idx):
-                    n_pos = coords_m[nbr_idx][:3]
-                    return float(torch.norm(n_pos - curr_pos).item())
-                raw_nbrs.sort(key=gs_dist)
-            else:
-                raw_nbrs.sort(key=lambda nbr: idx_to_id[nbr])
-            neighbors = raw_nbrs
+            # Determine neighbors from full topology in canonical port order.
+            neighbors = sorted(full_topo_graph.neighbors(curr), key=lambda nbr: idx_to_id[nbr])
 
             # Extract Interface States
             if_states = []

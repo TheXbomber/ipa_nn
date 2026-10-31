@@ -2,7 +2,7 @@ import os
 import sys
 import numpy as np
 
-def test_onnx_model(onnx_path, pytorch_path=None, data_dir="data", max_degree=8):
+def test_onnx_model(onnx_path, pytorch_path=None, data_dir="data", max_degree=8, normalize_scale=False):
 
     import torch
     import onnxruntime as ort
@@ -69,7 +69,7 @@ def test_onnx_model(onnx_path, pytorch_path=None, data_dir="data", max_degree=8)
             target_data_path = topo_files[0]
             print(f"⚡ Fast ONNX verification mode: Loading single snapshot file '{os.path.basename(target_data_path)}' (from {len(topo_files)} available in '{data_dir}')...")
 
-    dataset = SatelliteDataset(target_data_path)
+    dataset = SatelliteDataset(target_data_path, normalize_scale=normalize_scale)
     if len(dataset) == 0:
         print(f"Warning: No dataset found in '{target_data_path}'. Running single dummy packet test...")
         run_dummy_test(session, input_name)
@@ -121,11 +121,12 @@ def test_onnx_model(onnx_path, pytorch_path=None, data_dir="data", max_degree=8)
     print("=" * 70 + "\n")
 
     # Demonstrate single dummy packet execution
-    run_dummy_test(session, input_name)
+    run_dummy_test(session, input_name, in_features=dataset[0].student_x.size(1))
 
-def run_dummy_test(session, input_name):
+def run_dummy_test(session, input_name, in_features=None):
     print("--- Single Packet Forwarding Demonstration ---")
-    in_dim = session.get_inputs()[0].shape[1] if isinstance(session.get_inputs()[0].shape[1], int) else 33
+    shape_dim = session.get_inputs()[0].shape[1]
+    in_dim = shape_dim if isinstance(shape_dim, int) else (in_features or 42)
     dummy_input = np.random.randn(1, in_dim).astype(np.float32)
 
     output = session.run(None, {input_name: dummy_input})[0][0]
@@ -145,6 +146,12 @@ if __name__ == "__main__":
     parser.add_argument("--onnx-model", "-ox", type=str, required=True, help="Path to input ONNX model file (.onnx).")
     parser.add_argument("--pytorch-model", "-m", type=str, default=None, help="Path to PyTorch Student model checkpoint (.pt) for parity check.")
     parser.add_argument("--dir", "-d", type=str, required=True, help="Directory containing dataset files.")
+    parser.add_argument("--normalize-scale", action="store_true", help="Use scale-invariant normalized features (must match training).")
     args = parser.parse_args()
 
-    test_onnx_model(onnx_path=args.onnx_model, pytorch_path=args.pytorch_model, data_dir=args.dir)
+    test_onnx_model(
+        onnx_path=args.onnx_model,
+        pytorch_path=args.pytorch_model,
+        data_dir=args.dir,
+        normalize_scale=args.normalize_scale,
+    )

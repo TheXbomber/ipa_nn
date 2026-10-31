@@ -9,6 +9,18 @@ import networkx as nx
 from torch_geometric.data import Data
 from tqdm import tqdm
 
+# Bump whenever the parsed feature/label layout changes so old disk caches
+# (which store Data objects directly) are ignored and rebuilt.
+CACHE_VERSION = 2
+
+def get_canonical_neighbors(graph, node_idx, idx_to_node_id):
+    """
+    Returns neighbors in the canonical port order used by RoutingSolver:
+    lexicographic by node ID. Failed links are intentionally kept in this
+    list because their physical ports still exist and must stay index-aligned.
+    """
+    return sorted(graph.neighbors(node_idx), key=lambda nbr: idx_to_node_id[nbr])
+
 def compute_port_directional_cosines(curr_pos: list, nbr_positions: list, dst_pos: list, max_degree: int = 8) -> list:
     """
     Computes unit vector dot products (directional cosines) between candidate neighbor ports and target direction.
@@ -102,8 +114,14 @@ def convert_simulator_data_to_pyg(snap_dict: dict, routing_dict: dict, max_degre
         max_sat_idx = max(40.0, max(sat_idxs_list)) if sat_idxs_list else 40.0
     else:
         effective_radius = norm_radius
-        max_plane = max(max_plane_val for max_plane_val in [max(planes_list) if planes_list else 1.0] if max_plane_val > 0)
-        max_sat_idx = max(max_sat_val for max_sat_val in [max(sat_idxs_list) if sat_idxs_list else 1.0] if max_sat_val > 0)
+        # Use the largest index as the divisor, but never divide by zero when
+        # every node is in plane 0 / has sat_idx 0 (e.g. single-plane graphs).
+        max_plane = max(planes_list) if planes_list else 1.0
+        if max_plane <= 0.0:
+            max_plane = 1.0
+        max_sat_idx = max(sat_idxs_list) if sat_idxs_list else 1.0
+        if max_sat_idx <= 0.0:
+            max_sat_idx = 1.0
 
     # Construct Normalized Node Feature Matrix X [N, 6]
     node_features_map = {}
@@ -119,19 +137,22 @@ def convert_simulator_data_to_pyg(snap_dict: dict, routing_dict: dict, max_degre
         
     x = torch.tensor(features, dtype=torch.float32)
 
-    # Construct edge_index COO tensor & NetworkX graph (excluding failed links)
+    # Build two graphs:
+    #   - nx_full_graph: every physical port/link, including failed links. Used
+    #     for port ordering, interface states, and target-port labels.
+    #   - edge_index: active links only, used by the GNN message-passing backbone.
     failed_edges_set = set(frozenset(node_id_to_idx.get(n, n) for n in e) for e in snap_dict.get("failed_edges", []))
-    nx_graph = nx.Graph()
-    nx_graph.add_nodes_from(node_id_to_idx.values())
+    nx_full_graph = nx.Graph()
+    nx_full_graph.add_nodes_from(node_id_to_idx.values())
     coo_src, coo_dst = [], []
 
     for edge in edges_list:
         u = node_id_to_idx[edge["source"]]
         v = node_id_to_idx[edge["target"]]
+        nx_full_graph.add_edge(u, v)
         if frozenset({u, v}) not in failed_edges_set:
             coo_src.extend([u, v])
             coo_dst.extend([v, u])
-            nx_graph.add_edge(u, v)
 
     edge_index = torch.tensor([coo_src, coo_dst], dtype=torch.long)
 
@@ -141,7 +162,7 @@ def convert_simulator_data_to_pyg(snap_dict: dict, routing_dict: dict, max_degre
 
     if local_records:
         for rec in local_records:
-            if rec.get("action") == "DROP" or rec.get("next_port", max_degree) >= max_degree:
+            if rec.get("action") == "DROP":
                 continue
 
             curr_id = rec.get("curr_node", rec.get("current_node"))
@@ -152,12 +173,36 @@ def convert_simulator_data_to_pyg(snap_dict: dict, routing_dict: dict, max_degre
             s_idx = node_id_to_idx[curr_id]
             d_idx = node_id_to_idx[dst_id]
 
-            # Extract interface states up to max_degree
-            if_states = rec["interface_states"][:max_degree]
+            # The solver records ports in lexicographic node-ID order. Rebuild
+            # the port vector in that same canonical order so interface states,
+            # ingress port, spatial features, and the target label stay aligned.
+            raw_solver_nbrs = list(rec.get("neighbors", []))
+            if not raw_solver_nbrs:
+                raw_solver_nbrs = get_canonical_neighbors(nx_full_graph, s_idx, idx_to_node_id)
+            # Interface states and raw port indices are recorded in the
+            # solver's original order, so build the state map before sorting.
+            if_states_by_node = dict(zip(raw_solver_nbrs, rec.get("interface_states", [])))
+            solver_nbrs = sorted(raw_solver_nbrs, key=lambda nid: idx_to_node_id.get(nid, nid))
+            canonical_nbrs = solver_nbrs[:max_degree]
+
+            if_states = [int(if_states_by_node.get(nid, 0)) for nid in canonical_nbrs]
             if len(if_states) < max_degree:
                 if_states = if_states + [0] * (max_degree - len(if_states))
 
-            ingress_port_norm = float(rec["ingress_port"] + 1) / float(max_degree + 1)
+            ingress_raw = int(rec.get("ingress_port", -1))
+            ingress_node = raw_solver_nbrs[ingress_raw] if 0 <= ingress_raw < len(raw_solver_nbrs) else None
+            ingress_port = canonical_nbrs.index(ingress_node) if ingress_node in canonical_nbrs else -1
+            ingress_port_norm = float(ingress_port + 1) / float(max_degree + 1)
+
+            # Resolve the target from the next-hop node rather than the raw port
+            # index so the label survives the canonical reordering above.
+            next_hop_node = rec.get("next_hop_node")
+            raw_next_port = rec.get("next_port", max_degree)
+            if next_hop_node is None and 0 <= raw_next_port < len(raw_solver_nbrs):
+                next_hop_node = raw_solver_nbrs[raw_next_port]
+            if next_hop_node not in canonical_nbrs:
+                continue
+            target_port = canonical_nbrs.index(next_hop_node)
 
             curr_feat = node_features_map[curr_id]
             dst_feat = node_features_map[dst_id]
@@ -166,19 +211,9 @@ def convert_simulator_data_to_pyg(snap_dict: dict, routing_dict: dict, max_degre
             rel_vec = [dst_feat[0] - curr_feat[0], dst_feat[1] - curr_feat[1], dst_feat[2] - curr_feat[2]]
             rel_dist = (rel_vec[0]**2 + rel_vec[1]**2 + rel_vec[2]**2) ** 0.5
 
-            # Extract neighbor positions for port directional cosines (sort GS by distance, satellites by string ID)
-            raw_nbrs = list(nx_graph.neighbors(s_idx))
-            is_gs = curr_id.startswith("gs_") or (nodes_dict.get(curr_id, {}).get("type") == "ground_station")
-            if is_gs and curr_id in nodes_dict:
-                curr_pos = np.array(nodes_dict[curr_id]["pos"])
-                def gs_d(nbr_idx):
-                    nid = idx_to_node_id[nbr_idx]
-                    return float(np.linalg.norm(np.array(nodes_dict[nid]["pos"]) - curr_pos))
-                raw_nbrs.sort(key=gs_d)
-            else:
-                raw_nbrs.sort(key=lambda nbr: idx_to_node_id[nbr])
-            nbrs_str_sorted = [idx_to_node_id[nbr] for nbr in raw_nbrs]
-            nbr_positions = [nodes_dict[nid]["pos"] for nid in nbrs_str_sorted[:max_degree]]
+            # Port geometry includes failed ports so indices match the canonical
+            # interface vector and the evaluation-time port list.
+            nbr_positions = [nodes_dict[nid]["pos"] for nid in canonical_nbrs]
             port_cosines = compute_port_directional_cosines(nodes_dict[curr_id]["pos"], nbr_positions, nodes_dict[dst_id]["pos"], max_degree=max_degree)
             port_progress = compute_port_distance_progress(nodes_dict[curr_id]["pos"], nbr_positions, nodes_dict[dst_id]["pos"], max_degree=max_degree)
             rel_plane = compute_rel_plane_dist(nodes_dict[curr_id], nodes_dict[dst_id], max_plane)
@@ -189,7 +224,7 @@ def convert_simulator_data_to_pyg(snap_dict: dict, routing_dict: dict, max_degre
 
             src_nodes.append(s_idx)
             dst_nodes.append(d_idx)
-            target_ports.append(rec["next_port"])  # Classes 0..max_degree-1 (ports only)
+            target_ports.append(target_port)
     else:
         # Fallback to nominal next_hop_tables if local_hop_records not present
         next_hop_tables = routing_dict.get("next_hop_tables", {})
@@ -197,44 +232,41 @@ def convert_simulator_data_to_pyg(snap_dict: dict, routing_dict: dict, max_degre
             if src_id not in node_id_to_idx:
                 continue
             s_idx = node_id_to_idx[src_id]
-            raw_nbrs = list(nx_graph.neighbors(s_idx))
-            is_gs = src_id.startswith("gs_") or (nodes_dict.get(src_id, {}).get("type") == "ground_station")
-            if is_gs and src_id in nodes_dict:
-                src_pos = np.array(nodes_dict[src_id]["pos"])
-                def gs_d2(nbr_idx):
-                    nid = idx_to_node_id[nbr_idx]
-                    return float(np.linalg.norm(np.array(nodes_dict[nid]["pos"]) - src_pos))
-                raw_nbrs.sort(key=gs_d2)
-            else:
-                raw_nbrs.sort(key=lambda nbr: idx_to_node_id[nbr])
+            raw_nbrs = get_canonical_neighbors(nx_full_graph, s_idx, idx_to_node_id)
             nbrs_str_sorted = [idx_to_node_id[nbr] for nbr in raw_nbrs]
             nbr_map = {node_id_to_idx[nid]: p for p, nid in enumerate(nbrs_str_sorted[:max_degree])}
+
+            if_states = [
+                0 if frozenset({s_idx, nbr}) in failed_edges_set else 1
+                for nbr in raw_nbrs[:max_degree]
+            ]
+            if len(if_states) < max_degree:
+                if_states += [0] * (max_degree - len(if_states))
+            nbr_positions = [nodes_dict[nid]["pos"] for nid in nbrs_str_sorted[:max_degree]]
 
             for dst_id, nxt_id in table.items():
                 if dst_id not in node_id_to_idx or nxt_id not in node_id_to_idx:
                     continue
                 d_idx = node_id_to_idx[dst_id]
 
-                if_states = [1] * min(len(nbrs_str_sorted), max_degree) + [0] * max(0, max_degree - len(nbrs_str_sorted))
                 curr_feat = node_features_map[src_id]
                 dst_feat = node_features_map[dst_id]
 
                 rel_vec = [dst_feat[0] - curr_feat[0], dst_feat[1] - curr_feat[1], dst_feat[2] - curr_feat[2]]
                 rel_dist = (rel_vec[0]**2 + rel_vec[1]**2 + rel_vec[2]**2) ** 0.5
-                nbr_positions = [nodes_dict[nid]["pos"] for nid in nbrs_str_sorted[:max_degree]]
                 port_cosines = compute_port_directional_cosines(nodes_dict[src_id]["pos"], nbr_positions, nodes_dict[dst_id]["pos"], max_degree=max_degree)
                 port_progress = compute_port_distance_progress(nodes_dict[src_id]["pos"], nbr_positions, nodes_dict[dst_id]["pos"], max_degree=max_degree)
                 rel_plane = compute_rel_plane_dist(nodes_dict[src_id], nodes_dict[dst_id], max_plane)
 
-                if nxt_idx := node_id_to_idx.get(nxt_id):
-                    if nxt_idx not in nbr_map:
-                        continue
+                nxt_idx = node_id_to_idx.get(nxt_id)
+                if nxt_idx is None or nxt_idx not in nbr_map:
+                    continue
 
-                    student_vec = if_states + [0.0] + curr_feat + dst_feat + rel_vec + [rel_dist] + port_cosines + port_progress + [rel_plane]
-                    student_features_list.append(student_vec)
-                    src_nodes.append(s_idx)
-                    dst_nodes.append(d_idx)
-                    target_ports.append(nbr_map[nxt_idx])
+                student_vec = if_states + [0.0] + curr_feat + dst_feat + rel_vec + [rel_dist] + port_cosines + port_progress + [rel_plane]
+                student_features_list.append(student_vec)
+                src_nodes.append(s_idx)
+                dst_nodes.append(d_idx)
+                target_ports.append(nbr_map[nxt_idx])
 
     if not student_features_list:
         student_features_tensor = torch.zeros((0, 42), dtype=torch.float32)
@@ -265,7 +297,11 @@ def convert_simulator_data_to_pyg(snap_dict: dict, routing_dict: dict, max_degre
         y=target_ports_tensor,
         timestep=snap_dict.get("timestep", 0.0),
         node_ids=list(node_id_to_idx.keys()),
-        failed_edges=failed_edges_indices
+        failed_edges=failed_edges_indices,
+        effective_radius=float(effective_radius),
+        max_plane=float(max_plane),
+        max_sat_idx=float(max_sat_idx),
+        normalize_scale=bool(normalize_scale)
     )
 
 class SatelliteDataset(Dataset):
@@ -307,16 +343,21 @@ class SatelliteDataset(Dataset):
                     elif self.verbose:
                         print(f"Warning: Paired routing file '{r_file}' not found for '{t_file}'")
 
-                # Check for existing binary PyG disk cache
-                cache_name = f"pyg_cache{'_norm' if self.normalize_scale else ''}.pt"
+                # Check for existing binary PyG disk cache. The filename includes
+                # CACHE_VERSION so caches produced by an older feature/label
+                # layout are never silently reused.
+                cache_name = f"pyg_cache_v{CACHE_VERSION}{'_norm' if self.normalize_scale else ''}.pt"
                 cache_file = os.path.join(topo_path_or_dir, cache_name)
                 
                 if self.use_cache and os.path.exists(cache_file) and valid_pairs:
                     try:
                         latest_jsonl_time = max(max(os.path.getmtime(t), os.path.getmtime(r)) for t, r in valid_pairs)
                         if os.path.getmtime(cache_file) >= latest_jsonl_time:
-                            cached_data = torch.load(cache_file, weights_only=False)
-                            if isinstance(cached_data, list) and len(cached_data) > 0:
+                            cached = torch.load(cache_file, weights_only=False)
+                            cached_data = []
+                            if isinstance(cached, dict) and cached.get('version') == CACHE_VERSION:
+                                cached_data = cached.get('snapshots', [])
+                            if cached_data:
                                 self.pyg_snapshots.extend(cached_data)
                                 if self.verbose:
                                     print(f"Loaded {len(cached_data)} snapshot(s) from fast cache '{os.path.basename(cache_file)}' in '{os.path.basename(os.path.normpath(topo_path_or_dir))}'")
@@ -334,7 +375,7 @@ class SatelliteDataset(Dataset):
                 new_snaps = self.pyg_snapshots[start_idx:]
                 if self.use_cache and new_snaps:
                     try:
-                        torch.save(new_snaps, cache_file)
+                        torch.save({'version': CACHE_VERSION, 'snapshots': new_snaps}, cache_file)
                         if self.verbose:
                             print(f"Saved {len(new_snaps)} snapshot(s) to fast cache '{os.path.basename(cache_file)}'")
                     except Exception as e:

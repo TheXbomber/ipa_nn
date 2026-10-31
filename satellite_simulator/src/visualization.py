@@ -1612,7 +1612,8 @@ def export_route_html(
             s_data = f.get('snap_data')
             f_idx_to_id = f.get('idx_to_id')
             if s_data is not None:
-                node_positions = (s_data.x[:, :3] * 7e6).numpy() if hasattr(s_data.x, 'numpy') else np.array(s_data.x[:, :3] * 7e6)
+                scale_m = float(getattr(s_data, 'effective_radius', 7e6))
+                node_positions = (s_data.x[:, :3] * scale_m).numpy() if hasattr(s_data.x, 'numpy') else np.array(s_data.x[:, :3] * scale_m)
                 if s_data.x.size(1) > 3:
                     is_gs = (s_data.x[:, 3] == 0.0).numpy() if hasattr(s_data.x, 'numpy') else np.array(s_data.x[:, 3] == 0.0)
                 else:
@@ -1698,7 +1699,8 @@ def export_route_html(
             opt_i = [id_to_idx[n] for n in opt_path if n in id_to_idx] if opt_path else (opt_indices or [])
             react_i = [id_to_idx[n] for n in reactive_path if n in id_to_idx] if reactive_path else (reactive_indices or [])
         else:
-            node_positions = (snap_data.x[:, :3] * 7e6).numpy() if hasattr(snap_data.x, 'numpy') else np.array(snap_data.x[:, :3] * 7e6)
+            scale_m = float(getattr(snap_data, 'effective_radius', 7e6))
+            node_positions = (snap_data.x[:, :3] * scale_m).numpy() if hasattr(snap_data.x, 'numpy') else np.array(snap_data.x[:, :3] * scale_m)
             if snap_data.x.size(1) > 3:
                 is_gs = (snap_data.x[:, 3] == 0.0).numpy() if hasattr(snap_data.x, 'numpy') else np.array(snap_data.x[:, 3] == 0.0)
             else:
@@ -2249,7 +2251,13 @@ def export_route_html(
     if pbar is not None:
         pbar.set_postfix_str("Building slider controls")
     fig = go.Figure(data=traces)
-    max_range = 7e6 * 1.5
+    # Use the dataset's physical coordinate scale when available (multi-snapshot
+    # frames may carry their own effective_radius), falling back to Earth radius.
+    radii_m = [float(getattr(s_data, 'effective_radius', 7e6)) for s_data in
+               (f.get('snap_data') for f in frames_list) if s_data is not None]
+    if snap_data is not None:
+        radii_m.append(float(getattr(snap_data, 'effective_radius', 7e6)))
+    max_range = (max(radii_m) if radii_m else 7e6) * 1.5
 
     sliders_layout = []
     if num_frames > 1:
