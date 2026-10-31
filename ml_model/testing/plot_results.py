@@ -25,6 +25,7 @@ import sys
 import re
 import argparse
 from typing import List, Dict, Any, Optional
+from collections import Counter
 
 METRIC_DEFINITIONS = {
     "acc": {
@@ -467,41 +468,38 @@ def main():
         "--xlabel", "--x-label", type=str, default=None,
         help="Custom label for the X axis (e.g. --xlabel 'Model Architecture' or --xlabel 'Hidden Dimension')."
     )
+    parser.add_argument(
+        "--combine", "--merge", action="store_true", default=False,
+        help="Combine models from all specified markdown files into a single unified comparison plot."
+    )
 
     args = parser.parse_args()
+    default_dir = "test_results/plots"
 
-    for file_path in args.file:
-        # 1. Parse rows from Markdown
-        try:
-            rows = parse_markdown_table(file_path)
-        except Exception as e:
-            print(f"Error parsing '{file_path}': {e}", file=sys.stderr)
-            continue
-
-        if not rows:
-            print(f"No valid model rows found in '{file_path}'.", file=sys.stderr)
-            continue
-
-        # 2. Filter models if specified
+    def render_plot(plot_rows: List[Dict[str, Any]], base_out: str, chart_title: str):
+        # 1. Filter models if specified
         if args.filter_models:
-            # Flatten any space-separated strings
             raw_keywords = []
             for item in args.filter_models:
                 raw_keywords.extend(item.strip().split())
             keywords = [k.lower() for k in raw_keywords if k.strip()]
 
             if args.filter_any:
-                filtered = [r for r in rows if any(k in r["model"].lower() for k in keywords)]
+                filtered = [r for r in plot_rows if any(k in r["model"].lower() for k in keywords)]
             else:
-                filtered = [r for r in rows if all(k in r["model"].lower() for k in keywords)]
+                filtered = [r for r in plot_rows if all(k in r["model"].lower() for k in keywords)]
 
             if not filtered:
                 match_mode = "ANY" if args.filter_any else "ALL"
-                print(f"Warning: No models matched {match_mode} filter keywords {keywords} in '{file_path}'. Using all models.")
+                print(f"Warning: No models matched {match_mode} filter keywords {keywords}. Using all models.")
             else:
-                rows = filtered
+                plot_rows = filtered
 
-        # 3. Apply custom model names / rename rules if specified
+        if not plot_rows:
+            print(f"No models left to plot for '{base_out}'.", file=sys.stderr)
+            return
+
+        # 2. Apply custom model names / rename rules if specified
         rename_rules = {}
         if args.rename:
             for r_rule in args.rename:
@@ -523,15 +521,15 @@ def main():
                         k, v = item.split(":", 1)
                         rename_rules[k.strip()] = v.strip()
             else:
-                if len(args.model_names) != len(rows):
-                    print(f"Notice: Provided {len(args.model_names)} custom name(s) for {len(rows)} model(s) in '{file_path}'. Mapping positionally in order.")
-                for idx, row in enumerate(rows):
+                if len(args.model_names) != len(plot_rows):
+                    print(f"Notice: Provided {len(args.model_names)} custom name(s) for {len(plot_rows)} model(s). Mapping positionally in order.")
+                for idx, row in enumerate(plot_rows):
                     if idx < len(args.model_names):
                         row["display_name"] = args.model_names[idx].strip()
                         row["model"] = args.model_names[idx].strip()
 
         if rename_rules:
-            for row in rows:
+            for row in plot_rows:
                 curr_name = row.get("display_name") or row["model"]
                 for k, v in rename_rules.items():
                     if k.lower() in curr_name.lower():
@@ -539,7 +537,7 @@ def main():
                         row["model"] = v
                         break
 
-        # 4. Determine metrics to plot
+        # 3. Determine metrics to plot
         if args.all_metrics:
             chosen_metrics = list(METRIC_DEFINITIONS.keys())
         elif args.metrics:
@@ -552,16 +550,16 @@ def main():
                 else:
                     print(f"Warning: Unrecognized metric '{m}'. Skipping. Valid metrics: {list(METRIC_DEFINITIONS.keys())}")
             if not chosen_metrics:
-                print(f"Error: No valid metrics selected for '{file_path}'.", file=sys.stderr)
-                continue
+                print(f"Error: No valid metrics selected for '{base_out}'.", file=sys.stderr)
+                return
         else:
             chosen_metrics = ["acc", "oracle_str", "inf_time", "deliv"]
 
         # Filter out metrics that are not present in the data
-        valid_metrics = [m for m in chosen_metrics if any(m in r for r in rows)]
+        valid_metrics = [m for m in chosen_metrics if any(m in r for r in plot_rows)]
         if not valid_metrics:
-            print(f"Error: None of the selected metrics {chosen_metrics} were found in '{file_path}'.", file=sys.stderr)
-            continue
+            print(f"Error: None of the selected metrics {chosen_metrics} were found for '{base_out}'.", file=sys.stderr)
+            return
 
         # 4. Sort models if requested
         if args.sort_by:
@@ -569,46 +567,97 @@ def main():
             if sort_key:
                 higher_better = METRIC_DEFINITIONS[sort_key]["higher_is_better"]
                 descending = args.sort_desc or (higher_better and not args.sort_desc)
-                rows.sort(key=lambda r: r.get(sort_key, 0.0), reverse=descending)
+                plot_rows.sort(key=lambda r: r.get(sort_key, 0.0), reverse=descending)
             else:
                 print(f"Warning: Invalid sort metric '{args.sort_by}'.")
 
-        # 5. Determine output filepaths
-        base_name = os.path.splitext(os.path.basename(file_path))[0]
-        default_dir = "test_results/plots"
+        # 5. Generate graphs based on chosen format
+        fmt = args.format.lower()
+        if fmt in ["png", "both", "all"]:
+            plot_with_matplotlib(plot_rows, valid_metrics, f"{base_out}.png", title=chart_title, xlabel=args.xlabel)
+
+        if fmt in ["pdf", "all"]:
+            plot_with_matplotlib(plot_rows, valid_metrics, f"{base_out}.pdf", title=chart_title, xlabel=args.xlabel)
+
+        if fmt in ["svg", "all"]:
+            plot_with_matplotlib(plot_rows, valid_metrics, f"{base_out}.svg", title=chart_title, xlabel=args.xlabel)
+
+        if fmt in ["html", "both", "all"]:
+            plot_with_plotly(plot_rows, valid_metrics, f"{base_out}.html", title=chart_title, xlabel=args.xlabel)
+
+    if args.combine:
+        all_parsed = []
+        for file_path in args.file:
+            try:
+                f_rows = parse_markdown_table(file_path)
+            except Exception as e:
+                print(f"Error parsing '{file_path}': {e}", file=sys.stderr)
+                continue
+            if not f_rows:
+                print(f"No valid model rows found in '{file_path}'.", file=sys.stderr)
+                continue
+            file_tag = os.path.splitext(os.path.basename(file_path))[0]
+            all_parsed.append((file_path, file_tag, f_rows))
+
+        if not all_parsed:
+            print("Error: No valid model data found across specified files.", file=sys.stderr)
+            return
+
+        # Check for duplicate model names across files
+        model_counts = Counter(r["model"] for _, _, f_rows in all_parsed for r in f_rows)
+        has_collisions = any(c > 1 for c in model_counts.values())
+
+        combined_rows = []
+        for _, file_tag, f_rows in all_parsed:
+            for r in f_rows:
+                r_copy = dict(r)
+                if has_collisions and model_counts[r["model"]] > 1:
+                    r_copy["model"] = f"{r['model']} [{file_tag}]"
+                    r_copy["display_name"] = r_copy["model"]
+                combined_rows.append(r_copy)
 
         if args.output:
             raw_out = args.output.strip()
-            # If multiple input files or user passed a directory path ending with /
-            if len(args.file) > 1 or os.path.isdir(raw_out) or raw_out.endswith("/") or raw_out.endswith("\\"):
-                out_dir = raw_out
-                base_out = os.path.join(out_dir, base_name)
+            out_no_ext = os.path.splitext(raw_out)[0]
+            if os.path.dirname(out_no_ext) == "":
+                base_out = os.path.join(default_dir, out_no_ext)
             else:
-                out_no_ext = os.path.splitext(raw_out)[0]
-                # If only a filename was given without a directory path (e.g. -o my_plot or -o my_plot.png),
-                # save it in the default plots directory (test_results/plots/)
-                if os.path.dirname(out_no_ext) == "":
-                    base_out = os.path.join(default_dir, out_no_ext)
-                else:
-                    base_out = out_no_ext
+                base_out = out_no_ext
         else:
-            base_out = os.path.join(default_dir, base_name)
+            base_out = os.path.join(default_dir, "combined_comparison")
 
-        chart_title = args.title or f"IPA Evaluation Comparison: {base_name.replace('_', ' ').title()}"
+        chart_title = args.title or "IPA Multi-Report Evaluation Comparison"
+        render_plot(combined_rows, base_out, chart_title)
 
-        # 6. Generate graphs based on chosen format
-        fmt = args.format.lower()
-        if fmt in ["png", "both", "all"]:
-            plot_with_matplotlib(rows, valid_metrics, f"{base_out}.png", title=chart_title, xlabel=args.xlabel)
+    else:
+        for file_path in args.file:
+            try:
+                rows = parse_markdown_table(file_path)
+            except Exception as e:
+                print(f"Error parsing '{file_path}': {e}", file=sys.stderr)
+                continue
 
-        if fmt in ["pdf", "all"]:
-            plot_with_matplotlib(rows, valid_metrics, f"{base_out}.pdf", title=chart_title, xlabel=args.xlabel)
+            if not rows:
+                print(f"No valid model rows found in '{file_path}'.", file=sys.stderr)
+                continue
 
-        if fmt in ["svg", "all"]:
-            plot_with_matplotlib(rows, valid_metrics, f"{base_out}.svg", title=chart_title, xlabel=args.xlabel)
+            base_name = os.path.splitext(os.path.basename(file_path))[0]
+            if args.output:
+                raw_out = args.output.strip()
+                if len(args.file) > 1 or os.path.isdir(raw_out) or raw_out.endswith("/") or raw_out.endswith("\\"):
+                    out_dir = raw_out
+                    base_out = os.path.join(out_dir, base_name)
+                else:
+                    out_no_ext = os.path.splitext(raw_out)[0]
+                    if os.path.dirname(out_no_ext) == "":
+                        base_out = os.path.join(default_dir, out_no_ext)
+                    else:
+                        base_out = out_no_ext
+            else:
+                base_out = os.path.join(default_dir, base_name)
 
-        if fmt in ["html", "both", "all"]:
-            plot_with_plotly(rows, valid_metrics, f"{base_out}.html", title=chart_title, xlabel=args.xlabel)
+            chart_title = args.title or f"IPA Evaluation Comparison: {base_name.replace('_', ' ').title()}"
+            render_plot(rows, base_out, chart_title)
 
 
 if __name__ == "__main__":
