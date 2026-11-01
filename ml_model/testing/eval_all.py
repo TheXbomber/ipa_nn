@@ -2,6 +2,22 @@ import os
 import sys
 import argparse
 
+_SAFE_SHELL_CHARS = set(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_@%+=:,./-"
+)
+
+def _shell_quote(arg: str) -> str:
+    """Quotes one argv entry for a copy-pasteable command transcript."""
+    if arg and all(c in _SAFE_SHELL_CHARS for c in arg):
+        return arg
+    escaped = (
+        arg.replace("\\", "\\\\")
+           .replace('"', '\\"')
+           .replace("$", "\\$")
+           .replace("`", "\\`")
+    )
+    return f'"{escaped}"'
+
 def main():
     parser = argparse.ArgumentParser(description="Batch Evaluate Multiple Student MLP & Teacher GCN Models for Hop-by-Hop & End-to-End Routing.")
     parser.add_argument("--dir", "-d", type=str, nargs="+", required=True, help="Space-separated directories or file paths containing dataset files.")
@@ -354,7 +370,8 @@ def main():
         
         target_info = f"`{args.target_destination}`" if args.target_destination else "All Available"
         filter_str = f"Only routes using model decisions ({report_model_routes})" if args.only_model_routes else "All simulated routes"
-        cmd_str = ("python3 " if sys.argv[0].endswith(".py") else "") + " ".join(sys.argv)
+        cmd_parts = (["python3"] if sys.argv[0].endswith(".py") else []) + list(sys.argv)
+        cmd_str = " ".join(_shell_quote(part) for part in cmd_parts)
         seed_str = f"`{args.seed}`" if args.seed is not None else "`None`"
         md_lines = [
             "# IPA Routing Batch Evaluation Report\n",
