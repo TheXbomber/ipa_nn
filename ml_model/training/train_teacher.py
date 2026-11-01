@@ -12,7 +12,7 @@ if __name__ == "__main__":
     parser.add_argument("--hidden-dim", type=int, default=256, help="GNN hidden dimension size (default: 256).")
     parser.add_argument("--heads", type=int, default=4, help="Number of GATv2 attention heads (default: 4).")
     parser.add_argument("--num-layers", type=int, default=6, help="Number of GNN layers (default: 6).")
-    parser.add_argument("--output-model", "-o", type=str, default=None, help="Output name/path for trained Teacher model (.pt). Default: checkpoints/teacher_gatv2.pt")
+    parser.add_argument("--output-model", "--output", "-o", type=str, default=None, help="Output name/path for trained Teacher model (.pt). Default: checkpoints/teacher_gatv2.pt")
     parser.add_argument("--normalize-scale", action="store_true", help="Use scale-invariant normalized features (default: False, uses legacy scale).")
     args = parser.parse_args()
 

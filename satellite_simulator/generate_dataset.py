@@ -301,6 +301,8 @@ def main():
     parser.add_argument("--stations", "--stations-file", dest="stations_file", type=str, default=None, help="Path to JSON file specifying custom ground stations.")
     parser.add_argument("--num-rand-stations", type=int, default=6, help="Number of ground stations to generate per run (default: 6).")
     parser.add_argument("--max-failures", "-k", type=int, default=6, help="Maximum number of simultaneous link failures K (default: 6).")
+    parser.add_argument("--failure-strategy", type=str, default="hybrid", choices=["random", "targeted", "hybrid"], help="Strategy for link failure generation: 'random' (uniform across graph), 'targeted' (specifically along calculated active shortest paths, default), or 'hybrid' (mix of targeted and random).")
+    parser.add_argument("--hybrid-ratio", "--hybrid-split", dest="hybrid_ratio", type=float, default=0.5, help="Fraction of failures that are targeted in 'hybrid' failure strategy (float from 0.0 to 1.0, default: 0.5 for 50%% targeted / 50%% random).")
     parser.add_argument("--max-isl", type=float, default=4500000.0, help="Maximum ISL distance in meters (default: 4500000.0 = 4500km).")
     parser.add_argument("--min-elevation", type=float, default=25.0, help="Minimum GSL elevation threshold in degrees (default: 25.0).")
     parser.add_argument("--inter-plane-strategy", type=str, default="closest", choices=["grid", "closest", "closest_adj_plane", "furthest", "plane_agnostic", "knn", "none"], help="Strategy for inter-plane ISLs: 'closest' (closest across any plane), 'closest_adj_plane' (closest in adjacent plane), 'furthest' (furthest across any plane), 'grid', or 'none' (default: 'closest').")
@@ -308,8 +310,6 @@ def main():
     parser.add_argument("--max-gsl-links", type=int, default=8, help="Maximum GSL links per Ground Station for closest_k strategy (default: 8).")
     parser.add_argument("--seed", type=int, default=42, help="Random seed for reproducibility (default: 42).")
     parser.add_argument("--target-destination", "--target-dst", type=str, default=None, help="Target a specific destination node ID (e.g. 'Tokyo', 'London', 'gs_1'). If specified, all generated hop records in dataset will target this single destination.")
-    parser.add_argument("--failure-strategy", type=str, default="targeted", choices=["random", "targeted", "hybrid"], help="Strategy for link failure generation: 'random' (uniform across graph), 'targeted' (specifically along calculated active shortest paths, default), or 'hybrid' (mix of targeted and random).")
-    parser.add_argument("--hybrid-ratio", "--hybrid-split", dest="hybrid_ratio", type=float, default=0.5, help="Fraction of failures that are targeted in 'hybrid' failure strategy (float from 0.0 to 1.0, default: 0.5 for 50%% targeted / 50%% random).")
     parser.add_argument("--workers", "-w", type=int, default=default_workers, help=f"Number of parallel CPU worker processes (default: {default_workers}).")
     parser.add_argument("--save-routing-tables", action="store_true", default=False, help="Save full N x N Dijkstra next-hop routing tables per snapshot (default: False; creates huge datasets).")
     
