@@ -5,8 +5,8 @@ if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description="Export and Quantize Student MLP Model to ONNX.")
     parser.add_argument("--input-model", "-i", type=str, required=True, help="Input path for PyTorch Student model checkpoint (.pt).")
-    parser.add_argument("--output-onnx", "-ox", type=str, default=None, help="Output path for exported unquantized ONNX model (.onnx). Default: onnx_out/student_router.onnx")
-    parser.add_argument("--output-quant", "-oq", type=str, default=None, help="Output path for quantized ONNX model (.onnx). Default: onnx_out/student_router_quant.onnx")
+    parser.add_argument("--output-onnx", "-ox", type=str, default=None, help="Output path for exported unquantized ONNX model (.onnx). Default: input checkpoint path with a .onnx extension.")
+    parser.add_argument("--output-quant", "-oq", type=str, default=None, help="Output path for quantized ONNX model (.onnx). Default: the unquantized output path with a _quant suffix.")
     args = parser.parse_args()
 
     import torch
@@ -82,7 +82,8 @@ if __name__ == "__main__":
     # Export to ONNX format
     dummy_input = torch.randn(1, auto_in_features, dtype=torch.float32)
     if args.output_onnx is None:
-        onnx_filename = os.path.join(default_onnx_dir, "student_router.onnx")
+        # Mirror the checkpoint path/name: checkpoints/st_x.pt -> checkpoints/st_x.onnx
+        onnx_filename = os.path.splitext(model_checkpoint)[0] + ".onnx"
     else:
         out_path = args.output_onnx
         if not os.path.isabs(out_path) and os.path.dirname(out_path) == "":
