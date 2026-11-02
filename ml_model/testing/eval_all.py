@@ -59,7 +59,7 @@ def main():
 
     output_group.add_argument("--model-names", "--names", "--labels", type=str, nargs="+", default=None, help="Custom display names for models. Can be positional (1:1 matching model count) or key=value / key:value pairs (e.g. --names 'PyTorch FP32' 'ONNX INT8' or --names 'st_closest=Student' 'tc_closest=Teacher').")
     output_group.add_argument("--rename", type=str, nargs="+", default=None, help="Rename models using key=value or key:value mappings (e.g. --rename 'closest=Baseline' 'norm=LayerNorm').")
-    output_group.add_argument("--save", "--save-md", "--save-output", "--output-md", "-o", type=str, nargs="?", const="test_results/eval_results.md", default=None, help="Save evaluation results as a formatted markdown (.md) table. Can specify a filepath or defaults to 'test_results/eval_results.md'.")
+    output_group.add_argument("--save", "--save-md", "--save-output", "--output-md", "-o", dest="save_md", type=str, nargs="?", const="test_results/eval_results.md", default=None, help="Save evaluation results as a formatted markdown (.md) table. Can specify a filepath or defaults to 'test_results/eval_results.md'.")
     args = parser.parse_args()
 
     import torch
