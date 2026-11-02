@@ -1,81 +1,422 @@
-# Implemented Architecture #
+# Space-Based IPA Routing Simulator
 
-- **Constellation Engine** (src/constellation.py): Models Walker Delta configurations, propagating orbits in the ECEF (Earth-Centered Earth-Fixed) frame to account for Earth's rotation.
+A research toolkit for **hop-by-hop packet routing in LEO satellite constellations**, combining a
+discrete-time network simulator with a machine-learning pipeline that learns the routing policy and
+compiles it into a lightweight model.
 
-- **Ground Station visibility** (src/ground_station.py): Manages ground terminal parameters and computes line-of-sight elevation angles.
+The simulator builds a Walker Delta constellation, derives inter-satellite (ISL) and ground-to-satellite
+(GSL) links, injects link failures, and records the decisions of a reference local-rerouting algorithm.
+Those records are used to train a **GNN teacher**, which is then distilled into a **small MLP student**
+suitable for ONNX export and quantization.
 
-- **Topology Builder** (src/topology.py): Configures static intra-plane links (loops inside planes), dynamic or grid-based inter-plane ISLs, and ground GSL links. It checks for Earth blockage utilizing a line-of-sight segment intersection algorithm with an atmospheric buffer (default 80 km).
+---
 
-- **Routing Engine** (src/routing.py): Computes shortest-path queries and exports hop metrics and next-hop lookup tables using NetworkX.
+## Table of contents
 
-- **Simulation Core** (src/simulator.py): Manages time-step execution, logs global connectivity health, and exports dataset logs.
+- [How it works](#how-it-works)
+- [Repository layout](#repository-layout)
+- [Installation](#installation)
+- [Quick start](#quick-start)
+- [1. Satellite simulator](#1-satellite-simulator)
+- [2. Machine-learning pipeline](#2-machine-learning-pipeline)
+- [3. Evaluation and plotting](#3-evaluation-and-plotting)
+- [Artifacts and caches](#artifacts-and-caches)
+- [Design notes and gotchas](#design-notes-and-gotchas)
 
-- **3D Visualizer** (src/visualization.py): Renders Earth, orbit rings, active links, and highlighted routing paths using Plotly.
+---
 
-# Verification and Demo Run #
+## How it works
 
-- **Tests:** A suite of unit tests has been written in tests/test_simulator.py checking visibility, coordinate conversions, and Dijkstra calculations. All tests passed.
+1. **Simulate.** A Walker Delta constellation is propagated in ECEF coordinates. At each timestep the
+   topology builder creates intra-plane ISLs, inter-plane ISLs (subject to a maximum range and Earth
+   occlusion), and GSLs (subject to a minimum elevation angle). A configurable number of links are then
+   marked as failed.
 
-- **Simulation Result:** Running demo.py simulates a Walker Delta $53^{\circ}: 100/5/2$ constellation at $550\text{ km}$ altitude over 30 steps.
+2. **Label.** For every source/destination pair the reference `RoutingSolver` produces a hop-by-hop trace:
+   at each node it lists the local neighbours, the interface up/down state, the
+   ingress port, and the next hop chosen by local rerouting. These traces become supervised training data.
 
-- **3D Visuals:** An interactive 3D HTML model was exported to
-satellite_network_t0.html
-. If New York and London are disconnected at $t=0$, the script automatically highlights an alternative active path (e.g., London to Tokyo) on the globe.
+3. **Learn.** A GNN teacher sees the whole graph at a timestep and predicts the egress port for each
+   `(current node, destination)` query. A per-hop MLP student learns from the teacher's soft outputs
+   (knowledge distillation), so it only needs a flat 42-dimensional (or less) feature vector per decision.
 
-# AI Training Dataset #
+4. **Deploy.** The student is exported to ONNX (optionally INT8-quantized) and evaluated end-to-end inside
+   the packet-walk simulator, where it can replace or assist the static routing table.
 
-The demo script exports two dataset files under dataset/:
-- dataset/topology_dataset.jsonl – Graph adjacency matrices, edge properties, and node coordinates.
-- dataset/routing_dataset.jsonl – Optimal routes and ground-truth routing tables (next-hop maps) for every node.
+### Routing modes
 
-# TODO for AI model training #
-To train the AI model I would have to:
-- generate a diverse training set by running simulations across multiple constellations (various parameters)
-- feed the model the topology dataset as the input features and the routing dataset as the ground-truth labels
+The simulator and all evaluation tools share the same three policies:
 
-# NN model
-For each timestep of each constellation, build a graph representing the input features:
-- adjacency matrix representing the connections between satellits and ground stations
-- in each node store ECEF coordinates, node type and orbital index parameters
-- different types of edges for the different types of links
+| Mode | Behaviour |
+| --- | --- |
+| `loose_pif` *(default)* | Loose Proactive-to-IPA Fallback. Table-first. When the routing table port is invalid (failed link, already-visited neighbour, no route) the model decides. Returns to the table as soon as it is usable again. |
+| `strict_pif` | Strict Proactive-to-IPA Fallback. Table-first, but after the first model invocation the packet keeps using the model instead of returnign to the routing table. |
+| `full_ipa` | Always uses the Intelligent Packet. The model decides at every hop; the routing table is never consulted. |
 
-The target lables are taken from the routing dataset. The model should predict:
-- the next hop for each node
-    f(topology, current_node, destination) -> next_hop_port
-- the number of hops or latency
+---
 
+## Repository layout
 
-Base scheme:
 ```
-import glob
-import json
-
-# 1. Run simulations for a list of configurations and save to different directories
-constellations = [
-    {"T": 100, "P": 5, "F": 2, "inc": 53, "alt": 550, "dir": "dataset_100_5"},
-    {"T": 120, "P": 6, "F": 3, "inc": 70, "alt": 600, "dir": "dataset_120_6"},
-    {"T": 150, "P": 10, "F": 5, "inc": 98, "alt": 800, "dir": "dataset_150_10"} # Polar orbits
-]
-
-for config in constellations:
-    # Run simulation loop and export to config["dir"]
-    ...
-
-# 2. Parse and build PyTorch Geometric (or TensorFlow) Graph datasets
-def load_training_samples(output_dir):
-    samples = []
-    # Open topology and routing files side by side
-    with open(f"{output_dir}/topology_dataset.jsonl") as f_top, \
-         open(f"{output_dir}/routing_dataset.jsonl") as f_rout:
-        for line_t, line_r in zip(f_top, f_rout):
-            top_state = json.loads(line_t)
-            rout_state = json.loads(line_r)
-            
-            # Construct GNN data object:
-            # - x = node features [pos_x, pos_y, pos_z, type]
-            # - edge_index = adjacency list
-            # - edge_attr = edge distances/latencies
-            # - y = next-hop tables (targets)
-            samples.append(create_gnn_data_object(top_state, rout_state))
-    return samples
+.
+├── satellite_simulator/            # Discrete-time constellation & routing simulator
+│   ├── demo.py                     # Small end-to-end demo + HTML animation
+│   ├── generate_dataset.py         # Parallel dataset generator (JSONL)
+│   ├── interactive_simulator.py    # Step-through packet walk with 3D HTML export
+│   └── src/
+│       ├── constellation.py        # Walker Delta propagation (ECEF)
+│       ├── ground_station.py       # Ground station model
+│       ├── topology.py             # ISL/GSL construction, Earth occlusion
+│       ├── routing.py              # Reference routing algorithms (Dijkstra, local reroute, table)
+│       ├── simulator.py            # Orchestration, metrics, dataset export
+│       └── visualization.py        # Plotly 3D HTML visualizations
+│
+├── ml_model/
+│   ├── src/
+│   │   ├── dataset.py              # JSONL → PyG conversion, features, labels, disk cache
+│   │   ├── model.py                # GCNRouter / ResGATRouter (teacher)
+│   │   ├── student_model.py        # MLPRouter (student)
+│   │   ├── onnx_wrapper.py         # ONNX inference wrapper
+│   │   └── trainer.py              # Training/evaluation loop
+│   ├── training/
+│   │   ├── train_teacher.py        # Train the GNN teacher
+│   │   ├── distill_student.py      # Distil the teacher into the MLP student
+│   │   └── export_onnx.py          # Export + quantize the student
+│   └── testing/
+│       ├── verify_routing.py       # Full hop-level + end-to-end report
+│       ├── eval_all.py             # Batch evaluation over several models
+│       ├── plot_results.py         # Comparison charts from evaluation reports
+│       └── test_onnx_inference.py  # ONNX vs PyTorch parity check
+│
+├── ground_stations.json            # Example ground-station catalogue
+├── requirements.txt
+└── checkpoints/  onnx_out/  test_results/  data_*/   # generated artifacts (gitignored)
 ```
+
+---
+
+## Installation
+
+Python **3.9+** is required.
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+`torch-geometric` is required for the teacher model. A CUDA build of PyTorch is required for
+GPU training.
+
+---
+
+## Quick start
+
+```bash
+# 0) activate the environment
+source .venv/bin/activate
+
+# 1) generate a dataset (here: 2 runs × 10 snapshots, fixed constellation)
+python satellite_simulator/generate_dataset.py \
+  --dir data_demo --runs 2 --duration 600 --step 60 --seed 42
+
+# 2) train a teacher and distil a student
+python ml_model/training/train_teacher.py \
+  --dir data_demo --epochs 50 --output-model checkpoints/teacher_demo.pt
+
+python ml_model/training/distill_student.py \
+  --dir data_demo --teacher-model checkpoints/teacher_demo.pt \
+  --epochs 50 --hidden-dim 128 --in-features 42 \
+  --output-model checkpoints/student_demo.pt
+
+# 3) export and evaluate
+python ml_model/training/export_onnx.py \
+  -i checkpoints/student_demo.pt \
+  -ox onnx_out/student_demo.onnx -oq onnx_out/student_demo_quant.onnx
+  
+python ml_model/testing/verify_routing.py \
+  -m checkpoints/student_demo.pt -d data_demo \
+  --routing-mode full_ipa --max-routes 50 --seed 42
+```
+
+---
+
+## 1. Satellite simulator
+
+### Constellation and topology
+
+`WalkerDeltaConstellation` takes `T` total satellites, `P` planes, phasing `F`, inclination and altitude,
+and evaluates positions at any timestep. `NetworkTopology` then builds a NetworkX graph:
+
+- **Intra-plane ISLs** — permanent ring links inside each plane.
+- **Inter-plane ISLs** — selected by `--inter-plane-strategy`
+  (`closest`, `closest_adj_plane`, `furthest`, `grid`, `plane_agnostic`, `knn`, `none`), limited by
+  `--max-isl` and Earth line-of-sight.
+- **GSLs** — selected by `--gsl-strategy` (`closest`, `closest_k`, `all_visible`), gated by
+  `--min-elevation` and capped per station by `--max-gsl-links`.
+- **Node degree** is hard-capped (default 8) so that the 8-port model head can represent every interface.
+
+Failed links are **kept in the graph and in the port lists** (their physical interfaces still exist and
+must stay index-aligned) but are **excluded from `edge_index`**, so the GNN never passes messages over a
+dead link.
+
+### Routing algorithms (`satellite_simulator/src/routing.py`)
+
+| Method | Purpose |
+| --- | --- |
+| `solve_shortest_path` | Reference Dijkstra path, latency and hop count. |
+| `solve_local_reroute` | The IPA reference policy: hop-by-hop local rerouting around failed links. Produces the labelled traces used for training. |
+| `solve_reactive_dijkstra_path` | Per-hop reactive baseline used as an evaluation reference. |
+| `get_routing_table` | Static per-node next-hop tables (optional dataset export). |
+| `compute_network_metrics` | Connectivity, latency and hop statistics. |
+
+Every trace records neighbours in **canonical port order** (lexicographic by node ID) and stores both
+`next_hop_node` and `next_port`, so labels survive any reordering.
+
+### Dataset generation
+
+```bash
+python satellite_simulator/generate_dataset.py \
+  --dir data_960s --runs 4 --duration 43200 --step 60 \
+  --seed 42 --workers 8
+```
+
+Defaults produce a fixed `960/40/1` Walker constellation at 53° and 550 km, six random ground stations,
+and hybrid link failures (50% targeted along active paths, 50% random) with up to 6 simultaneous failures.
+
+Key options (see `--help` for the full, grouped list):
+
+| Group | Options |
+| --- | --- |
+| Random generation | `--seed`, `--random-constellation`, `--num-sats/--sats`, `--planes`, `--phasing`, `--inclination`, `--altitude`, `--stations`, `--num-rand-stations`, `--target-destination` |
+| Dataset output | `--dir`, `--runs`, `--duration`, `--step`, `--workers`, `--save-routing-tables` |
+| Network topology | `--max-isl`, `--min-elevation`, `--inter-plane-strategy`, `--gsl-strategy`, `--max-gsl-links` |
+| Link failures | `--max-failures/-k`, `--failure-strategy {random,targeted,hybrid}`, `--hybrid-ratio` |
+
+> `--random-constellation` samples a new Walker configuration per run from small internal pools
+> (`P ∈ {4,5,6,8,10}`, sats/plane `∈ {10,12,16,20,24}`), so `T = P × S` is 40–240 and the fixed
+> geometry flags are ignored. Use it for topology-size diversity, not for large constellations.
+
+Output is a pair of JSONL files per run:
+
+```
+data_960s/
+├── topology_run1.jsonl     # one record per timestep
+├── routing_run1.jsonl
+└── ...
+```
+
+**Topology record**
+
+```json
+{
+  "timestep": 0.0,
+  "nodes": {"sat_0_0": {"type": "satellite", "pos": [x, y, z], "plane": 0, "sat_idx": 0}},
+  "edges": [{"source": "sat_0_0", "target": "sat_0_1", "type": "intra_isl",
+             "weight": 1234567.0, "distance": 1234567.0, "failed": false}],
+  "failed_edges": [["sat_0_0", "sat_0_1"]]
+}
+```
+
+Edge `type` is one of `intra_isl`, `inter_isl` or `gsl`.
+
+**Routing record** (one per timestep)
+
+```json
+{
+  "timestep": 0.0,
+  "local_hop_records": [
+    {
+      "curr_node": "sat_0_0", "dst_node": "gs_1",
+      "ingress_node": null, "ingress_port": -1,
+      "ttl_remaining": 100, "max_ttl": 100,
+      "neighbors": ["sat_0_1", "sat_1_0"],
+      "interface_states": [1, 0],
+      "next_hop_node": "sat_1_0", "next_port": 1,
+      "action": "FORWARD"
+    }
+  ],
+  "next_hop_tables": {"optional": "present only with --save-routing-tables"}
+}
+```
+
+### Interactive simulator
+
+Step through a single route hop by hop, inspect each model decision, and export the walk as a 3D HTML
+animation with a multi-snapshot slider:
+
+```bash
+python satellite_simulator/interactive_simulator.py \
+  -m checkpoints/student_demo.pt -d data_demo \
+  --src "New York" --dst Tokyo \
+  --routing-mode loose_pif --run-idx 0 --snap-idx 0
+```
+
+Useful flags: `--auto` (auto-play), `--delay`, `--detect-loops`, `--allow-gs-relays`,
+`--visualization/--viz [file]`, `--no-visualization`, `--multi-snap`, `--num-snaps`.
+Both `.pt` and `.onnx` models are accepted; the checkpoint type is auto-detected.
+
+---
+
+## 2. Machine-learning pipeline
+
+### Graph conversion, features and labels
+
+`ml_model/src/dataset.py` converts every JSONL timestep into a PyTorch Geometric `Data` object:
+
+| Field | Meaning |
+| --- | --- |
+| `x` | `[N, 6]` node features: normalized XYZ, `is_satellite`, plane, satellite index |
+| `edge_index` | Active links only (failed links removed) |
+| `student_x` | `[H, 42]` per-hop feature vectors |
+| `y` | `[H]` target egress port (`0–7`) |
+| `src_idx`, `dst_idx` | Graph node indices of the current node and destination |
+| `failed_edges`, `node_ids`, `effective_radius`, … | Metadata for evaluation and visualization |
+
+The 42-dimensional student input is:
+
+```
+8 interface states || 1 ingress-port (normalized) || 6 current-node || 6 destination
+|| 3 relative displacement || 1 relative distance
+|| 8 port directional cosines || 8 port distance progress || 1 relative plane
+```
+
+**Labels** are resolved from `next_hop_node`, not from the raw `next_port`, so they remain correct if the
+neighbour list is reordered. `DROP` records are skipped because the model has eight port outputs and no
+DROP class.
+
+Parsed snapshots are cached next to the JSONL files as `pyg_cache_v2.pt` (or `pyg_cache_v2_norm.pt` when
+`--normalize-scale` is used). The cache name embeds a version and is invalidated automatically when the
+JSONL files are newer. Pass `--no-cache` to force a re-parse.
+
+### Teacher model
+
+`ml_model/src/model.py` provides two GNN backbones, both predicting one of 8 ports per query:
+
+- `GCNRouter` — default, 6 message-passing layers.
+- `ResGATRouter` — residual GATv2 with configurable attention heads.
+
+```bash
+python ml_model/training/train_teacher.py \
+  --dir data_960s --model-type gcn --hidden-dim 256 --num-layers 6 \
+  --epochs 500 --patience 10 --lr 1e-3 \
+  --output-model checkpoints/teacher_gcn_256h.pt
+```
+
+Training uses an 80/20 random split of the snapshots and early stopping on validation accuracy.
+
+### Student model
+
+`MLPRouter` is a three-layer MLP (`in → hidden → hidden/2 → 8`) with LayerNorm (important for INT8
+quantization) and dropout. Supported input sizes are **21, 25, 33 and 42** features.
+
+### Distillation
+
+```bash
+python ml_model/training/distill_student.py \
+  --dir data_960s --teacher-model checkpoints/teacher_gcn_256h.pt \
+  --hidden-dim 256 --in-features 42 \
+  --temperature 4.0 --alpha 0.4 --epochs 500 \
+  --output-model checkpoints/student_256h_42ft.pt
+```
+
+The loss mixes soft targets from the teacher (temperature-scaled KL) with the hard port labels.
+
+### ONNX export and quantization
+
+```bash
+python ml_model/training/export_onnx.py \
+  -i checkpoints/student_256h_42ft.pt \
+  -ox onnx_out/student_256h_42ft.onnx \
+  -oq onnx_out/student_256h_42ft_quant.onnx
+```
+
+The script auto-detects the architecture from the checkpoint, prints the parameter count and the
+estimated IPA packet-header overhead (fixed 106-byte metadata + serialized weights), and writes both a
+float32 and a dynamic-INT8 model.
+
+Parity check against the PyTorch original:
+
+```bash
+python ml_model/testing/test_onnx_inference.py \
+  -ox onnx_out/student_256h_42ft.onnx \
+  -m checkpoints/student_256h_42ft.pt \
+  -d data_960s
+```
+
+---
+
+## 3. Evaluation and plotting
+
+Both evaluation scripts run an 80/20 split of the dataset and report on the **validation** portion.
+The split is seeded with `--seed`, so **always pass a seed** for reproducible numbers (an unseeded run
+prints a warning).
+
+### `verify_routing.py` — single model, full report
+
+```bash
+python ml_model/testing/verify_routing.py \
+  -m checkpoints/student_256h_42ft.pt -d data_960s \
+  --routing-mode full_ipa --max-routes 200 --seed 42 \
+  --eval-path-match --detect-loops
+```
+
+Reports per-hop accuracy and inference time, then end-to-end delivery, stretch against the global
+Dijkstra oracle and the local reactive baseline, exact path-match rates, loop rate, physical drops and
+TTL exhaustion.
+
+### `eval_all.py` — several models side by side
+
+```bash
+python ml_model/testing/eval_all.py \
+  -d data_960s -m checkpoints/student_256h_42ft.pt onnx_out \
+  --routing-mode loose_pif --max-routes 200 --seed 42 \
+  --save-md test_results/comparison.md
+```
+
+Supports directory globs, keyword filtering (`--filter`, `--filter-any`), display names/renames, and
+markdown report export with the exact command transcript.
+
+### `plot_results.py` — comparison charts
+
+```bash
+python ml_model/testing/plot_results.py \
+  -f test_results/comparison.md \
+  -m acc oracle_str deliv --format both
+```
+
+Metrics: `acc`, `inf_time`, `oracle_str`, `react_str`, `deliv`, `oracle_match`, `react_match`,
+`loop_rate`, `hops_per_route`, `total_invocs`, `phys_drop`, `ttl_exceed`. Run `--help` for the full table.
+
+### Comparing modes fairly
+
+`--only-model-routes` keeps only the routes where the model was actually invoked. Use it to measure model
+quality on the hard, failure-affected subset. For **cross-mode or cross-architecture comparisons**, run
+all variants **without** that flag and with the **same** `--max-routes`, `--seed`, dataset and snapshot
+count — otherwise table-only routes are excluded from some rows and included in others.
+
+Note that stretch is only accumulated for successfully delivered routes, so it should always be read
+next to the drop and delivery numbers.
+
+---
+
+## Artifacts and caches
+
+| Path | Contents |
+| --- | --- |
+| `checkpoints/` | Trained teacher/student `.pt` files |
+| `onnx_out/` | Exported and quantized ONNX models |
+| `test_results/` | Evaluation reports (`.md`), charts (`.png`/`.html`) |
+| `data*/`, `demo_data/` | Generated JSONL datasets and `pyg_cache_v2.pt` |
+| `html_visualizations/` | Saved 3D route animations |
+
+All of these are git-ignored. `checkpoints/old/` holds pre-fix archival models (before the canonical port
+ordering was enforced); their metrics are **not** comparable with current checkpoints.
+
+---
+
+## Design notes
+
+- **Eight ports.** The model head has 8 outputs and the topology builder caps node degree at 8. Links on
+  higher-degree nodes cannot be represented.
+  stay aligned; only `edge_index` drops them.
