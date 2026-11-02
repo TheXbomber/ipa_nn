@@ -19,25 +19,47 @@ def _shell_quote(arg: str) -> str:
     return f'"{escaped}"'
 
 def main():
-    parser = argparse.ArgumentParser(description="Batch Evaluate Multiple Student MLP & Teacher GCN Models for Hop-by-Hop & End-to-End Routing.")
-    parser.add_argument("--dir", "-d", type=str, nargs="+", required=True, help="Space-separated directories or file paths containing dataset files.")
-    parser.add_argument("--models", "-m", type=str, nargs="+", required=True, help="Space-separated paths to model checkpoints (.pt) or directories containing .pt checkpoints.")
-    parser.add_argument("--max-hops", "--ttl", type=int, default=100, help="Maximum TTL/hops for packet walk simulation (default: 100).")
-    parser.add_argument("--routing-mode", "--mode", type=str, default="loose_pif", choices=["loose_pif", "strict_pif", "full_ipa"], help="Routing mode: 'loose_pif' (table-first, return to table after failure), 'strict_pif' (table-first, stick to model after failure), 'full_ipa' (always use model).")
-    parser.add_argument("--target-destination", "--target-dst", type=str, default=None, help="Target a specific destination node ID (e.g. 'Sydney', 'Tokyo'). If set or auto-detected, end-to-end evaluation will target this destination.")
-    parser.add_argument("--seed", type=int, default=None, help="Optional random seed for validation dataset split (default: None for random unseeded split).")
-    parser.add_argument("--normalize-scale", action="store_true", help="Use scale-invariant normalized features to evaluate constellations of different sizes (default: False, uses legacy scale).")
-    parser.add_argument("--only-model-routes", "--eval-model-only", action="store_true", help="Only evaluate routes where the model decision was used at least once (excludes pure table routes).")
-    parser.add_argument("--eval-path-match", "--eval-path-matches", "--path-match", action="store_true", default=False, help="Evaluate exact path match against Oracle & Reactive Dijkstra baselines (default: False / disabled). Path stretch is always computed.")
-    parser.add_argument("--detect-loops", action="store_true", default=False, help="Enable loop detection (default: False / disabled).")
-    parser.add_argument("--max-routes", type=int, default=100, help="Maximum routes per snapshot to simulate (default: 100, set 0 for all routes)")
-    parser.add_argument("--num-snaps", type=int, default=None, help="Maximum number of snapshots to evaluate (default: None for all snapshots).")
-    parser.add_argument("--no-cache", action="store_true", default=False, help="Disable reading/writing fast disk cache (pyg_cache_v2.pt) and re-parse raw JSONL files.")
-    parser.add_argument("--filter-models", "--filter", type=str, nargs="+", default=None, help="Filter to only evaluate models containing these keywords (default: ALL keywords must match, e.g. --filter 42ft st_ .onnx).")
-    parser.add_argument("--filter-any", "--filter-or", action="store_true", default=False, help="Match models containing ANY of the filter keywords instead of ALL (OR logic).")
-    parser.add_argument("--model-names", "--names", "--labels", type=str, nargs="+", default=None, help="Custom display names for models. Can be positional (1:1 matching model count) or key=value / key:value pairs (e.g. --names 'PyTorch FP32' 'ONNX INT8' or --names 'st_closest=Student' 'tc_closest=Teacher').")
-    parser.add_argument("--rename", type=str, nargs="+", default=None, help="Rename models using key=value or key:value mappings (e.g. --rename 'closest=Baseline' 'norm=LayerNorm').")
-    parser.add_argument("--save-md", "--output-md", "-o", type=str, nargs="?", const="test_results/eval_results.md", default=None, help="Save evaluation results as a formatted markdown (.md) table. Can specify a filepath or defaults to 'test_results/eval_results.md'.")
+    parser = argparse.ArgumentParser(
+        description="Batch Evaluate Multiple Student MLP & Teacher GCN Models for Hop-by-Hop & End-to-End Routing.",
+        epilog=(
+            "examples:\n"
+            "  # Compare a student and a teacher on the same route set.\n"
+            "  python eval_all.py -d data_960s -m checkpoints/st.pt checkpoints/tc.pt --routing-mode loose_pif --max-routes 200 --seed 42 --save-md test_results/compare.md\n"
+            "\n"
+            "  # Sweep every checkpoint in a directory, keeping only .onnx files.\n"
+            "  python eval_all.py -d data_960s -m onnx_out --filter .onnx --routing-mode full_ipa --seed 42\n"
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+
+    dataset_group = parser.add_argument_group("dataset")
+    models_group = parser.add_argument_group("models")
+    routing_group = parser.add_argument_group("routing")
+    eval_group = parser.add_argument_group("evaluation")
+    output_group = parser.add_argument_group("output")
+
+    dataset_group.add_argument("--dir", "--data", "--dataset", "-d", type=str, nargs="+", required=True, help="Space-separated directories or file paths containing dataset files.")
+    dataset_group.add_argument("--num-snaps", type=int, default=None, help="Maximum number of snapshots to evaluate (default: None for all snapshots).")
+    dataset_group.add_argument("--no-cache", action="store_true", default=False, help="Disable reading/writing fast disk cache (pyg_cache_v2.pt) and re-parse raw JSONL files.")
+
+    models_group.add_argument("--models", "-m", type=str, nargs="+", required=True, help="Space-separated paths to model checkpoints (.pt) or directories containing .pt checkpoints.")
+    models_group.add_argument("--filter-models", "--filter", type=str, nargs="+", default=None, help="Filter to only evaluate models containing these keywords (default: ALL keywords must match, e.g. --filter 42ft st_ .onnx).")
+    models_group.add_argument("--filter-any", "--filter-or", action="store_true", default=False, help="Match models containing ANY of the filter keywords instead of ALL (OR logic).")
+
+    routing_group.add_argument("--routing-mode", "--mode", type=str, default="loose_pif", choices=["loose_pif", "strict_pif", "full_ipa"], help="Routing mode: 'loose_pif' (table-first, return to table after failure), 'strict_pif' (table-first, stick to model after failure), 'full_ipa' (always use model).")
+    routing_group.add_argument("--max-hops", "--ttl", type=int, default=100, help="Maximum TTL/hops for packet walk simulation (default: 100).")
+    routing_group.add_argument("--target-destination", "--target-dst", type=str, default=None, help="Target a specific destination node ID (e.g. 'Sydney', 'Tokyo'). If set or auto-detected, end-to-end evaluation will target this destination.")
+    routing_group.add_argument("--detect-loops", action="store_true", default=False, help="Enable loop detection (default: False / disabled).")
+
+    eval_group.add_argument("--seed", type=int, default=None, help="Optional random seed for validation dataset split (default: None for random unseeded split).")
+    eval_group.add_argument("--max-routes", type=int, default=100, help="Maximum routes per snapshot to simulate (default: 100, set 0 for all routes)")
+    eval_group.add_argument("--only-model-routes", "--eval-model-only", action="store_true", help="Only evaluate routes where the model decision was used at least once (excludes pure table routes).")
+    eval_group.add_argument("--eval-path-match", "--eval-path-matches", "--path-match", action="store_true", default=False, help="Evaluate exact path match against Oracle & Reactive Dijkstra baselines (default: False / disabled). Path stretch is always computed.")
+    eval_group.add_argument("--normalize-scale", action="store_true", help="Use scale-invariant normalized features to evaluate constellations of different sizes (default: False, uses legacy scale).")
+
+    output_group.add_argument("--model-names", "--names", "--labels", type=str, nargs="+", default=None, help="Custom display names for models. Can be positional (1:1 matching model count) or key=value / key:value pairs (e.g. --names 'PyTorch FP32' 'ONNX INT8' or --names 'st_closest=Student' 'tc_closest=Teacher').")
+    output_group.add_argument("--rename", type=str, nargs="+", default=None, help="Rename models using key=value or key:value mappings (e.g. --rename 'closest=Baseline' 'norm=LayerNorm').")
+    output_group.add_argument("--save", "--save-md", "--save-output", "--output-md", "-o", type=str, nargs="?", const="test_results/eval_results.md", default=None, help="Save evaluation results as a formatted markdown (.md) table. Can specify a filepath or defaults to 'test_results/eval_results.md'.")
     args = parser.parse_args()
 
     import torch

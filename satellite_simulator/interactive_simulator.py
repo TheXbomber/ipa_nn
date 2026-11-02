@@ -1554,23 +1554,44 @@ def export_route_html(snap_data=None, visited_indices=None, opt_indices=None, id
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Interactive Hop-by-Hop IPA Packet Routing Simulator.")
-    parser.add_argument("--model-path", "--model", "-m", type=str, required=True, help="Path to Student PyTorch model checkpoint (.pt) or ONNX model file (.onnx).")
-    parser.add_argument("--dir", "-d", type=str, required=True, help="Directory containing dataset files.")
-    parser.add_argument("--src", type=str, default=None, help="Source satellite / node ID or index.")
-    parser.add_argument("--dst", type=str, default=None, help="Destination satellite / node ID or index.")
-    parser.add_argument("--snap-idx", "-t",  type=int, default=0, help="Snapshot index in dataset to simulate (default: 0).")
-    parser.add_argument("--max-hops", "--ttl", type=int, default=100, help="Maximum TTL/hops for packet walk (default: 100).")
-    parser.add_argument("--routing-mode", "--mode", type=str, choices=["loose_pif", "strict_pif", "full_ipa"], default="loose_pif", help="Routing mode: 'loose_pif' (default, Proactive to IPA Fallback), 'strict_pif' (sticky fallback to NN model), or 'full_ipa' (always use NN model).")
-    parser.add_argument("--allow-gs-relays", action=argparse.BooleanOptionalAction, default=False, help="Allow ground stations to act as intermediate relay hops (default: False)")
-    parser.add_argument("--auto", action="store_true", help="Auto-play route walk to completion.")
-    parser.add_argument("--delay", type=float, default=0.5, help="Delay in seconds between steps during auto-play (default: 0.5).")
-    parser.add_argument("--visualization", "--viz", "--export-html", "--html", dest="visualization", type=str, nargs='?', const="interactive_route.html", default="interactive_route.html", help="Generate interactive 3D HTML visualization (default: 'interactive_route.html'). Pass a custom filename (e.g. --html test.html) or --no-visualization to skip.")
-    parser.add_argument("--no-visualization", "--no-viz", "--no-html", dest="visualization", action="store_const", const=None, help="Skip generating HTML visualization.")
-    parser.add_argument("--multi-snap", "--all-snaps", action="store_true", help="Evaluate route and export multi-snapshot slider in HTML visualization across dataset snapshots.")
-    parser.add_argument("--num-snaps", type=int, default=None, help="Number of snapshots to simulate for multi-snapshot slider (default: all available snapshots).")
-    parser.add_argument("--run-idx", "--run", type=int, default=0, help="Run index to load from multi-run dataset directory (default: 0).")
-    parser.add_argument("--detect-loops", action="store_true", default=False, help="Enable loop detection (default: False / disabled).")
+    parser = argparse.ArgumentParser(
+        description="Interactive Hop-by-Hop IPA Packet Routing Simulator.",
+        epilog=(
+            "examples:\n"
+            "  # Follow a single route step by step and export the 3D HTML view.\n"
+            "  python interactive_simulator.py -m checkpoints/student.pt -d data_960s --src gs_1 --dst London\n"
+            "\n"
+            "  # Auto-play the route quickly without opening the visualization.\n"
+            "  python interactive_simulator.py -m checkpoints/student.pt -d data_960s --src 12 --dst 987 --auto --delay 0.1 --no-viz\n"
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+
+    input_group = parser.add_argument_group("input")
+    route_group = parser.add_argument_group("route")
+    play_group = parser.add_argument_group("playback")
+    viz_group = parser.add_argument_group("visualization")
+
+    input_group.add_argument("--model-path", "--model", "-m", type=str, required=True, help="Path to Student PyTorch model checkpoint (.pt) or ONNX model file (.onnx).")
+    input_group.add_argument("--dir", "--data", "--dataset", "-d", type=str, required=True, help="Directory containing dataset files.")
+    input_group.add_argument("--run-idx", "--run", type=int, default=0, help="Run index to load from multi-run dataset directory (default: 0).")
+    input_group.add_argument("--snap-idx", "-t", type=int, default=0, help="Snapshot index in dataset to simulate (default: 0).")
+
+    route_group.add_argument("--src", type=str, default=None, help="Source satellite / node ID or index (default: None, auto-select the first connected ground station).")
+    route_group.add_argument("--dst", type=str, default=None, help="Destination satellite / node ID or index (default: None, auto-select a connected ground station).")
+    route_group.add_argument("--routing-mode", "--mode", type=str, choices=["loose_pif", "strict_pif", "full_ipa"], default="loose_pif", help="Routing mode: 'loose_pif' (default, Proactive to IPA Fallback), 'strict_pif' (sticky fallback to NN model), or 'full_ipa' (always use NN model).")
+    route_group.add_argument("--max-hops", "--ttl", type=int, default=100, help="Maximum TTL/hops for packet walk (default: 100).")
+    route_group.add_argument("--allow-gs-relays", action=argparse.BooleanOptionalAction, default=False, help="Allow ground stations to act as intermediate relay hops (default: False).")
+    route_group.add_argument("--detect-loops", action="store_true", default=False, help="Enable loop detection (default: False / disabled).")
+
+    play_group.add_argument("--auto", action="store_true", help="Auto-play route walk to completion (default: False).")
+    play_group.add_argument("--delay", type=float, default=0.5, help="Delay in seconds between steps during auto-play (default: 0.5).")
+
+    viz_group.add_argument("--visualization", "--viz", "--export-html", "--html", dest="visualization", type=str, nargs='?', const="interactive_route.html", default="interactive_route.html", help="Generate interactive 3D HTML visualization (default: 'interactive_route.html'). Pass a custom filename (e.g. --html test.html) or --no-visualization to skip.")
+    viz_group.add_argument("--no-visualization", "--no-viz", "--no-html", dest="visualization", action="store_const", const=None, help="Skip generating HTML visualization.")
+    viz_group.add_argument("--multi-snap", "--all-snaps", action="store_true", help="Evaluate route and export multi-snapshot slider in HTML visualization across dataset snapshots (default: False).")
+    viz_group.add_argument("--num-snaps", type=int, default=None, help="Number of snapshots to simulate for multi-snapshot slider (default: all available snapshots).")
+
     args = parser.parse_args()
 
     import numpy as np

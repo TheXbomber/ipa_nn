@@ -68,10 +68,10 @@ def get_run_config(run_idx: int, args):
     """
     run_seed = (args.seed + run_idx * 1000) if args.seed is not None else None
     
-    if args.fixed_constellation:
-        T, P, F, inc, alt = (args.num_sats, args.planes, args.phasing, args.inclination, args.altitude)
-    else:
+    if args.random_constellation:
         T, P, F, inc, alt = get_random_walker_config(seed=run_seed)
+    else:
+        T, P, F, inc, alt = (args.num_sats, args.planes, args.phasing, args.inclination, args.altitude)
         
     if args.stations_file is not None and os.path.exists(args.stations_file):
         ground_stations = load_ground_stations_from_json(args.stations_file)
@@ -293,33 +293,55 @@ def save_run_dataset(run_idx: int, timesteps: list[float], timestep_records: dic
 def main():
     default_workers = os.cpu_count() or 4
     
-    parser = argparse.ArgumentParser(description="Batch Satellite Constellation Simulator for ML Dataset Generation.")
-    parser.add_argument("--runs", type=int, default=5, help="Number of simulation runs to generate (default: 5).")
-    parser.add_argument("--dir", "-d", type=str, required=True, help="Output directory for training datasets.")
-    parser.add_argument("--duration", type=float, default=600.0, help="Simulation duration per run in seconds (default: 600.0s).")
-    parser.add_argument("--step", type=float, default=60.0, help="Time step in seconds (default: 60.0s).")
-    parser.add_argument("--stations", "--stations-file", dest="stations_file", type=str, default=None, help="Path to JSON file specifying custom ground stations.")
-    parser.add_argument("--num-rand-stations", type=int, default=6, help="Number of ground stations to generate per run (default: 6).")
-    parser.add_argument("--max-failures", "-k", type=int, default=6, help="Maximum number of simultaneous link failures K (default: 6).")
-    parser.add_argument("--failure-strategy", type=str, default="hybrid", choices=["random", "targeted", "hybrid"], help="Strategy for link failure generation: 'random' (uniform across graph), 'targeted' (specifically along calculated active shortest paths, default), or 'hybrid' (mix of targeted and random).")
-    parser.add_argument("--hybrid-ratio", "--hybrid-split", dest="hybrid_ratio", type=float, default=0.5, help="Fraction of failures that are targeted in 'hybrid' failure strategy (float from 0.0 to 1.0, default: 0.5 for 50%% targeted / 50%% random).")
-    parser.add_argument("--max-isl", type=float, default=4500000.0, help="Maximum ISL distance in meters (default: 4500000.0 = 4500km).")
-    parser.add_argument("--min-elevation", type=float, default=25.0, help="Minimum GSL elevation threshold in degrees (default: 25.0).")
-    parser.add_argument("--inter-plane-strategy", type=str, default="closest", choices=["grid", "closest", "closest_adj_plane", "furthest", "plane_agnostic", "knn", "none"], help="Strategy for inter-plane ISLs: 'closest' (closest across any plane), 'closest_adj_plane' (closest in adjacent plane), 'furthest' (furthest across any plane), 'grid', or 'none' (default: 'closest').")
-    parser.add_argument("--gsl-strategy", type=str, default="closest_k", choices=["closest", "closest_k", "all_visible"], help="Strategy for GSL connections ('closest', 'closest_k', or 'all_visible', default: 'closest_k').")
-    parser.add_argument("--max-gsl-links", type=int, default=8, help="Maximum GSL links per Ground Station for closest_k strategy (default: 8).")
-    parser.add_argument("--seed", type=int, default=42, help="Random seed for reproducibility (default: 42).")
-    parser.add_argument("--target-destination", "--target-dst", type=str, default=None, help="Target a specific destination node ID (e.g. 'Tokyo', 'London', 'gs_1'). If specified, all generated hop records in dataset will target this single destination.")
-    parser.add_argument("--workers", "-w", type=int, default=default_workers, help=f"Number of parallel CPU worker processes (default: {default_workers}).")
-    parser.add_argument("--save-routing-tables", action="store_true", default=False, help="Save full N x N Dijkstra next-hop routing tables per snapshot (default: False; creates huge datasets).")
-    
-    # Constellation parameters
-    parser.add_argument("--fixed-constellation", action=argparse.BooleanOptionalAction, default=True, help="Use fixed constellation geometry across runs (default: True). Use --no-fixed-constellation for random per run.")
-    parser.add_argument("--num-sats", "--sats", type=int, default=960, help="Total number of satellites T for fixed constellation (default: 960).")
-    parser.add_argument("--planes", type=int, default=40, help="Number of orbital planes P for fixed constellation (default: 40).")
-    parser.add_argument("--phasing", type=int, default=1, help="Phasing parameter F for fixed constellation (default: 1).")
-    parser.add_argument("--inclination", "--inc", type=float, default=53.0, help="Inclination in degrees for fixed constellation (default: 53.0).")
-    parser.add_argument("--altitude", "--alt", type=float, default=550.0, help="Altitude in km for fixed constellation (default: 550.0).")
+    parser = argparse.ArgumentParser(
+        description="Batch Satellite Constellation Simulator for ML Dataset Generation.",
+        epilog=(
+            "examples:\n"
+            "  # Default run: fixed 960/40/1 Walker constellation, 6 random ground\n"
+            "  # stations, and hybrid link failures (50% targeted / 50% random).\n"
+            "  python generate_dataset.py --dir my_dataset --runs 4\n"
+            "\n"
+            "  # Random Walker constellation per run (deterministic from --seed):\n"
+            "  python generate_dataset.py --dir sweep --runs 8 --random-constellation --seed 42\n"
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+
+    out_group = parser.add_argument_group("dataset output")
+    rand_group = parser.add_argument_group(
+        "constellation generation",
+        "All randomness is derived from --seed, so identical arguments give identical datasets.",
+    )
+    net_group = parser.add_argument_group("network topology")
+    fail_group = parser.add_argument_group("link failures")
+
+    out_group.add_argument("--runs", type=int, default=5, help="Number of simulation runs to generate (default: 5).")
+    out_group.add_argument("--dir", "--data", "--dataset", "-d", type=str, required=True, help="Output directory for training datasets.")
+    out_group.add_argument("--duration", type=float, default=600.0, help="Simulation duration per run in seconds (default: 600.0s).")
+    out_group.add_argument("--step", type=float, default=60.0, help="Time step in seconds (default: 60.0s).")
+    out_group.add_argument("--workers", "-w", type=int, default=default_workers, help=f"Number of parallel CPU worker processes (default: {default_workers}).")
+    out_group.add_argument("--save-routing-tables", action="store_true", default=False, help="Save full N x N Dijkstra next-hop routing tables per snapshot (default: False; creates huge datasets).")
+
+    rand_group.add_argument("--seed", type=int, default=42, help="Random seed for reproducibility (default: 42).")
+    rand_group.add_argument("--random-constellation", action="store_true", default=False, help="Draw a new random Walker constellation for every run (default: False, use the fixed geometry from --num-sats, --planes, --phasing, --inclination and --altitude).")
+    rand_group.add_argument("--num-sats", "--sats", type=int, default=960, help="Total number of satellites T for fixed constellation (default: 960).")
+    rand_group.add_argument("--planes", type=int, default=40, help="Number of orbital planes P for fixed constellation (default: 40).")
+    rand_group.add_argument("--phasing", type=int, default=1, help="Phasing parameter F for fixed constellation (default: 1).")
+    rand_group.add_argument("--inclination", "--inc", type=float, default=53.0, help="Inclination in degrees for fixed constellation (default: 53.0).")
+    rand_group.add_argument("--altitude", "--alt", type=float, default=550.0, help="Altitude in km for fixed constellation (default: 550.0).")
+    rand_group.add_argument("--stations", "--stations-file", dest="stations_file", type=str, default=None, help="Path to JSON file specifying custom ground stations (default: None, generate random stations).")
+    rand_group.add_argument("--num-rand-stations", type=int, default=6, help="Number of random ground stations to generate per run (default: 6).")
+    rand_group.add_argument("--target-destination", "--target-dst", type=str, default=None, help="Target a specific destination node ID (e.g. 'Tokyo', 'London', 'gs_1'). If specified, all generated hop records in dataset will target this single destination (default: None, sample random destinations).")
+
+    net_group.add_argument("--max-isl", type=float, default=4500000.0, help="Maximum ISL distance in meters (default: 4500000.0 = 4500km).")
+    net_group.add_argument("--min-elevation", type=float, default=25.0, help="Minimum GSL elevation threshold in degrees (default: 25.0).")
+    net_group.add_argument("--inter-plane-strategy", type=str, default="closest", choices=["grid", "closest", "closest_adj_plane", "furthest", "plane_agnostic", "knn", "none"], help="Strategy for inter-plane ISLs: 'closest' (closest across any plane), 'closest_adj_plane' (closest in adjacent plane), 'furthest' (furthest across any plane), 'grid', or 'none' (default: 'closest').")
+    net_group.add_argument("--gsl-strategy", type=str, default="closest_k", choices=["closest", "closest_k", "all_visible"], help="Strategy for GSL connections ('closest', 'closest_k', or 'all_visible', default: 'closest_k').")
+    net_group.add_argument("--max-gsl-links", type=int, default=8, help="Maximum GSL links per Ground Station for closest_k strategy (default: 8).")
+
+    fail_group.add_argument("--max-failures", "-k", type=int, default=6, help="Maximum number of simultaneous link failures K (default: 6).")
+    fail_group.add_argument("--failure-strategy", type=str, default="hybrid", choices=["random", "targeted", "hybrid"], help="Strategy for link failure generation: 'random' (uniform across graph), 'targeted' (specifically along calculated active shortest paths), or 'hybrid' (mix of targeted and random; default).")
+    fail_group.add_argument("--hybrid-ratio", "--hybrid-split", dest="hybrid_ratio", type=float, default=0.5, help="Fraction of failures that are targeted in 'hybrid' failure strategy (float from 0.0 to 1.0, default: 0.5 for 50%% targeted / 50%% random).")
     
     args = parser.parse_args()
     
@@ -386,10 +408,10 @@ def main():
         print(f"Ground Stations: Loading from '{args.stations_file}'")
     else:
         print(f"Ground Stations: Generating {args.num_rand_stations} random stations per run")
-    if args.fixed_constellation:
-        print(f"Constellation Geometry: Fixed Walker {args.inclination}° {args.num_sats}/{args.planes}/{args.phasing} at {args.altitude}km altitude")
-    else:
+    if args.random_constellation:
         print(f"Constellation Geometry: Random Walker configuration per run")
+    else:
+        print(f"Constellation Geometry: Fixed Walker {args.inclination}° {args.num_sats}/{args.planes}/{args.phasing} at {args.altitude}km altitude")
     print(f"Simulation parameters: Duration = {args.duration}s, Step = {args.step}s ({num_timesteps} steps/run), Max ISL = {args.max_isl/1000.0:.0f}km, Strategy = {args.inter_plane_strategy}")
     if args.target_destination:
         print(f"Target Destination: Single destination mode targeting '{args.target_destination}'")

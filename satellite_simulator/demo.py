@@ -123,6 +123,7 @@ def main(
     gs_1=None, gs_2=None, stations_file=None,
     duration=1800.0, step=60.0,
     min_elevation=25.0, inter_plane_strategy='closest', gsl_strategy='all_visible',
+    max_gsl_links=8,
     export_dataset=True, visualization="satellite_network_simulation.html", load_dataset=None, run_idx=0
 ):
     import pandas as pd
@@ -176,7 +177,8 @@ def main(
             max_isl_distance=4500000.0, # ISLs can be up to 4500 km
             min_elevation_deg=min_elevation,
             inter_plane_strategy=inter_plane_strategy,
-            gsl_strategy=gsl_strategy
+            gsl_strategy=gsl_strategy,
+            max_gsl_links=max_gsl_links
         )
 
         # Run Simulation
@@ -240,27 +242,54 @@ def main(
     print("=" * 60)
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Run Walker Delta Constellation Routing Simulation")
-    parser.add_argument("-T", "--satellites", type=int, default=100, help="Total number of satellites (default: 100)")
-    parser.add_argument("-P", "--planes", type=int, default=5, help="Number of orbital planes (default: 5)")
-    parser.add_argument("-F", "--phasing", type=int, default=2, help="Phasing parameter (default: 2)")
-    parser.add_argument("-i", "--inclination", type=float, default=53.0, help="Inclination in degrees (default: 53.0)")
-    parser.add_argument("-a", "--altitude", type=float, default=550.0, help="Altitude in km (default: 550.0)")
-    parser.add_argument("-gs1", "--ground_station_1", "--ground-station-1", "--src", dest="ground_station_1", type=str, default=None, help="First ground station / source (default: None)")
-    parser.add_argument("-gs2", "--ground_station_2", "--ground-station-2", "--dst", dest="ground_station_2", type=str, default=None, help="Second ground station / destination (default: None)")
-    parser.add_argument("--stations", "--stations-file", dest="stations_file", type=str, default=None, help="Path to JSON file specifying custom ground stations")
-    parser.add_argument("-d", "--duration", type=float, default=1800.0, help="Simulation duration in seconds (default: 1800.0s / 30 mins)")
-    parser.add_argument("-s", "--step", "--timestep", dest="step", type=float, default=60.0, help="Simulation time step in seconds (default: 60.0s)")
-    parser.add_argument("--min-elevation", type=float, default=25.0, help="Minimum GSL elevation threshold in degrees (default: 25.0)")
-    parser.add_argument("--inter-plane-strategy", type=str, default="closest", choices=["grid", "closest", "closest_adj_plane", "furthest", "plane_agnostic", "knn", "none"], help="Strategy for inter-plane ISLs: 'closest', 'closest_adj_plane', 'furthest', 'grid', 'none' (default: 'closest')")
-    parser.add_argument("--gsl-strategy", type=str, default="closest_k", choices=["closest", "closest_k", "all_visible"], help="Strategy for GSL connections (default: 'closest_k')")
-    parser.add_argument("--max-gsl-links", type=int, default=8, help="Maximum GSL links per Ground Station for closest_k strategy (default: 8)")
-    parser.add_argument("--export-dataset", action=argparse.BooleanOptionalAction, default=True, help="Export topology and routing dataset JSONL files (default: True). Use --no-export-dataset to skip.")
-    parser.add_argument("--visualization", "--viz", dest="visualization", nargs="?", const="satellite_network_simulation.html", default="satellite_network_simulation.html", help="Generate interactive 3D HTML visualization with optional file name (e.g. --visualization [file-name] or --viz [file-name], default: 'satellite_network_simulation.html').")
-    parser.add_argument("--no-visualization", "--no-viz", dest="visualization", action="store_false", help="Skip 3D HTML visualization generation.")
-    parser.add_argument("--load-dataset", "--load-dir", dest="load_dataset", type=str, default=None, help="Path to an existing dataset directory or topology_dataset.jsonl file to load instead of generating a new simulation.")
-    parser.add_argument("--run-idx", "--run", type=int, default=0, help="Run index to load from multi-run dataset directory (default: 0).")
-    
+    parser = argparse.ArgumentParser(
+        description="Run Walker Delta Constellation Routing Simulation",
+        epilog=(
+            "examples:\n"
+            "  # Default demo (100 sats / 5 planes) with HTML animation.\n"
+            "  python demo.py\n"
+            "\n"
+            "  # Larger constellation, custom endpoints, no dataset export.\n"
+            "  python demo.py -T 960 -P 40 -F 1 -gs1 'New York' -gs2 Tokyo --no-export-dataset\n"
+            "\n"
+            "  # Replay an existing dataset instead of simulating a new one.\n"
+            "  python demo.py --load-dataset demo_data --run-idx 0\n"
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+
+    constellation_group = parser.add_argument_group("constellation")
+    stations_group = parser.add_argument_group("ground stations")
+    sim_group = parser.add_argument_group("simulation")
+    net_group = parser.add_argument_group("network topology")
+    data_group = parser.add_argument_group("dataset")
+    viz_group = parser.add_argument_group("visualization")
+
+    constellation_group.add_argument("-T", "--satellites", type=int, default=100, help="Total number of satellites (default: 100)")
+    constellation_group.add_argument("-P", "--planes", type=int, default=5, help="Number of orbital planes (default: 5)")
+    constellation_group.add_argument("-F", "--phasing", type=int, default=2, help="Phasing parameter (default: 2)")
+    constellation_group.add_argument("-i", "--inclination", type=float, default=53.0, help="Inclination in degrees (default: 53.0)")
+    constellation_group.add_argument("-a", "--altitude", type=float, default=550.0, help="Altitude in km (default: 550.0)")
+
+    stations_group.add_argument("-gs1", "--ground_station_1", "--ground-station-1", "--src", dest="ground_station_1", type=str, default=None, help="First ground station / source (default: None)")
+    stations_group.add_argument("-gs2", "--ground_station_2", "--ground-station-2", "--dst", dest="ground_station_2", type=str, default=None, help="Second ground station / destination (default: None)")
+    stations_group.add_argument("--stations", "--stations-file", dest="stations_file", type=str, default=None, help="Path to JSON file specifying custom ground stations (default: None, use the built-in New York / London / Tokyo / Sydney / Cape Town list)")
+
+    sim_group.add_argument("-d", "--duration", type=float, default=1800.0, help="Simulation duration in seconds (default: 1800.0s / 30 mins)")
+    sim_group.add_argument("-s", "--step", "--timestep", dest="step", type=float, default=60.0, help="Simulation time step in seconds (default: 60.0s)")
+
+    net_group.add_argument("--min-elevation", type=float, default=25.0, help="Minimum GSL elevation threshold in degrees (default: 25.0)")
+    net_group.add_argument("--inter-plane-strategy", type=str, default="closest", choices=["grid", "closest", "closest_adj_plane", "furthest", "plane_agnostic", "knn", "none"], help="Strategy for inter-plane ISLs: 'closest', 'closest_adj_plane', 'furthest', 'grid', 'none' (default: 'closest')")
+    net_group.add_argument("--gsl-strategy", type=str, default="closest_k", choices=["closest", "closest_k", "all_visible"], help="Strategy for GSL connections (default: 'closest_k')")
+    net_group.add_argument("--max-gsl-links", type=int, default=8, help="Maximum GSL links per Ground Station for closest_k strategy (default: 8)")
+
+    data_group.add_argument("--load-dataset", "--load-dir", dest="load_dataset", type=str, default=None, help="Path to an existing dataset directory or topology_dataset.jsonl file to load instead of generating a new simulation (default: None)")
+    data_group.add_argument("--run-idx", "--run", type=int, default=0, help="Run index to load from multi-run dataset directory (default: 0)")
+    data_group.add_argument("--export-dataset", action=argparse.BooleanOptionalAction, default=True, help="Export topology and routing dataset JSONL files (default: True). Use --no-export-dataset to skip.")
+
+    viz_group.add_argument("--visualization", "--viz", dest="visualization", nargs="?", const="satellite_network_simulation.html", default="satellite_network_simulation.html", help="Generate interactive 3D HTML visualization with optional file name (e.g. --visualization [file-name] or --viz [file-name], default: 'satellite_network_simulation.html').")
+    viz_group.add_argument("--no-visualization", "--no-viz", dest="visualization", action="store_false", help="Skip 3D HTML visualization generation.")
+
     args = parser.parse_args()
 
     main(
@@ -277,6 +306,7 @@ if __name__ == "__main__":
         min_elevation=args.min_elevation,
         inter_plane_strategy=args.inter_plane_strategy,
         gsl_strategy=args.gsl_strategy,
+        max_gsl_links=args.max_gsl_links,
         export_dataset=args.export_dataset,
         visualization=args.visualization,
         load_dataset=args.load_dataset,

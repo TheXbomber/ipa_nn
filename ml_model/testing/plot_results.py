@@ -416,7 +416,14 @@ def main():
     parser = argparse.ArgumentParser(
         description="Generate comparison graphs (Matplotlib PNG/PDF and Plotly HTML) from IPA evaluation tables.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog="""Available Metrics:
+        epilog="""examples:
+  # Plot the default metric set from a single report.
+  python plot_results.py -f test_results/closest/performance_full_ipa.md
+
+  # Merge two reports into one comparison chart with custom model names.
+  python plot_results.py -f a.md b.md --combine --names Student Teacher -o comparison.png
+
+available metrics:
   acc             : Per-Hop Accuracy (%)
   inf_time        : Inference Latency (μs)
   oracle_str      : Path Distance Stretch vs Global Oracle (x)
@@ -431,46 +438,57 @@ def main():
   ttl_exceed      : TTL Exceeded Rate (%)
         """
     )
-    parser.add_argument("--file", "-f", type=str, nargs="+", required=True, help="Path(s) to markdown evaluation table (.md file(s)).")
-    parser.add_argument(
-        "--metrics", "-m", type=str, nargs="+", default=None,
-        help="Space-separated list of metrics to plot (e.g., -m acc oracle_str inf_time). Defaults to ['acc', 'oracle_str', 'inf_time', 'deliv']."
+
+    input_group = parser.add_argument_group("input")
+    models_group = parser.add_argument_group("models")
+    metrics_group = parser.add_argument_group("metrics")
+    output_group = parser.add_argument_group("output")
+    chart_group = parser.add_argument_group("chart")
+
+    input_group.add_argument("--file", "-f", type=str, nargs="+", required=True, help="Path(s) to markdown evaluation table (.md file(s)).")
+    input_group.add_argument(
+        "--combine", "--merge", action="store_true", default=False,
+        help="Combine models from all specified markdown files into a single unified comparison plot (default: False)."
     )
-    parser.add_argument("--all-metrics", "-a", action="store_true", help="Plot all available metrics in a grid.")
-    parser.add_argument(
-        "--format", choices=["png", "pdf", "svg", "html", "both", "all"], default="both",
-        help="Output format: 'both' (PNG + HTML, default), 'png', 'pdf', 'svg', 'html', or 'all'."
-    )
-    parser.add_argument(
-        "--output", "-o", type=str, default=None,
-        help="Custom output filename or directory path (bare filenames default to test_results/plots/)."
-    )
-    parser.add_argument(
+
+    models_group.add_argument(
         "--filter-models", "--filter", type=str, nargs="+", default=None,
         help="Filter to include models containing these keywords (default: all keywords must match, e.g. --filter 42ft st_ .onnx)."
     )
-    parser.add_argument(
+    models_group.add_argument(
         "--filter-any", "--filter-or", action="store_true",
         help="Match models containing ANY of the filter keywords instead of ALL (OR logic)."
     )
-    parser.add_argument(
+    models_group.add_argument(
         "--model-names", "--names", "--labels", type=str, nargs="+", default=None,
         help="Custom display names for models on graphs. Can be positional (1:1 matching models in table) or key=value / key:value pairs (e.g. --names 'PyTorch FP32' 'ONNX INT8' or --names 'closest=Baseline' 'norm=LayerNorm')."
     )
-    parser.add_argument(
+    models_group.add_argument(
         "--rename", type=str, nargs="+", default=None,
         help="Rename models on graphs using key=value or key:value mappings (e.g. --rename 'closest=Baseline' 'norm=LayerNorm')."
     )
-    parser.add_argument("--sort-by", type=str, default=None, help="Sort models by a metric before plotting (e.g. --sort-by acc or --sort-by oracle_str).")
-    parser.add_argument("--sort-desc", action="store_true", help="Sort in descending order (default: ascending, except for acc/deliv where descending is standard).")
-    parser.add_argument("--title", "-t", type=str, default=None, help="Custom chart title.")
-    parser.add_argument(
+
+    metrics_group.add_argument(
+        "--metrics", "-m", type=str, nargs="+", default=None,
+        help="Space-separated list of metrics to plot (e.g., -m acc oracle_str inf_time). Defaults to ['acc', 'oracle_str', 'inf_time', 'deliv']."
+    )
+    metrics_group.add_argument("--all-metrics", "-a", action="store_true", help="Plot all available metrics in a grid (default: False).")
+
+    output_group.add_argument(
+        "--format", choices=["png", "pdf", "svg", "html", "both", "all"], default="both",
+        help="Output format: 'both' (PNG + HTML, default), 'png', 'pdf', 'svg', 'html', or 'all'."
+    )
+    output_group.add_argument(
+        "--output", "-o", type=str, default=None,
+        help="Custom output filename or directory path (bare filenames default to test_results/plots/)."
+    )
+
+    chart_group.add_argument("--sort-by", type=str, default=None, help="Sort models by a metric before plotting (e.g. --sort-by acc or --sort-by oracle_str).")
+    chart_group.add_argument("--sort-desc", action="store_true", help="Sort in descending order (default: ascending, except for acc/deliv where descending is standard).")
+    chart_group.add_argument("--title", "-t", type=str, default=None, help="Custom chart title.")
+    chart_group.add_argument(
         "--xlabel", "--x-label", type=str, default=None,
         help="Custom label for the X axis (e.g. --xlabel 'Model Architecture' or --xlabel 'Hidden Dimension')."
-    )
-    parser.add_argument(
-        "--combine", "--merge", action="store_true", default=False,
-        help="Combine models from all specified markdown files into a single unified comparison plot."
     )
 
     args = parser.parse_args()

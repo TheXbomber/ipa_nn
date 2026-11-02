@@ -648,22 +648,40 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
 
 if __name__ == "__main__":
     import argparse
-    parser = argparse.ArgumentParser(description="Verify Hop-by-Hop and End-to-End Routing Accuracy.")
-    parser.add_argument("--model", "--model-path", "-m", type=str, required=True, help="Path to Student MLP model checkpoint (.pt).")
-    parser.add_argument("--dir", "--dataset-dir", "-d", type=str, nargs="+", required=True, help="Space-separated directories or file paths containing dataset files.")
-    parser.add_argument("--max-hops", "--ttl", type=int, default=100, help="Maximum TTL/hops for packet walk.")
-    parser.add_argument("--routing-mode", "--mode", type=str, default="loose_pif", choices=["loose_pif", "strict_pif", "full_ipa"], help="Routing mode.")
-    parser.add_argument("--target-destination", "--target-dst", type=str, default=None, help="Target a specific destination node ID.")
-    parser.add_argument("--seed", type=int, default=None, help="Optional random seed for validation dataset split.")
-    parser.add_argument("--normalize-scale", action="store_true", help="Use scale-invariant normalized features.")
-    parser.add_argument("--only-model-routes", "--eval-model-only", action="store_true", help="Only evaluate routes where the model decision was used.")
-    parser.add_argument("--eval-path-match", "--eval-path-matches", "--path-match", action="store_true", default=False, help="Evaluate exact path match against Oracle & Reactive Dijkstra baselines.")
-    parser.add_argument("--detect-loops", action="store_true", default=False, help="Enable loop detection.")
-    parser.add_argument("--max-routes", type=int, default=100, help="Maximum routes per snapshot to simulate.")
-    parser.add_argument("--num-snaps", type=int, default=None, help="Maximum number of snapshots to evaluate.")
-    parser.add_argument("--no-cache", action="store_true", default=False, help="Disable reading/writing fast disk cache.")
-    parser.add_argument("--mask-dead-ports", dest="mask_dead_ports", action="store_true", default=True, help="Enable switch interface masking for dead links (default: True).")
-    parser.add_argument("--no-mask-dead-ports", dest="mask_dead_ports", action="store_false", help="Disable switch interface masking.")
+    parser = argparse.ArgumentParser(
+        description="Verify Hop-by-Hop and End-to-End Routing Accuracy.",
+        epilog=(
+            "examples:\n"
+            "  # Full IPA report on 200 routes per snapshot, with path-match and loop metrics.\n"
+            "  python verify_routing.py -m checkpoints/st.pt -d data_960s --routing-mode full_ipa --max-routes 200 --seed 42 --eval-path-match --detect-loops\n"
+            "\n"
+            "  # Model quality on the routes that actually invoke the network.\n"
+            "  python verify_routing.py -m checkpoints/st.pt -d data_960s --routing-mode loose_pif --only-model-routes --seed 42\n"
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+
+    input_group = parser.add_argument_group("input")
+    routing_group = parser.add_argument_group("routing")
+    eval_group = parser.add_argument_group("evaluation")
+
+    input_group.add_argument("--model", "--model-path", "-m", type=str, required=True, help="Path to Student MLP model checkpoint (.pt).")
+    input_group.add_argument("--dir", "--data", "--dataset", "--dataset-dir", "-d", type=str, nargs="+", required=True, help="Space-separated directories or file paths containing dataset files.")
+    input_group.add_argument("--num-snaps", type=int, default=None, help="Maximum number of snapshots to evaluate (default: None for all snapshots).")
+    input_group.add_argument("--no-cache", action="store_true", default=False, help="Disable reading/writing fast disk cache (pyg_cache_v2.pt) and re-parse raw JSONL files.")
+
+    routing_group.add_argument("--routing-mode", "--mode", type=str, default="loose_pif", choices=["loose_pif", "strict_pif", "full_ipa"], help="Routing mode: 'loose_pif' (table-first, return to table after failure), 'strict_pif' (table-first, stick to model after failure), 'full_ipa' (always use model).")
+    routing_group.add_argument("--max-hops", "--ttl", type=int, default=100, help="Maximum TTL/hops for packet walk simulation (default: 100).")
+    routing_group.add_argument("--target-destination", "--target-dst", type=str, default=None, help="Target a specific destination node ID (e.g. 'Sydney', 'Tokyo'). If set or auto-detected, end-to-end evaluation will target this destination.")
+    routing_group.add_argument("--detect-loops", action="store_true", default=False, help="Enable loop detection (default: False / disabled).")
+    routing_group.add_argument("--mask-dead-ports", dest="mask_dead_ports", action="store_true", default=True, help="Enable switch interface masking for dead links (default: True).")
+    routing_group.add_argument("--no-mask-dead-ports", dest="mask_dead_ports", action="store_false", help="Disable switch interface masking.")
+
+    eval_group.add_argument("--seed", type=int, default=None, help="Optional random seed for validation dataset split (default: None for random unseeded split).")
+    eval_group.add_argument("--max-routes", type=int, default=100, help="Maximum routes per snapshot to simulate (default: 100, set 0 for all routes)")
+    eval_group.add_argument("--only-model-routes", "--eval-model-only", action="store_true", help="Only evaluate routes where the model decision was used at least once (excludes pure table routes).")
+    eval_group.add_argument("--eval-path-match", "--eval-path-matches", "--path-match", action="store_true", default=False, help="Evaluate exact path match against Oracle & Reactive Dijkstra baselines (default: False / disabled). Path stretch is always computed.")
+    eval_group.add_argument("--normalize-scale", action="store_true", help="Use scale-invariant normalized features to evaluate constellations of different sizes (default: False, uses legacy scale).")
     args = parser.parse_args()
 
     import torch
