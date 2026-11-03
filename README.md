@@ -21,7 +21,7 @@ suitable for ONNX export and quantization.
 - [2. Machine-learning pipeline](#2-machine-learning-pipeline)
 - [3. Evaluation and plotting](#3-evaluation-and-plotting)
 - [Artifacts and caches](#artifacts-and-caches)
-- [Design notes and gotchas](#design-notes-and-gotchas)
+- [Design notes](#design-notes)
 
 ---
 
@@ -122,11 +122,12 @@ python satellite_simulator/generate_dataset.py \
 
 # 2) train a teacher and distil a student
 python ml_model/training/train_teacher.py \
-  --dir data_demo --epochs 50 --output-model checkpoints/teacher_demo.pt
+  --dir data_demo --epochs 50 --seed 42 \
+  --output-model checkpoints/teacher_demo.pt
 
 python ml_model/training/distill_student.py \
   --dir data_demo --teacher-model checkpoints/teacher_demo.pt \
-  --epochs 50 --hidden-dim 128 --in-features 42 \
+  --epochs 50 --hidden-dim 128 --in-features 42 --seed 42 \
   --output-model checkpoints/student_demo.pt
 
 # 3) export and evaluate
@@ -299,11 +300,13 @@ JSONL files are newer. Pass `--no-cache` to force a re-parse.
 ```bash
 python ml_model/training/train_teacher.py \
   --dir data_960s --model-type gcn --hidden-dim 256 --num-layers 6 \
-  --epochs 500 --patience 10 --lr 1e-3 \
+  --epochs 500 --patience 10 --lr 1e-3 --seed 42 \
   --output-model checkpoints/teacher_gcn_256h.pt
 ```
 
 Training uses an 80/20 random split of the snapshots and early stopping on validation accuracy.
+Pass `--seed` to make the split, model initialization and DataLoader shuffling reproducible. Use the
+same seed in the evaluation scripts so their validation half is the complementary held-out 20%.
 
 ### Student model
 
@@ -315,7 +318,7 @@ quantization) and dropout. Supported input sizes are **21, 25, 33 and 42** featu
 ```bash
 python ml_model/training/distill_student.py \
   --dir data_960s --teacher-model checkpoints/teacher_gcn_256h.pt \
-  --hidden-dim 256 --in-features 42 \
+  --hidden-dim 256 --in-features 42 --seed 42 \
   --temperature 4.0 --alpha 0.4 --epochs 500 \
   --output-model checkpoints/student_256h_42ft.pt
 ```
@@ -417,6 +420,17 @@ ordering was enforced); their metrics are **not** comparable with current checkp
 
 ## Design notes
 
+- **One canonical port order.** The solver, dataset conversion, evaluation and interactive simulator all
+  sort neighbours lexicographically by node ID. Changing that order invalidates every label.
 - **Eight ports.** The model head has 8 outputs and the topology builder caps node degree at 8. Links on
   higher-degree nodes cannot be represented.
+- **Failed links keep their ports.** Interface state vectors include failed links so that port indices
   stay aligned; only `edge_index` drops them.
+- **DROP is not a class.** Records whose action is `DROP` are skipped during conversion.
+- **`--normalize-scale` must match everywhere.** Training, evaluation and ONNX parity all need the same
+  setting, because it changes the feature scale (and the cache filename).
+- **Training vs evaluation splits.** Both training scripts accept `--seed` for the 80/20 snapshot split;
+  when omitted the split is unseeded. Pass the same `--seed` to training and evaluation so the
+  evaluation validation half is the complementary held-out 20%. Seeding covers the split, weight
+  initialization and shuffling, though some GPU kernels can still be non-deterministic. For reproducible
+  experiments, keep a fixed dataset directory and record the training command alongside each checkpoint.
