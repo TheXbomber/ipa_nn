@@ -1,0 +1,427 @@
+\chapter{Introduction}
+
+\section{Motivation and Context}
+
+\todo[inline]{Rise of LEO Megaconstellations (Starlink, Kuiper, OneWeb) for global broadband communications.}
+\todo[inline]{Challenges of LEO dynamics: high orbital speeds, frequent link disconnections, physical topology changes, and radiation/hardware failures.}
+In recent times the need for satellites has increased due to the rising usage of the Low Earth Orbit (LEO). Due to its lower altitude, constellations launched in this orbit require a larger number of satellites, since each satellite would cover a smaller area compared to a satellite in a higher orbit and an orbit is completed in less time.
+
+The large amount of satellites alongside their rapid movement constitute a challenge for routing. The links between satellites are constantly and rapidly changing throughout an orbit and the number of hops taken may be increased. Because of this there is a need for specialized routing algorithms that can function efficiently and accurately.
+
+On top of frequent link disconnections and pyshical topology changes, hardware failures may also constitue a big issue due to their unpredicatble appeareance which can negatively affect a constellation.
+
+Lately we have also observed the rise of Artificial Intelligence and its itroduction in our everyday lives. It constitues a very powerful tool that can help us automate processes that would otherwise be quite complex and/or time consuming for humans or, even, machines. One could thus think to leverage the power of such a tool to devise more effective solutions to existing problems.
+
+In this theses we use Machine Learning as an alternative solution to the problem of routing in LEO satellite constellations.
+
+\section{Problem Statement}
+
+\todo[inline]{Limitations of traditional routing protocols (OSPF/IS-IS overhead, slow convergence under link failure).}
+
+\todo[inline]{The compute and MTU payload constraints of satellite switch ASICs vs. the high computational cost of Graph Neural Networks (GNNs).}
+
+\section{Research Objectives and Scope}
+
+\todo[inline]{Design an end-to-end Machine Learning routing architecture for LEO satellite networks.}
+
+\todo[inline]{Distill global topology awareness from a GCN Teacher to an MLP Student.}
+
+\todo[inline]{Optimize per-hop feature vectors (Feature Tiering) to minimize MTU header payload overhead.}
+
+\todo[inline]{Evaluate performance across per-hop decision accuracy, end-to-end packet delivery, path stretch, and inference latency.}
+
+\section{Thesis Organization}
+\todo[inline]{Summary of chapters}
+
+\chapter{Background and Related Work}
+
+\section{LEO Satellite Constellation Routing}
+
+\todo[inline]{Orbital Mechanics and Topologies (Walker Delta constellations, Intra-plane / Inter-plane ISLs)}
+Low Earth Orbit (LEO) satellite constellations are becoming increasingly popular due to their ability to provide global coverage with high bandwidth and low latency. These satellites fly close to the Earth, quickly orbiting the planet. While this close proximity offers significant advantages in terms of signal strength and reduced transmission delay, it also presents unique challenges related to coverage continuity and inter-satellite link establishment.
+
+A Walker Delta constellation is an organized grid of circular satellite orbits that are spread evenly and are placed at the same height and inclination.
+
+With respect to the Earth, we can define three separate reference frames \cite{weber_reference_frames}: "Earth-Centered Inertial (ECI)", "Earth-Centered, Earth-Fixed (ECEF)", and "Topocentric-Horizon". We are interested in the first two.
+
+The Earth-Centered Inertial (ECI) frame is an inertial frame centered at the Earth's center. The Z axis points towards the North Pole and the plane described by the X and Y axes is in the same plane as the equator. Since the frame is inertial, it is fixed in place.
+
+The Earth-Centered, Earth Fixed (ECEF) frame is a non-inertial frame. The origin still fixed at the Earth's center but the axes rotate at the same rate as the surface of the Earth. The z axis points toward the North Pole and the x axis intersects the equator and the prime meridian
+
+A walker pattern constellation is described \cite{guan2020optimalWalkerConstellationForGlobalNavigation,walker1984satellite} by three integers:
+\begin{itemize}
+    \item $N$, the total number of satellites in the constellation;
+    \item $P$, the number of orbital planes;
+    \item $F$ the phasing parameter, which represents the relative spacing between satellites in adjacent planes.
+\end{itemize}
+Additionally, we can also include the inclination $i$ of the planes and altitude $h$ of the satellites.
+
+Satellites are uniformly distributed in space. Given a satellite $j$ on plane $i$, the right ascension of the ascening nodes (RAAN) and the mean anomaly are described by the following formulas:
+$$\Omega_{ij}=\frac{2\pi}{P}(i-1)$$
+$$M_{ij}=\frac{2\pi}{S}(j-1)+\frac{2\pi}{N}F(i-1)$$
+where $S=N/P$ is the number of satellites per plane.
+
+\tbox{}{
+    \cite{stock2022distributedOnDemandRoutingForLEOMegaConstellations}
+    The current position of a satellite is typically represented
+    using the six Keplerian elements, also known as classical orbital
+    elements. Most important are the longitude of the ascending
+    node $\Omega$ and the true anomaly $v$. Since the orbits are circular, the true anomaly is undefined, as the periapsis cannot be uniquely determined.
+    The semi-major axis $a$ and inclination $alpha$, are equal for all satellites.
+    We define a satellite's altitude $h$ relative to the surface of the Earth, i.e., the orbit radius is equal to the sum of $h$ and the Earth's semi-major axis $r_a=6378.137$ km as specified in the WGS84 reference system.
+}
+
+\tbox{}{
+    To verify if two satellites or a satellite and a ground station can communicate without Earth blocking the signal, the function
+    \texttt{line\_of\_sight\_exists}
+    computes the closest distance from the center of Earth (origin $[0,0,0]$) to the line segment connecting them.
+
+    Let the positions be $\mathbf{p}_1$ and $\mathbf{p}_2$, with direction vector $\mathbf{d} = \mathbf{p}_2 - \mathbf{p}_1$:
+    \begin{itemize}
+        \item The projection parameter of the closest point is: $$\lambda = -\frac{\mathbf{p}_1 \cdot \mathbf{d}}{|\mathbf{d}|^2}$$
+        \item Clamping $\lambda \in [0, 1]$ finds the closest point $\mathbf{p}_{\text{closest}} = \mathbf{p}_1 + \lambda_{\text{clamped}}\mathbf{d}$ on the line segment.
+        \item If $|\mathbf{p}_{\text{closest}}|^2 < R_{\text{blockage}}^2$, the Earth blocks the link.
+        \item The parameter \texttt{earth\_radius\_margin} defaults to Earth's radius + $80\text{ km}$ to model atmospheric signal attenuation/blockage.
+    \end{itemize}
+}
+
+\tbox{}{
+    The Network topology incorporates three types of communication links:
+    \begin{itemize}
+        \item Intra-plane ISLs: Fixed loops connecting each satellite to its forward and backward neighbors in the same plane.
+        \item Inter-plane ISLs: Cross-plane connections. The strategy can be:
+            \begin{itemize}
+                \item grid: Connecting satellite $s$ in plane $p$ to satellite $s$ in plane $p+1$.
+                \item closest: Dynamically searching for the closest line-of-sight satellite in the adjacent plane.
+            \end{itemize}
+        \item Ground-to-Satellite Links (GSLs): Links between ground terminals and satellites. A link is only valid if the satellite's elevation angle is above the minimum threshold (e.g., $10^\circ$). The strategy can connect to all visible satellites (\texttt{all\_visible}) or only the single closest one (\texttt{closest}).
+    \end{itemize}
+}
+
+\tbox{}{
+    The routing algorithm assumes propagation latency is the primary metric:
+    \begin{itemize}
+        \item Edge weights are assigned as the Euclidean distance (in meters) between nodes.
+        \item \texttt{RoutingSolver} uses Dijkstra's algorithm to compute shortest paths.
+        \item Propagation delays are calculated by dividing the path distance by the speed of light: $$
+                \text{Latency (ms)} = \frac{\text{Distance (m)}}{c} \times 1000$$
+        \item Local routing tables (next-hop mapping tables) are computed for every node in the graph using a single-source Dijkstra tree.
+    \end{itemize}
+}
+
+\todo[inline]{Traditional Routing Paradigms: Shortest Path First (Dijkstra), Contact Graph Routing (CGR), Segment Routing.}
+
+\section{Deep Learning for Network Routing}
+
+\todo[inline]{Neural Algorithmic Reasoning and Data-Driven Routing.}
+
+\todo[inline]{Graph Neural Networks (GNNs) and Graph Convolutional Networks (GCNs) in communication networks.}
+
+\section{Intelligent Packets Architecture (IPA)}
+
+\todo[inline]{IPA architecture}
+Rather than relying on global routing tables or centralized controllers to recompute paths when links fail, Intelligent Packets (IPA) carry compact Machine Learning models directly inside their packet headers. At each hop, the router extracts the packet's carried weights, feeds them the local runtime state, and performs a forward inference. The model autonomously selects the next best egress port or drops the packet.
+
+\section{Knowledge Distillation (KD)}
+
+\todo[inline]{Teacher-Student Paradigm (Hinton et al.).}
+
+\todo[inline]{Dark Knowledge, Temperature Scaling ($\tau$), and KL-Divergence Loss.}
+
+\todo[inline]{Model Compression for Edge and Embedded Devices.}
+
+\chapter{System Architecture and Methodology}
+
+\section{Overall System Overview}
+
+\todo[inline]{System diagram linking offline dataset generation, GCN Teacher training, Knowledge Distillation, and Data Plane packet forwarding.}
+
+To enable machine learning routing inside satellite networks, we use a teacher-student knowledge distillation \cite{hinton2015distillingknowledgeneuralnetwork} framework. Figure \ref{fig:pipeline_schema}\todo{Check dimensions and byte count and update feature number} shows the entire pipeline.
+\begin{figure}[htbp]
+    \centering
+    \begin{tikzpicture}[
+            block/.style={
+                    rectangle,
+                    draw=black,
+                    thick,
+                    fill=white,
+                    text width=7.5cm,
+                    align=left,
+                    inner sep=7pt,
+                    rounded corners=2pt
+                },
+            line/.style={
+                    draw,
+                    -Stealth,
+                    thick
+                },
+            label_text/.style={
+                    align=center,
+                    font=\small,
+                    fill=white,
+                    inner sep=2pt
+                }
+        ]
+
+        % Nodes
+        \node [block, align=center] (step1) {
+            \textbf{1. Global Topology Graph}\\
+            \small (Walker Constellation)
+        };
+
+        \node [block, below=0.9cm of step1] (step2) {
+            \textbf{2. Teacher Model: GCNRouter} (Graph Conv Network)
+            \begin{itemize}\setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}
+                \item Processes graph connectivity \& node features
+                \item Learns global spatial routing policies
+            \end{itemize}
+        };
+
+        \node [block, below=1.4cm of step2] (step3) {
+            \textbf{3. Student Model: MLPRouter} (Compact MLP)
+            \begin{itemize}\setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}
+                \item Input: 33 per-hop features
+                \item Hidden Layer: variable number of neurons
+                \item Serialized \& embedded inside packet header
+            \end{itemize}
+        };
+
+        \node [block, below=0.9cm of step3] (step4) {
+            \textbf{4. 6-bit Quantization \& ONNX Export}
+            \begin{itemize}\setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}
+                \item Parameter Count: variable number of weights
+                \item Total IPA Header Overhead: depends on dimensions
+            \end{itemize}
+        };
+
+        % Connectors
+        \path [line] (step1) -- (step2);
+
+        \path [line] (step2) -- node[label_text] {
+            \textbf{Knowledge Distillation}\\
+            \footnotesize (Soft Logits $T=3.0$ + Hard Labels)
+        } (step3);
+
+        \path [line] (step3) -- (step4);
+
+    \end{tikzpicture}
+    \caption{Model compression and deployment pipeline schema.}
+    \label{fig:pipeline_schema}
+\end{figure}
+
+\section{Dataset Generation and Orbital Simulator}
+
+The \texttt{generate\_dataset.py} script simulates a Walker Delta constellation and generates a dataset of training examples for the teacher model. It uniformly distributes ground stations over the Earth's surface at random.
+
+By default, it generates a reference Walker Delta constellation with the following parameters: 100 satellites in 10 orbital planes, phasing 1, 53° inclination and 550 km altitude, mimicking the Starlink Shell 1 constellation \cite{ali2026starlink}.
+
+\tbox{}{
+    For global navigation
+    constellations, the results in Guan 2020 \cite{guan2020optimalWalkerConstellationForGlobalNavigation} demonstrate that the optimal constellations with a near-polar Walker
+    configuration need 264, 240, 210, 210, 200, 190 and 180 satellites with altitudes of 900, 1000, 1100, 1200,
+    1300, 1400 and 1500 km, respectively. For global augmentation constellations at an altitude of 900 km,
+    for instance, 72, 91, and 108 satellites are required in order to achieve a global average of four, five and
+    six visible satellites for an elevation angle above 7 degrees with one Walker constellation.
+}
+
+To simulate failures, the script injects between 0 and $K$ random broken Inter-Satellite Links (ISLs) at every $t$ seconds timestep. This teaches the GCN how to route around broken links using backup ports.
+
+For each run $X$, it exports two JSONL files:
+\begin{itemize}
+    \item \texttt{topology\_runX.jsonl}: stores the nodes' ECEF cartesian coordinates, satellite orbital planes and edge connectivity lists.
+    \item \texttt{routing\_runX.jsonl}: stores the local Dijkstra shortest path decisions for every satellite pair at each timestep.
+\end{itemize}
+
+The training dataset is created by concatenating the routing decisions from multiple simulation runs.
+
+\todo[inline]{3D ECEF Coordinate representation of satellite positions $(x, y, z)$ and Ground Stations.}
+
+\todo[inline]{Ground-Truth Dijkstra Path Labeling under dynamic link failure scenarios (6, 20, 50 ISL failures).}
+
+\section{Teacher Model: Graph Convolutional Network (GCN)}
+
+The teacher model is based on a Graph Convolutional Network (GCN) \cite{kipf2017semi}. This architecture is capable of processing graph-structured data and learning routing policies that account for the global connectivity of the network.
+
+The network takes as input the full constellation topology graph obtained from the simulator and the global positions of the satellites. The output of the GCN is the optimal next hop for each packet.
+
+The drawback of this model is that it is too large to fit inside a packet header, as such we need to compress this model into a smaller model that can run on the resource-constrained satellites.
+
+\todo[inline]{Spatial Graph representation: Nodes $V$ (satellites), Edges $E$ (physical ISLs).}
+
+\todo[inline]{Layer-wise graph convolution equations and global path decision classifier.}
+
+\section{Student Model: Lightweight Multilayer Perceptron (MLP)}
+
+\todo[inline]{Per-Hop Local Feature representation (Interface states, ingress port, relative displacement vectors, directional port cosines).}
+
+The student model is an ultra-compact Multi-Layer Perceptron (MLP) that comprises of several hidden neurons. It is used to approximate the routing policy learned by the teacher model.
+
+At every satellite hop, the student model evaluates as input a 33-element feature vector carrying the information described in table \ref{tab:features}.
+\begin{table}[H]
+    \centering
+    \renewcommand{\arraystretch}{1.3} % Adds vertical padding between rows
+    \begin{tabularx}{\textwidth}{|X|c|X|}
+        \hline
+        \textbf{Feature}                           & \textbf{Subset Size} & \textbf{Description}                                                                                                                                                                                                  \\
+        \hline
+        Local Interface States                     & 8                    & Binary vector $[s_0, s_1, \dots, s_7] \in \{0, 1\}$ indicating if Inter-Satellite Links (ISLs) are healthy ($1$) or failed ($0$).                                                                                     \\
+        \hline
+        Ingress Port                               & 1                    & The incoming port index through which the packet arrived at the current satellite.                                                                                                                                    \\
+        \hline
+        Current Node Features                      & 6                    & Normalized 3D ECEF Cartesian position $[x, y, z]$, node type (satellite vs.\ ground station), orbital plane index, and satellite index.                                                                               \\
+        \hline
+        Destination Features                       & 6                    & Target node normalized 3D ECEF position $[x_d, y_d, z_d]$, destination node type, orbital plane index, and satellite index.                                                                                           \\
+        \hline
+        Relative Spatial Displacement and Distance & 4                    & 3D relative displacement vector ($dx, dy, dz = x_{\text{dest}} - x_{\text{curr}}, y_{\text{dest}} - y_{\text{curr}}, z_{\text{dest}} - z_{\text{curr}}$) and 3D Euclidean distance ($d = \sqrt{dx^2 + dy^2 + dz^2}$). \\
+        \hline
+        Directional Port Cosines                   & 8                    & The dot products $\cos\theta_p$ between each of the 8 outgoing port directions and the direct unit vector pointing toward the target destination.                                                                     \\
+        \hline
+    \end{tabularx}
+    \caption{Feature Set Description}
+    \label{tab:features}
+\end{table}
+
+The neural network outputs the probability distribution over the possible next hops. The outgoing port with the highest probability is selected as the next hop.
+\begin{itemize}
+    \item Classes 0 to 7: forward the packet to outgoing interface port 0 through 7.
+    \item \todo{Remove}Class 8: drop the packet.
+\end{itemize}
+
+\todo[inline]{Feature Tiering Optimization (number of features options).}
+
+\section{Knowledge Distillation Loss Function}
+
+\todo[inline]{Formulation of combined loss: $$\mathcal{L}{\text{total}} = \alpha \cdot \mathcal{L}{\text{CE}}(y, \hat{y}s) + (1-\alpha) \cdot \tau^2 \cdot \mathcal{L}{\text{KL}}(\sigma(z_t/\tau), \sigma(z_s/\tau))$$}
+
+\section{Data Plane Masking and Safety Rules}
+
+\todo[inline]{Split-Horizon Rule: Hard ingress port masking (-$\infty$) to prevent 2-node ping-pong loops.}
+the logit corresponding to the ingress port is set to $-\infty$ to guarantee that the packet never immediately bounces back out the port it arrived from;
+
+While the satellite router architecture allocates up to 8 physical interface ports (4 ISLs + 4 GSLs) to handle peak gateway density, average active link utilization per hop is \todo{not always}$\sim 5$ ports (4 ISLs + 1 GSL). The remaining ports are dynamically masked via data-plane state vectors, maintaining a constant-size input feature tensor \todo{42 or other options}($D=33$) for deterministic inference latency ($<600\ \mu\text{s}$).
+
+\todo[inline]{Visited-Node Soft Decay: Path history penalty to eliminate multi-hop loops.}
+outgoing ports leading to satellites already recorded in the packet's visited history are \todo{Depends on whehter loop detection is on}masked out to prevent loops;
+
+\todo[inline]{Dynamically falling back to the next-highest active interface when top-1 links fail.}
+if the model's top predicted interface is down, the packet is sent out through the next highest probability healthy interface to ensure a 0\% drop rate under link failures.
+
+\chapter{Implementation and Simulation Platform}
+
+\section{Software and Hardware Environment}
+
+\todo[inline]{PyTorch, PyTorch Geometric (PyG), NetworkX, ONNX Runtime.}
+
+\todo[inline]{Hardware configuration (NVIDIA GPU / CPU benchmarking setup).}
+
+\section{Automated Evaluation Pipeline}
+
+\todo[inline]{Batch evaluation suite across per-hop accuracy and end-to-end packet walk simulations (\texttt{eval\_all.py}/\texttt{verify\_routing.py}).}
+
+The \texttt{verify\_routing.py} script is the comprehensive evaluation and validation tool of the project. It measures the performance of the trained Student MLP router on two distinct levels:
+\begin{itemize}
+    \item per-hop accuracy: accuracy of the single-hop routing decision, compared against the optimal path computed by Dijkstra's algorithm on the same snapshot of the topology graph;
+    \item end-to-end accuracy: accuracy of the complete path from source to destination.
+\end{itemize}
+
+Table \ref{tab:metrics}\todo{Update table metrics and values} summarizes the metrics that are evaluated.
+\begin{table}[H]
+    \centering
+    \renewcommand{\arraystretch}{1.3}
+    \begin{tabularx}{\textwidth}{|l|X|c|}
+        \hline
+        \textbf{Metric}             & \textbf{Description}                                                            & \textbf{Target Value}  \\
+        \hline
+        Per-Hop accuracy            & Accuracy of individual next-hop port predictions against Dijkstra labels        & $\sim$97.2\% -- 97.8\% \\
+        \hline
+        Delivery Rate               & Percentage of end-to-end packets reaching destination (under link failures $K$) & $\sim$60\% -- 70\%     \\
+        \hline
+        Average Path Stretch Factor & Ratio of actual hops taken vs. optimal shortest path length                     & 1.0$\times$            \\
+        \hline
+        Faulty Interface Drop Rate  & Packets dropped due to transmission over broken links                           & 0\%                    \\
+        \hline
+        Routing Loop Rate           & Percentage of routes resulting in unrecoverable loops                           & Low                    \\
+        \hline
+        Explicit Model DROP Rate    & Percentage of explicit DROP decisions predicted by the model                    & Low                    \\
+        \hline
+        TTL Exceeded Rate           & Packets exceeding max TTL (30 hops) without reaching destination                & Low                    \\
+        \hline
+    \end{tabularx}
+    \caption{Key Metrics Calculated}
+    \label{tab:metrics}
+\end{table}
+
+\section{3D Interactive Routing Simulator}
+
+\todo[inline]{Real-time step-by-step packet walk visualization, port probability distribution dashboard, and HTML 3D trajectory exporter (\texttt{interactive\_simulator.py}).}
+
+\chapter{Experimental Evaluation and Results}
+
+\section{Teacher vs. Student Performance Comparison}
+
+\todo[inline]{Table comparing GCN Teacher (128, 256) vs. Student MLP (32, 64).}
+
+\todo[inline]{Key Metrics: Per-hop accuracy, delivery rate, exact path match, path stretch, loop rate, and per-hop inference speed.}
+
+\section{Impact of Feature Tiering (MTU Overhead Tradeoff)}
+
+\todo[inline]{Performance comparison across 42-feature, 33-feature, 25-feature, and 21-feature Student models.}
+To reduce the size of the model, we can make several choices:
+\begin{itemize}
+    \item changing the number of input features;
+    \item chagning the hidden dimension of either model;
+    \item quantization for weights and activations.
+\end{itemize}
+
+\todo[inline]{MTU header payload savings vs. accuracy tradeoff.}
+In \cite{polverini2026intelligentPacketsEmbeddingMachineLearningModelsIntoNetworkPackets}, evaluation is carried over a GÉANT network with 22 nodes and routers are identified using one-hot categorical IDs, totaling 39 features for 22 nodes. If we were to do the same with our \todo{Update to reflect constellation size}64-satellite constellation, we would increse the number of features to 138, thus also increasing packet header size to the point where it violates the MTU.
+
+The solution is to replace static one-hot IDs with normalized Cartesian coordinates and orbital indices, totaling 22 features, keeping the header size small.
+
+Another key advantage is that the model learns 3D geometric spatial relationships instead of memorizing specific node numbers. This makes the model fully node-invariant: it works identically across any number of satellites, keeping the input dimension fixed at 22 features.
+
+ONNX Runtime (ORT) is a lightweight execution engine optimized for low latency and minimal memory overhead. Exporting to ONNX allows running dynamic weight quantization, shrinking 32-bit floating point weights down to 6-bit integers \cite{jacob2018quantization,gholami2021survey}.
+
+Insert \texttt{model\_parametes\_sizes.md} here.
+
+\section{Robustness Under Severe Link Failures}
+
+\todo[inline]{Evaluation under different link failure conditions.}
+
+\section{Inference Latency and Hardware Efficiency}
+
+\todo[inline]{GPU/CPU inference speed analysis ($\sim$630 $\mu$s MLP vs ~2.8 ms GCN).}\todo{Check data}
+
+\todo[inline]{Impact of PyTorch GPU stream synchronization and CUDA warmup.}\todo{Might remove this}
+
+\chapter{Discussion}
+
+\section{Why Knowledge Distillation Works for Satellite Routing}
+
+\todo[inline]{Soft labels preserve dark knowledge about secondary optimal detour routes under unexpected failures.}
+
+\todo[inline]{Eliminating graph message-passing on satellite ASICs while maintaining global path quality.}
+
+\section{Limitations}
+
+\todo[inline]{Synthetic topology assumption vs. real-world orbital ephemeris.}
+
+\todo[inline]{Fixed 8-port satellite switch degree constraint.}
+
+\chapter{Conclusion and Future Work}
+
+\section{Key Contributions Summary}
+
+\todo[inline]{Successfully demonstrated GCN-to-MLP Knowledge Distillation for LEO satellite routing.}
+
+\todo[inline]{Reduced per-hop inference latency by $\sim$3.7x with negligible accuracy degradation (<0.25\%).}\todo{Check data}
+
+\todo[inline]{Created an end-to-end interactive simulation and automated evaluation suite.}
+
+\section{Future Work Directions}\todo{Check all these or remove}
+
+\todo[inline]{Hardware deployment on FPGA/ASIC satellite switch testbeds.}
+
+\todo[inline]{Extension to dynamic traffic congestion aware routing (QoS / Buffer occupancy features).}
+
+\todo[inline]{Multi-teacher distillation combining delay-optimized and energy-optimized teacher models.}

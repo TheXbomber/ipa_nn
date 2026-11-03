@@ -1,0 +1,215 @@
+\documentclass[noexaminfo, a4paper, english, oneside]{sapthesis}
+%\usepackage{amsmath}
+\usepackage{amssymb}
+%\usepackage{graphicx}
+%\usepackage[left=2.00cm, right=2.00cm, top=3.00cm, bottom=3.00cm]{geometry}
+\usepackage[english]{babel}
+\usepackage[hidelinks]{hyperref}
+\usepackage{xurl}
+%\usepackage{fancyhdr}
+\setlength{\headheight}{15pt}
+\usepackage{titlesec}
+\usepackage{float}
+\usepackage{wrapfig}
+\usepackage{amsthm}     %theorem
+\newtheorem*{theorem*}{Theorem}
+\newtheorem{theorem}{Theorem}
+\newtheorem*{definition*}{Definition}
+\newtheorem{definition}{Definition}
+\newtheorem*{proposition*}{Proposition}
+\newtheorem{proposition}{Proposition}
+\newtheorem*{corollary*}{Corollary}
+\newtheorem{corollary}{Corollary}
+\newtheorem*{lemma*}{Lemma}
+\newtheorem{lemma}{Lemma}
+\newtheorem*{claim*}{Claim}
+\newtheorem{claim}{Claim}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[shortlabels]{enumitem}
+\usepackage{subfig}
+\usepackage{algorithm}
+\usepackage{algpseudocodex}
+\usepackage{microtype}
+\usepackage{parskip}
+\usepackage[most]{tcolorbox}
+\usepackage{multicol}
+\usepackage{listings}
+\usepackage{hhline}
+\usepackage{cancel}
+\usepackage{dirtree}
+\usepackage{tabularx}
+\usepackage{tikz}
+\usetikzlibrary{shapes.geometric, arrows.meta, positioning}
+\usepackage{todonotes}
+
+\title{Intelligent Packet Architecture for Low Latency Robust Routing in LEO Satellite Constellations via Graph Neural Network Distillation}
+\date{}
+\author{Alessandro Rocchi}
+\IDnumber{1892929}
+\course{Engineering in Computer Science and Artificial Intelligence}
+\courseorganizer{Facoltà di Ingegneria dell'informazione, informatica e statistica}
+\AcademicYear{2025/2026}
+\advisor{Prof. Marco Polverini}
+\copyyear{2026}
+\authoremail{alessandro.rocchi2000@gmail.com}
+
+\hbadness 10001
+\pagestyle{fancy}
+\assignpagestyle{\chapter}{fancy}
+\fancyhf{}
+\lfoot{Contents}
+\rfoot{\thepage}
+\renewcommand{\headrulewidth}{1pt}
+\renewcommand{\footrulewidth}{1pt}
+\setcounter{tocdepth}{3}
+\hypersetup{linktoc=all}
+\newcommand{\bt}[1]{\textbf{#1}}
+\newcommand{\mb}[1]{\mathbb{#1}}
+\newcommand{\fig}[2]{
+	\begin{figure}[H]
+		\centering
+		\includegraphics[scale=#2]{img/#1}
+	\end{figure}
+	\noindent
+}
+\newcommand{\cfig}[3]{
+	\begin{figure}[H]
+		\centering
+		\includegraphics[scale=#2]{img/#1}
+		\caption{#3}
+	\end{figure}
+	\noindent
+}
+\newcommand{\boxfig}[2]{
+	\begin{center}
+		\tcbox[
+			enhanced,
+			clip upper,
+			boxsep=0pt,
+			left=0pt,
+			right=0pt,
+			top=0pt,
+			bottom=0pt,
+			colback=white, 
+			colframe=black
+		]{
+			\includegraphics[scale=#2]{img/#1}
+		}
+	\end{center}
+	\noindent
+}
+\newcommand{\cboxfig}[3]{
+	\begin{figure}[H]
+		\centering
+		\tcbox[
+			enhanced,
+			clip upper,
+			boxsep=0pt,
+			left=0pt,
+			right=0pt,
+			top=0pt,
+			bottom=0pt,
+			colback=white, 
+			colframe=black
+		]{
+			\includegraphics[scale=#2]{img/#1}
+		}
+		\caption{#3}
+	\end{figure}
+	\noindent
+}
+\newcommand{\cboxwrapfig}[6][0pt]{
+	\begin{wrapfigure}{#2}{#3}
+		\centering
+		\tcbox[
+			enhanced,
+			clip upper,
+			boxsep=0pt,
+			left=0pt,
+			right=0pt,
+			top=0pt,
+			bottom=0pt,
+			colback=white, 
+			colframe=black
+		]{
+			\includegraphics[scale=#5]{img/#4}
+		}
+		\caption{#6}
+        \vspace{#1}
+	\end{wrapfigure}
+}
+\newcommand{\sideBySideBox}[2]{
+	\begin{tcolorbox}[enhanced, breakable, title=Example, sidebyside, sidebyside align=top, segmentation hidden]
+		#1
+		\tcblower
+		#2
+	\end{tcolorbox}
+}
+\newcommand{\sideBySide}[3][0.48]{
+    \noindent
+    \begin{minipage}[t]{#1\linewidth}
+        #2
+    \end{minipage}
+    \hfill
+    \begin{minipage}[t]{\dimexpr0.96\linewidth-#1\linewidth\relax}
+        #3
+    \end{minipage}
+}
+\newcommand{\ds}{\displaystyle}
+\newcommand{\exbox}[1]{
+	\begin{tcolorbox}[title=Example, enhanced, breakable]
+		#1
+	\end{tcolorbox}
+}
+\newcommand{\tbox}[2]{
+	\begin{tcolorbox}[title=#1, enhanced, breakable]
+		#2
+	\end{tcolorbox}
+}
+
+\lstdefinestyle{mystyle}{   
+	commentstyle=\color{Green},
+	keywordstyle=\color{blue},
+	numberstyle=\tiny\color{Black},
+	stringstyle=\color{YellowOrange},
+	basicstyle=\ttfamily\footnotesize,
+	breakatwhitespace=false,         
+	breaklines=true,                                    
+	keepspaces=true,                 
+	%numbers=left,                    
+	%numbersep=10pt,                  
+	showspaces=false,                
+	showstringspaces=false,
+	showtabs=false,                  
+	%tabsize=2
+}
+\lstset{style=mystyle}
+
+\begin{document}
+
+\listoftodos
+
+\maketitle
+
+%\lhead{Alessandro Rocchi}
+%\rhead{}
+
+\begin{abstract}
+	LEO satellite constellations require fast, fault-tolerant hop-by-hop routing under dynamic link failures. Graph Convolutional Networks (GCNs) offer superior routing quality by processing global network topology, but their computational complexity is quite high and difficult to execute onboard a small satellite, while also slowing down the routing process.
+	This thesis proposes a solution based on a Teacher-Student Knowledge Distillation framework that trains a lightweight Multilayer Perceptron (MLP) Student using soft outputs from a heavier GCN Teacher.
+	\todo[inline]{Insert results here}
+\end{abstract}
+
+\tableofcontents
+
+\mainmatter
+\include{draft3}
+\backmatter
+%\include{draft2}
+%\include{draft1}
+
+\bibliographystyle{unsrt}
+\lfoot{Bibliography}
+\bibliography{references}
+
+\end{document}
