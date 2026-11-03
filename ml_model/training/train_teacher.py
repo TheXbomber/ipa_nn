@@ -13,12 +13,25 @@ if __name__ == "__main__":
     parser.add_argument("--heads", type=int, default=4, help="Number of GATv2 attention heads (default: 4).")
     parser.add_argument("--num-layers", type=int, default=6, help="Number of GNN layers (default: 6).")
     parser.add_argument("--output-model", "--output", "-o", type=str, default=None, help="Output name/path for trained Teacher model (.pt). Default: checkpoints/teacher_gatv2.pt")
+    parser.add_argument("--seed", type=int, default=None, help="Random seed for the 80/20 train/validation split, model initialization and DataLoader shuffling. Use the same seed in the evaluation script so its validation split is the held-out 20%% from training (default: None, unseeded).")
     parser.add_argument("--normalize-scale", action="store_true", help="Use scale-invariant normalized features (default: False, uses legacy scale).")
     args = parser.parse_args()
 
+    import random
+    import numpy as np
     import torch
     import torch.nn as nn
     from torch.utils.data import DataLoader
+
+    if args.seed is not None:
+        random.seed(args.seed)
+        np.random.seed(args.seed)
+        torch.manual_seed(args.seed)
+        if torch.cuda.is_available():
+            torch.cuda.manual_seed_all(args.seed)
+        print(f"Using random seed: {args.seed}", flush=True)
+    else:
+        print("Warning: no --seed provided; the 80/20 split, model initialization and DataLoader shuffling are unseeded.", flush=True)
 
     script_dir = os.path.dirname(os.path.abspath(__file__))
     ml_model_dir = os.path.dirname(script_dir)
@@ -61,7 +74,10 @@ if __name__ == "__main__":
     # Split dataset
     train_size = int(0.8 * len(full_dataset))
     val_size = len(full_dataset) - train_size
-    train_dataset, val_dataset = torch.utils.data.random_split(full_dataset, [train_size, val_size])
+    split_generator = torch.Generator().manual_seed(args.seed) if args.seed is not None else None
+    train_dataset, val_dataset = torch.utils.data.random_split(
+        full_dataset, [train_size, val_size], generator=split_generator
+    )
 
     train_loader = DataLoader(train_dataset, batch_size=1, shuffle=True, collate_fn=collate_snapshots)
     val_loader = DataLoader(val_dataset, batch_size=1, shuffle=False, collate_fn=collate_snapshots)
