@@ -40,6 +40,7 @@ def main():
 
     dataset_group.add_argument("--dir", "--data", "--dataset", "-d", type=str, nargs="+", required=True, help="Space-separated directories or file paths containing dataset files.")
     dataset_group.add_argument("--num-snaps", type=int, default=None, help="Maximum number of snapshots to evaluate (default: None for all snapshots).")
+    dataset_group.add_argument("--eval-all", "--no-split", action="store_true", default=False, help="Evaluate every snapshot in the dataset instead of a random 80/20 validation subset.")
     dataset_group.add_argument("--no-cache", action="store_true", default=False, help="Disable reading/writing fast disk cache (pyg_cache_v2.pt) and re-parse raw JSONL files.")
 
     models_group.add_argument("--models", "-m", type=str, nargs="+", required=True, help="Space-separated paths to model checkpoints (.pt) or directories containing .pt checkpoints.")
@@ -95,13 +96,17 @@ def main():
 
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
     print(f"Loading dataset from '{args.dir}' on device {device}...", flush=True)
-    if args.seed is None:
-        print("Warning: no --seed provided; the 80/20 validation split is random and results will not be reproducible across invocations.", flush=True)
     full_dataset = SatelliteDataset(topo_path_or_dir=args.dir, verbose=True, normalize_scale=args.normalize_scale, use_cache=not args.no_cache)
-    train_size = int(0.8 * len(full_dataset))
-    val_size = len(full_dataset) - train_size
-    generator = torch.Generator().manual_seed(args.seed) if args.seed is not None else None
-    _, val_dataset = torch.utils.data.random_split(full_dataset, [train_size, val_size], generator=generator)
+    if args.eval_all:
+        val_dataset = full_dataset
+        print(f"Evaluating all {len(full_dataset)} snapshot(s) (no train/validation split).", flush=True)
+    else:
+        if args.seed is None:
+            print("Warning: no --seed provided; the 80/20 validation split is random and results will not be reproducible across invocations.", flush=True)
+        train_size = int(0.8 * len(full_dataset))
+        val_size = len(full_dataset) - train_size
+        generator = torch.Generator().manual_seed(args.seed) if args.seed is not None else None
+        _, val_dataset = torch.utils.data.random_split(full_dataset, [train_size, val_size], generator=generator)
     if args.num_snaps is not None and args.num_snaps < len(val_dataset):
         val_dataset = torch.utils.data.Subset(val_dataset, range(args.num_snaps))
     loader = DataLoader(val_dataset, batch_size=1, shuffle=False, collate_fn=collate_snapshots)
@@ -400,6 +405,7 @@ def main():
             f"- **Generated**: {datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
             f"- **Dataset(s)**: `{', '.join(args.dir) if isinstance(args.dir, list) else args.dir}`",
             f"- **Seed**: {seed_str}",
+            f"- **Split**: {'All snapshots (no split)' if args.eval_all else '80/20 validation'}",
             f"- **Target Destination**: {target_info}",
             f"- **Routing Mode**: `{args.routing_mode}`",
             f"- **Filter**: {filter_str}",

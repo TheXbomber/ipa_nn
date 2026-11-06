@@ -668,6 +668,7 @@ if __name__ == "__main__":
     input_group.add_argument("--model", "--model-path", "-m", type=str, required=True, help="Path to Student MLP model checkpoint (.pt).")
     input_group.add_argument("--dir", "--data", "--dataset", "--dataset-dir", "-d", type=str, nargs="+", required=True, help="Space-separated directories or file paths containing dataset files.")
     input_group.add_argument("--num-snaps", type=int, default=None, help="Maximum number of snapshots to evaluate (default: None for all snapshots).")
+    input_group.add_argument("--eval-all", "--no-split", action="store_true", default=False, help="Evaluate every snapshot in the dataset instead of a random 80/20 validation subset.")
     input_group.add_argument("--no-cache", action="store_true", default=False, help="Disable reading/writing fast disk cache (pyg_cache_v2.pt) and re-parse raw JSONL files.")
 
     routing_group.add_argument("--routing-mode", "--mode", type=str, default="loose_pif", choices=["loose_pif", "strict_pif", "full_ipa"], help="Routing mode: 'loose_pif' (table-first, return to table after failure), 'strict_pif' (table-first, stick to model after failure), 'full_ipa' (always use model).")
@@ -709,8 +710,6 @@ if __name__ == "__main__":
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"Using device: {device}")
-    if args.seed is None:
-        print("Warning: no --seed provided; the 80/20 validation split is random and results will not be reproducible.", flush=True)
 
     student_checkpoint = args.model
     if not os.path.exists(student_checkpoint):
@@ -721,10 +720,16 @@ if __name__ == "__main__":
     print(f"Loading test dataset from: {data_dir}")
     full_dataset = SatelliteDataset(data_dir, normalize_scale=args.normalize_scale, use_cache=not args.no_cache)
 
-    train_size = int(0.8 * len(full_dataset))
-    val_size = len(full_dataset) - train_size
-    generator = torch.Generator().manual_seed(args.seed) if args.seed is not None else None
-    _, val_dataset = torch.utils.data.random_split(full_dataset, [train_size, val_size], generator=generator)
+    if args.eval_all:
+        val_dataset = full_dataset
+        print(f"Evaluating all {len(full_dataset)} snapshot(s) (no train/validation split).", flush=True)
+    else:
+        if args.seed is None:
+            print("Warning: no --seed provided; the 80/20 validation split is random and results will not be reproducible.", flush=True)
+        train_size = int(0.8 * len(full_dataset))
+        val_size = len(full_dataset) - train_size
+        generator = torch.Generator().manual_seed(args.seed) if args.seed is not None else None
+        _, val_dataset = torch.utils.data.random_split(full_dataset, [train_size, val_size], generator=generator)
     if args.num_snaps is not None and args.num_snaps < len(val_dataset):
         val_dataset = torch.utils.data.Subset(val_dataset, range(args.num_snaps))
     val_loader = DataLoader(val_dataset, batch_size=1, shuffle=False, collate_fn=collate_snapshots)

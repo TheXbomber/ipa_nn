@@ -305,8 +305,8 @@ python ml_model/training/train_teacher.py \
 ```
 
 Training uses an 80/20 random split of the snapshots and early stopping on validation accuracy.
-Pass `--seed` to make the split, model initialization and DataLoader shuffling reproducible. Use the
-same seed in the evaluation scripts so their validation half is the complementary held-out 20%.
+Pass `--seed` to make the split, model initialization and DataLoader shuffling reproducible. Pass the
+same seed to the evaluation scripts to select the same split.
 
 ### Student model
 
@@ -351,9 +351,10 @@ python ml_model/testing/test_onnx_inference.py \
 
 ## 3. Evaluation and plotting
 
-Both evaluation scripts run an 80/20 split of the dataset and report on the **validation** portion.
-The split is seeded with `--seed`, so **always pass a seed** for reproducible numbers (an unseeded run
-prints a warning).
+Both evaluation scripts report per-hop accuracy and end-to-end routing metrics. By default they use a
+random 80/20 split and evaluate the validation subset; `--seed` seeds that split. `--eval-all` (alias
+`--no-split`) evaluates every snapshot and disables the split. `--max-routes` limits the number of
+end-to-end routes simulated per snapshot.
 
 ### `verify_routing.py` — single model, full report
 
@@ -429,8 +430,6 @@ ordering was enforced); their metrics are **not** comparable with current checkp
 - **DROP is not a class.** Records whose action is `DROP` are skipped during conversion.
 - **`--normalize-scale` must match everywhere.** Training, evaluation and ONNX parity all need the same
   setting, because it changes the feature scale (and the cache filename).
-- **Training vs evaluation splits.** Both training scripts accept `--seed` for the 80/20 snapshot split;
-  when omitted the split is unseeded. Pass the same `--seed` to training and evaluation so the
-  evaluation validation half is the complementary held-out 20%. Seeding covers the split, weight
-  initialization and shuffling, though some GPU kernels can still be non-deterministic. For reproducible
-  experiments, keep a fixed dataset directory and record the training command alongside each checkpoint.
+- **Seeds.** Training and evaluation accept `--seed`, which controls the 80/20 snapshot split, model
+  initialization and DataLoader shuffling. Use the same value in training and evaluation to select the
+  same split. `--eval-all` evaluates all snapshots and disables splitting.
