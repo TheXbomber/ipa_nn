@@ -126,9 +126,37 @@ Rather than relying on global routing tables or centralized controllers to recom
 
 \todo[inline]{Teacher-Student Paradigm (Hinton et al.).}
 
-\todo[inline]{Dark Knowledge, Temperature Scaling ($\tau$), and KL-Divergence Loss.}
+We use Knowledge Distillation to solve a fundamental trade-off between high-capacity graph routing intelligence and the severe hardware, MTU, and microsecond latency constraints of satellite on-board routers. Satellite switches operate on space-grade, low-power processing hardware with strict operational requirements: per-hop forwarding lookup decisions must execute in under 1 millisecond.
 
-\todo[inline]{Model Compression for Edge and Embedded Devices.}
+If we train a small Student MLP directly on standard supervised shortest-path labels (e.g., one-hot target $[0, 1, 0, 0, 0, 0, 0, 0]$ for Port 1) we encounter several issues:
+\begin{itemize}
+    \item the hard target only tells the network which single port was optimal at that exact timestep;
+    \item it provides zero information about secondary or tertiary backup paths (e.g., whether Port 2 is a 95\% optimal alternative vs. a 0\% dead-end/looping port);
+    \item when a link fails in a dynamic network, a model trained on hard labels has uncalibrated logits for the remaining ports, causing it to pick random fallbacks that create loops or packet drops.
+\end{itemize}
+
+The Teacher Model (a Graph Convolutional Network trained with full topology graph visibility) outputs temperature-scaled soft probability distributions over all 8 ports:
+$$q_i = \frac{\exp(z_i / T)}{\sum_j \exp(z_j / T)}$$
+\todo[inline]{check and explain formula}
+where $T > 1.0$ is the distillation temperature.
+
+\tbox{Example Probability Distribution Output from Teacher}{
+    \begin{align*}
+        \text{Port 1 (Primary Shortest Path): } 70.0\%  &\Rightarrow \text{Best primary route}\\
+        \text{Port 2 (Optimal Reroute Backup): } 22.0\%  &\Rightarrow \text{Best fallback if Port 1 fails}\\
+        \text{Port 0 (Suboptimal Detour): }  7.0\%  &\Rightarrow \text{Acceptable long detour}\\
+        \text{Port 3 (Dangerous Loop / Drop): }  0.1\%  &\Rightarrow\text{Poor choice}\\
+    \end{align*}
+}
+
+These soft probabilities encode "Dark Knowledge", the relative quality and ranking hierarchy across all available outgoing ports.
+
+During distillation training (\texttt{ml\_model/training/distill\_student.py}), the Student MLP is optimized using a combined loss function:
+$$\mathcal{L}_{\text{total}} = \alpha \cdot T^2 \cdot D_{\text{KL}}\left(\text{Softmax}\left(\frac{\mathbf{z}_S}{T}\right) \parallel \text{Softmax}\left(\frac{\mathbf{z}_T}{T}\right)\right) + (1 - \alpha) \cdot \mathcal{L}_{\text{CrossEntropy}}(\mathbf{z}_S, y)$$
+\todo[inline]{explain the formula}
+Thanks to this the student learns not just top-1 accuracy, but the exact performance ranking of all 8 ports. Furthermore, when a link breaks in the data plane and port 1 is down, the router automatically falls back to the student's second-ranked logit.
+
+\todo[inline]{Dark Knowledge, Temperature Scaling ($\tau$), and KL-Divergence Loss.}
 
 \chapter{System Architecture and Methodology}
 
@@ -290,24 +318,193 @@ The model is trained on full graph snapshots and understands the entire constell
 
 The network takes as input the full constellation topology graph obtained from the orbital simulator and calculates the optimal next hop for each packet.
 
-The teacher model is defined in \texttt{ml\_model/src/model.py}. It is \todo{insert size comparison table}much larger than the student model and operates on the full graph. It takes 6 input features, the \todo{ECEF?}coordinates of the source and destination nodes, and comprises of 9 layers mapped over 3 stages.
+The teacher model is defined in \texttt{ml\_model/src/model.py}. It is \todo{insert size comparison table}much larger than the student model and operates on the full graph. It takes 6 input features, the \todo{ECEF?}coordinates of the source and destination nodes, and comprises of 9 layers mapped over 3 stages, as shown in figure \ref{fig:teacher_diagram}.
+% \begin{itemize}
+%     \item Stage 1: Input Projection - Maps the input features into the first layer through a linear combination.
+%     \item Stage 2: Neighbor Inspection - Uses 6 GCN layers to inspect the neighboring nodes, up to 6 hops away.
+%     \item Stage 3: Port Classification - Uses 2 linear combination layers to devise a probability for each possible output port.
+% \end{itemize}
+\todo[inline]{Add text to introduce the second table}
+\begin{figure}[htbp]
+    \centering
+    \begin{tikzpicture}[
+            block/.style={
+                    rectangle,
+                    draw=black,
+                    thick,
+                    fill=white,
+                    text width=7.5cm,
+                    align=left,
+                    inner sep=7pt,
+                    rounded corners=2pt
+                },
+            line/.style={
+                    draw,
+                    -Stealth,
+                    thick
+                },
+            label_text/.style={
+                    align=center,
+                    font=\small,
+                    fill=white,
+                    inner sep=2pt
+                }
+        ]
+
+        % Nodes
+        \node [block] (step1) {
+            \centering
+            \textbf{Stage 1. Input Projection}\\
+            Maps the input features into the first layer through
+a linear combination.
+        };
+
+        \node [block, below=1.0cm of step1] (step2) {
+            \centering
+            \textbf{Stage 2. Neighbor Inspection}\\
+            Uses 6 GCN layers to inspect the neighboring
+nodes, up to 6 hops away.
+        };
+
+        \node [block, below=1.0cm of step2] (step3) {
+            \centering
+            \textbf{Stage 3. Port Classification}\\
+            Uses 2 linear combination layers to devise a
+probability for each possible output port.
+        };
+
+        % Connectors
+        \path [line] (step1) -- (step2);
+
+        \path [line] (step2) -- (step3);
+
+    \end{tikzpicture}
+    \caption{Teacher Model Diagram}
+    \label{fig:teacher_diagram}
+\end{figure}
+
+\begin{table}[H]
+    \centering
+    \renewcommand{\arraystretch}{1.3}
+    \begin{tabularx}{\textwidth}{|X|l|X|X|X|}
+    \hline
+        \textbf{Stage / Layer} & \textbf{Architecture} & \textbf{Weights} & \textbf{Biases} & \textbf{Total} \\ \hline
+        \textbf{Stage 1: Input Projection} & \texttt{Linear(6 $\rightarrow$ 256)} & $6 \times 256 = 1,536$ & $256$ & \textbf{1,792} \\ \hline
+        \textbf{Stage 2: 6 GCN Layers} & $6 \times \texttt{GCNConv(256, 256)}$ & $6 \times (256 \times 256) = 393,216$ & $6 \times 256 = 1,536$ & \textbf{394,752} \\ \hline
+        \textbf{Stage 2: 6 LayerNorms} & $6 \times \texttt{LayerNorm(256)}$ & $6 \times 256 = 1,536$ & $6 \times 256 = 1,536$ & \textbf{3,072} \\ \hline
+        \textbf{Stage 3: Classifier Layer 1} & \texttt{Linear(517 $\rightarrow$ 256)} & $517 \times 256 = 132,352$ & $256$ & \textbf{132,608} \\ \hline
+        \textbf{Stage 3: Classifier Layer 2} & \texttt{Linear(256 $\rightarrow$ 8)} & $256 \times 8 = 2,048$ & $8$ & \textbf{2,056} \\ \hline
+        \textbf{Total} & & & & \textbf{534,280 parameters} ($\sim$534.3 K) \\ \hline
+    \end{tabularx}
+    \caption{Teacher Model Parameter Breakdown by Stage}
+    \label{tab:teacher_model_parameters}
+\end{table}
+
+\subsection{Loss Function}
+The Teacher model uses weighted cross-entropy as loss function.
+For one hop with logits $z$, target port $y$, and class weight $w_y$:
+$$
+\mathcal{L}_{\text{CE}} = -w_y \log \left(\frac{e^{z_y}}{\sum_{j=0}^{7} e^{z_j}}\right)
+$$
+With PyTorch's default \texttt{reduction="mean"}, the batch loss is the weighted mean:
+$$
+\mathcal{L} = \frac{\sum_i w_{y_i}\left(-\log p_{i,y_i}\right)}{\sum_i w_{y_i}}
+$$
+The teacher therefore:
 \begin{itemize}
-    \item Stage 1: Input Projection - Maps the input features into the first layer through a linear combination.
-    \item Stage 2: Neighbor Inspection - Uses 6 GCN layers to inspect the neighboring nodes, up to 6 hops away.
-    \item Stage 3: Port Classification - Uses 2 linear combination layers to devise a probability for each possible output port.
+    \item treats next-hop selection as an 8-class classification problem;
+    \item uses a softmax over the 8 canonical ports;
+    \item penalises wrong predictions more heavily when the true port is 0, 1, 2 or 3;
+    \item gives half the relative weight to ports 4-7.
 \end{itemize}
 
-\todo[inline]{Insert table of layers in \texttt{model\_structure.md}}
-
-\todo[inline]{Spatial Graph representation: Nodes $V$ (satellites), Edges $E$ (physical ISLs).}
-
-\todo[inline]{Layer-wise graph convolution equations and global path decision classifier.}
+The intent is to sharpen the common ISL decision boundary. It is not inverse-frequency balancing: ports 0-3 are already the most frequent labels, and they receive the larger weight. Ports 4-7 are comparatively rare.
+\todo{need to fix this}One caveat: port order is canonical lexicographic node order. Ports 0-3 are normally the four ISL ports for satellites without a visible ground station, but a visible ground station can shift an ISL to port 4. So the weighting is a heuristic, not a strict “ISL vs GSL” split.
 
 \section{Student Model: Lightweight Multilayer Perceptron (MLP)}
+In LEO satellite networks, packet routing cannot rely on heavy, high-latency deep learning models. Routing decisions must be executed in microseconds to avoid buffer bloadt and queueing latency in space as satellite run processors with strictly limited cache. As such, the model must never require global link-state flood packets and must decide using only what the current satellite can sense locally.
+
 The student model is a lightweight Multi-Layer Perceptron (MLP) that is distilled from the teacher model. It only takes local telemetry available at the current satllite and outputs routing decisions in micorseconds without \todo{elaborate}flooding the graph state over the constellation. It is defined in \texttt{ml\_model/src/student\_model.py}.
 
 \todo[inline]{Description and reasoning behind the 3 layers}
 \todo[inline]{Insert table of layers in \texttt{model\_structure.md}}
+
+The architecture is a 3-layer fully connected network $\texttt{fc1}\to\texttt{fc2}\to\texttt{fc3}$ (figure \ref{fig:student_diagram}). A single hidden layer is not enough as the model would struggle to resolve complex multi-link combinations (e.g., when the primary and secondary port are both simultaneously down, requiring a non-intuitive detour). On the flip side, adding too many layers would increase memory bandwidth and inference latency.
+
+\begin{figure}[htbp]
+    \centering
+    \begin{tikzpicture}[
+            block/.style={
+                    rectangle,
+                    draw=black,
+                    thick,
+                    fill=white,
+                    text width=7.5cm,
+                    align=left,
+                    inner sep=7pt,
+                    rounded corners=2pt
+                },
+            line/.style={
+                    draw,
+                    -Stealth,
+                    thick
+                },
+            label_text/.style={
+                    align=center,
+                    font=\small,
+                    fill=white,
+                    inner sep=2pt
+                }
+        ]
+
+        % Nodes
+        \node [block] (step1) {
+            \centering
+            \textbf{Layer 1. Feature Expansion}\\
+            Projects heterogeneous features into a high-dimensional space that supports non-linear interactions.
+        };
+
+        \node [block, below=1.0cm of step1] (step2) {
+            \centering
+            \textbf{Layer 2. Structural Synthesis}\\
+            Correlates topological constraints (e.g., port status and other information).
+        };
+
+        \node [block, below=1.0cm of step2] (step3) {
+            \centering
+            \textbf{Layer 3. Decision Projection}\\
+            Compresses the representation down to 8 output port classes.
+        };
+
+        % Connectors
+        \path [line] (step1) -- (step2);
+
+        \path [line] (step2) -- (step3);
+
+    \end{tikzpicture}
+    \caption{Student Model Diagram}
+    \label{fig:student_diagram}
+\end{figure}
+
+\begin{table}[H]
+    \centering
+    \renewcommand{\arraystretch}{1.3}
+    \begin{tabularx}{\textwidth}{|X|l|X|c|X|}
+    \hline
+        \textbf{Layer} & \textbf{Architecture} & \textbf{Weights} & \textbf{Biases} & \textbf{Total Parameters} \\ \hline
+        \textbf{LayerNorm} & \texttt{nn.LayerNorm(42)} & $42$ & $42$ & \textbf{84} \\ \hline
+        \textbf{FC 1} & \texttt{Linear(42 $\rightarrow$ 256)} & $42 \times 256 = 10,752$ & $256$ & \textbf{11,008} \\ \hline
+        \textbf{FC 2} & \texttt{Linear(256 $\rightarrow$ 128)} & $256 \times 128 = 32,768$ & $128$ & \textbf{32,896} \\ \hline
+        \textbf{FC 3} & \texttt{Linear(128 $\rightarrow$ 8)} & $128 \times 8 = 1,024$ & $8$ & \textbf{1,032} \\ \hline
+        \textbf{Total} & & & & \textbf{45,020 parameters} ($\sim$45.0 K) \\ \hline
+    \end{tabularx}
+    \caption{Student Model Parameter Breakdown}
+    \label{tab:student_model_parameters}
+\end{table}
+
+For activation we use the \todo{add reference}ReLU function. This choice is made for hardware efficiency as, unlike GELU or Sigmoid, ReLU requires only a single comparision instruction, $\max(0,x)$.
+
+A very mild droput rate ($p = 0.05$) was introduced during training. High dropout ($p\ge0.2$) degraded routing precision on deterministic grid paths, while zero dropout caused the student to overfit to specific satellite IDs in the training set rather than learning generalized geometric navigation.
 
 At every satellite hop, the student model constructs and evaluates a 42-element (variable) input feature vector carrying the information described in \todo{update table}table \ref{tab:features}.
 
@@ -354,11 +551,9 @@ Failed links still occupy their port slot. That keeps every other port-indexed f
 
 \subsection{Ingress Port}
 Tells the model where the packet came from, which is important for avoiding immediate backtracks. It is encoded as:
-
 $$
 (\texttt{ingress\_port} + 1) / (\texttt{max\_degree} + 1) = (\texttt{port} + 1) / 9
 $$
-
 The $+1$ distinguishes "no ingress" at the source ($-1 \to 0$) from port $0$ ($0 \to 1/9$). A valid port $p$ maps to $(p+1)/9$.
 
 \subsection{Current Node Features}
@@ -391,20 +586,16 @@ This is the 3D vector from the current node to the destination, in normalized EC
 
 \subsection{Relative Distance}
 The Euclidean length of that displacement:
-
 $$
 ||\texttt{dst\_xyz} - \texttt{curr\_xyz}||
 $$
-
 This is a \todo{check chord and geodesic}chord distance in normalized coordinates, not a geodesic surface distance. It gives the model a sense of how far the destination still is.
 
 \subsection{Directional Port Cosines}
 For each port $p$, with neighbour position $n_p$:\todo{check formula}
-
 $$
 \cos_p = unit(n_p - curr) \cdot unit(dst - curr)
 $$
-
 Range is $[-1, 1]$:
 \begin{itemize}
     \item near $1\to$ the port points almost directly at the destination;
@@ -415,11 +606,9 @@ Unused ports are set to $-1.0$. This is the main "which neighbour is geometrical
 
 \subsection{Port Distance Progress}
 For each port:
-
 $$
 \texttt{progress\_p} = (\texttt{d\_curr} - \texttt{d\_nbr\_p}) / \texttt{d\_curr}
 $$
-
 where \texttt{d\_curr} is the current-node-to-destination distance and \texttt{d\_nbr\_p} is the neighbour-to-destination distance.
 
 \begin{itemize}
@@ -434,28 +623,71 @@ This adds information that the cosine lacks: two ports can have similar directio
 $$
 |\texttt{plane\_dst} - \texttt{plane\_curr}| / \texttt{max\_plane}
 $$
-
 This is $0$ when both nodes are in the same plane, and grows as the destination moves to another orbital plane. It is also $0$ when either endpoint is a ground station. It helps the model choose between intra-plane and inter-plane neighbours.
 
-
-\todo[inline]{Feature Tiering Optimization (number of features options).}
+\subsection{Feature Tiers}
+The \texttt{distill\_student.py} script allows the user to choose between 4 feature tiers for the input vector, as described in table \ref{tab:feature_tiers}.
+\begin{table}[H]
+    \centering
+    \renewcommand{\arraystretch}{1.3} % Adds vertical padding between rows
+    \begin{tabularx}{\textwidth}{|c|c|X|X|}
+    \hline
+        \textbf{Tier} & \textbf{Input Dim} & \textbf{Included Features} & \textbf{Tradeoff / Purpose (Incremental)} \\ \hline
+        \textbf{Compact} & \textbf{21} & 
+        $\bullet$ Interface states (8)\newline
+        $\bullet$ Ingress (1)\newline
+        $\bullet$ Current XYZ \& Attributes (6)\newline
+        $\bullet$ Dest XYZ \& Attributes (6) & 
+        \textbf{Minimalist representation}: baseline set; saves 50\% of feature footprint. \\ \hline
+        \textbf{Relative} & \textbf{25} & 
+        + Relative Vector (3)\newline
+        + Relative Distance (1) & 
+        Adds pure 3D relative vector and distance; improves spatial awareness. \\ \hline
+        \textbf{Full} & \textbf{33} & 
+        + Port Cosines (8) & 
+        Adds port cosines for maximum directional accuracy and routing performance. \\ \hline
+        \textbf{Enhanced} & \textbf{42} & 
+        + Neighbor Port Distances to Dest (8)\newline
+        + Relative Orbital Plane Distance (1) & 
+        Adds explicit 3D euclidean distance gradients from each neighbor port and plane alignment for maximum routing resiliency and backup port ordering. \\ \hline
+    \end{tabularx}
+    \caption{Feature Tier Options}
+    \label{tab:feature_tiers}
+\end{table}
 
 \section{Knowledge Distillation Loss Function}
 
 \todo[inline]{Formulation of combined loss: $$\mathcal{L}{\text{total}} = \alpha \cdot \mathcal{L}{\text{CE}}(y, \hat{y}s) + (1-\alpha) \cdot \tau^2 \cdot \mathcal{L}{\text{KL}}(\sigma(z_t/\tau), \sigma(z_s/\tau))$$}
 
-\section{Data Plane Masking and Safety Rules}
+The teacher and student distributions are softened with temperature $T$
+$$
+p_j^T = \operatorname{softmax}(z^{\text{teacher}}_j / T), \qquad
+q_j^T = \operatorname{softmax}(z^{\text{student}}_j / T)
+$$
+\subsection{Soft Loss}
+The soft loss is the KL divergence from the teacher distribution to the student distribution:
+$$
+\mathcal{L}_{\text{soft}} = T^2 \sum_{j=0}^{7} p_j^T \log \left(\frac{p_j^T}{q_j^T}\right)
+$$
+It teaches the student not just the correct port, but also the teacher's relative preference among the other ports. That matters for backup-port and detour decisions: the teacher may assign meaningful probability to a second-best port even when it is not the hard label.
+The $T^2$ factor compensates for the gradient scaling introduced by dividing logits by $T$, keeping the soft-loss gradient magnitude roughly comparable when $T$ changes.
 
-\todo[inline]{Split-Horizon Rule: Hard ingress port masking (-$\infty$) to prevent 2-node ping-pong loops.}
-the logit corresponding to the ingress port is set to $-\infty$ to guarantee that the packet never immediately bounces back out the port it arrived from;
+\subsection{Hard Loss}
+$$
+\mathcal{L}_{\text{hard}} = -\log q{y}
+$$
+where $q$ is the ordinary student softmax at temperature 1 and $y$ is the Dijkstra-derived next-hop port. This keeps the student anchored to the ground-truth labels.
 
-While the satellite router architecture allocates up to 8 physical interface ports (4 ISLs + 4 GSLs) to handle peak gateway density, average active link utilization per hop is \todo{not always}$\sim 5$ ports (4 ISLs + 1 GSL). The remaining ports are dynamically masked via data-plane state vectors, maintaining a constant-size input feature tensor \todo{42 or other options}($D=33$) for deterministic inference latency ($<600\ \mu\text{s}$).
-
-\todo[inline]{Visited-Node Soft Decay: Path history penalty to eliminate multi-hop loops.}
-outgoing ports leading to satellites already recorded in the packet's visited history are \todo{Depends on whehter loop detection is on}masked out to prevent loops;
-
-\todo[inline]{Dynamically falling back to the next-highest active interface when top-1 links fail.}
-if the model's top predicted interface is down, the packet is sent out through the next highest probability healthy interface to ensure a 0\% drop rate under link failures.
+\subsection{Combined Loss}
+$$
+\mathcal{L} = \alpha \mathcal{L}_{\text{soft}} + (1-\alpha)\mathcal{L}_{\text{hard}}
+$$
+With $\alpha=0.4$, the student loss is:
+\begin{itemize}
+    \item 40\% teacher-distillation loss;
+    \item 60\% hard-label cross-entropy.
+\end{itemize}
+The hard loss is unweighted, unlike the teacher's cross-entropy.
 
 \chapter{Implementation and Simulation Platform}
 
@@ -517,6 +749,22 @@ Table \ref{tab:metrics}\todo{Update table metrics and values} summarizes the met
 \section{3D Interactive Routing Simulator}
 
 \todo[inline]{Real-time step-by-step packet walk visualization, port probability distribution dashboard, and HTML 3D trajectory exporter (\texttt{interactive\_simulator.py}).}
+
+\section{Data Plane Masking and Safety Rules}
+\subsection{Dynamic Port Fallback}
+\todo[inline]{Dynamically falling back to the next-highest active interface when top-1 links fail.}
+if the model's top predicted interface is down, the packet is sent out through the next highest probability healthy interface to ensure a 0\% drop rate under link failures.
+
+\subsection{Port Masking}
+While the satellite router architecture allocates up to 8 physical interface ports (4 ISLs + 4 GSLs) to handle peak gateway density, average active link utilization per hop is \todo{not always}$\sim 5$ ports (4 ISLs + 1 GSL). The remaining ports are dynamically masked via data-plane state vectors.
+
+\todo[inline]{Split-Horizon Rule: Hard ingress port masking (-$\infty$) to prevent 2-node ping-pong loops.}
+To further improve results, the simulator applies some additional rules and strategies.
+Furthermore, the logit corresponding to the ingress port is always set to $-\infty$ to guarantee that the packet never immediately bounces back out the port it arrived from.
+
+\subsection{Loop Detection}
+\todo[inline]{Visited-Node Soft Decay: Path history penalty to eliminate multi-hop loops.}
+outgoing ports leading to satellites already recorded in the packet's visited history are \todo{Depends on whether loop detection is on}masked out to prevent loops;
 
 \chapter{Experimental Evaluation and Results}
 
