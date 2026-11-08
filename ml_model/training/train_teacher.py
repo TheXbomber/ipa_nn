@@ -12,7 +12,6 @@ if __name__ == "__main__":
     parser.add_argument("--hidden-dim", type=int, default=256, help="GNN hidden dimension size (default: 256).")
     parser.add_argument("--heads", type=int, default=4, help="Number of GATv2 attention heads (default: 4).")
     parser.add_argument("--num-layers", type=int, default=6, help="Number of GNN layers (default: 6).")
-    parser.add_argument("--loss-weighting", type=str, default="none", choices=["none", "legacy"], help="Cross-entropy weighting: 'none' for plain CE, 'legacy' for the original [2,2,2,2,1,1,1,1] per-port weights (default: none).")
     parser.add_argument("--output-model", "--output", "-o", type=str, default=None, help="Output name/path for trained Teacher model (.pt). Default: checkpoints/teacher_gatv2.pt")
     parser.add_argument("--seed", type=int, default=None, help="Random seed for the 80/20 train/validation split, model initialization and DataLoader shuffling. Use the same seed in the evaluation script so its validation split is the held-out 20%% from training (default: None, unseeded).")
     parser.add_argument("--normalize-scale", action="store_true", help="Use scale-invariant normalized features (default: False, uses legacy scale).")
@@ -92,13 +91,7 @@ if __name__ == "__main__":
         print(f"Initialized GCNRouter Teacher Model ({args.num_layers} GCN layers, hidden_dim={args.hidden_dim}).")
 
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
-    if args.loss_weighting == "legacy":
-        class_weights = torch.tensor([2.0, 2.0, 2.0, 2.0, 1.0, 1.0, 1.0, 1.0], device=device)
-        criterion = nn.CrossEntropyLoss(weight=class_weights)
-        print("Using legacy per-port class weights: [2, 2, 2, 2, 1, 1, 1, 1]", flush=True)
-    else:
-        criterion = nn.CrossEntropyLoss()
-        print("Using unweighted cross-entropy loss.", flush=True)
+    criterion = nn.CrossEntropyLoss()
     scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode='min', factor=0.5, patience=5)
 
     trainer = GCNTrainer(
