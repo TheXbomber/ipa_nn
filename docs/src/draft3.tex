@@ -136,7 +136,7 @@ If we train a small Student MLP directly on standard supervised shortest-path la
 \end{itemize}
 
 The Teacher Model (a Graph Convolutional Network trained with full topology graph visibility) outputs temperature-scaled soft probability distributions over all 8 ports:
-$$q_i = \frac{\exp(z_i / T)}{\sum_j \exp(z_j / T)}$$
+$$p_i^T = \frac{\exp(z^{\text{teacher}}_i / T)}{\sum_j \exp(z^{\text{teacher}}_j / T)}$$
 \todo[inline]{check and explain formula}
 where $T > 1.0$ is the distillation temperature.
 
@@ -152,9 +152,9 @@ where $T > 1.0$ is the distillation temperature.
 These soft probabilities encode "Dark Knowledge", the relative quality and ranking hierarchy across all available outgoing ports.
 
 During distillation training (\texttt{ml\_model/training/distill\_student.py}), the Student MLP is optimized using a combined loss function:
-$$\mathcal{L}_{\text{total}} = \alpha \cdot T^2 \cdot D_{\text{KL}}\left(\text{Softmax}\left(\frac{\mathbf{z}_S}{T}\right) \parallel \text{Softmax}\left(\frac{\mathbf{z}_T}{T}\right)\right) + (1 - \alpha) \cdot \mathcal{L}_{\text{CrossEntropy}}(\mathbf{z}_S, y)$$
+$$\mathcal{L}_{\text{total}} = \alpha \cdot T^2 \cdot D_{\text{KL}}\left(\text{Softmax}\left(\frac{\mathbf{z}_T}{T}\right), \text{Softmax}\left(\frac{\mathbf{z}_S}{T}\right)\right) + (1 - \alpha) \cdot \mathcal{L}_{\text{CrossEntropy}}(\mathbf{z}_S, y)$$
 \todo[inline]{explain the formula}
-Thanks to this the student learns not just top-1 accuracy, but the exact performance ranking of all 8 ports. Furthermore, when a link breaks in the data plane and port 1 is down, the router automatically falls back to the student's second-ranked logit.
+Thanks to this the student learns not just top-1 accuracy, but the relative ranking of all 8 ports. Furthermore, when a link breaks in the data plane and port 1 is down, the router masks that port and selects the highest-ranked port that is still available.
 
 \todo[inline]{Dark Knowledge, Temperature Scaling ($\tau$), and KL-Divergence Loss.}
 
@@ -401,25 +401,17 @@ probability for each possible output port.
 \end{table}
 
 \subsection{Loss Function}
-The Teacher model uses weighted cross-entropy as loss function.
-For one hop with logits $z$, target port $y$, and class weight $w_y$:
+The Teacher model uses unweighted cross-entropy as loss function.
+For one hop with logits $z$ and target port $y$:
+\todo[inline]{explain both formulas better}
 $$
-\mathcal{L}_{\text{CE}} = -w_y \log \left(\frac{e^{z_y}}{\sum_{j=0}^{7} e^{z_j}}\right)
+\mathcal{L}_{\text{CE}} = -\log \left(\frac{e^{z_y}}{\sum_{j=0}^{7} e^{z_j}}\right)
 $$
-With PyTorch's default \texttt{reduction="mean"}, the batch loss is the weighted mean:
+With PyTorch's default \texttt{reduction="mean"}, the batch loss is the mean over all queries:
 $$
-\mathcal{L} = \frac{\sum_i w_{y_i}\left(-\log p_{i,y_i}\right)}{\sum_i w_{y_i}}
+\mathcal{L} = \frac{1}{N}\sum_{i=1}^{N}\left(-\log p_{i,y_i}\right)
 $$
-The teacher therefore:
-\begin{itemize}
-    \item treats next-hop selection as an 8-class classification problem;
-    \item uses a softmax over the 8 canonical ports;
-    \item penalises wrong predictions more heavily when the true port is 0, 1, 2 or 3;
-    \item gives half the relative weight to ports 4-7.
-\end{itemize}
-
-The intent is to sharpen the common ISL decision boundary. It is not inverse-frequency balancing: ports 0-3 are already the most frequent labels, and they receive the larger weight. Ports 4-7 are comparatively rare.
-\todo{need to fix this}One caveat: port order is canonical lexicographic node order. Ports 0-3 are normally the four ISL ports for satellites without a visible ground station, but a visible ground station can shift an ISL to port 4. So the weighting is a heuristic, not a strict “ISL vs GSL” split.
+The teacher therefore treats next-hop selection as an 8-class classification problem by using a softmax over the 8 canonical ports.
 
 \section{Student Model: Lightweight Multilayer Perceptron (MLP)}
 In LEO satellite networks, packet routing cannot rely on heavy, high-latency deep learning models. Routing decisions must be executed in microseconds to avoid buffer bloadt and queueing latency in space as satellite run processors with strictly limited cache. As such, the model must never require global link-state flood packets and must decide using only what the current satellite can sense locally.
@@ -657,7 +649,7 @@ The \texttt{distill\_student.py} script allows the user to choose between 4 feat
 
 \section{Knowledge Distillation Loss Function}
 
-\todo[inline]{Formulation of combined loss: $$\mathcal{L}{\text{total}} = \alpha \cdot \mathcal{L}{\text{CE}}(y, \hat{y}s) + (1-\alpha) \cdot \tau^2 \cdot \mathcal{L}{\text{KL}}(\sigma(z_t/\tau), \sigma(z_s/\tau))$$}
+\todo[inline]{Formulation of combined loss: $$\mathcal{L}_{\text{total}} = \alpha \cdot \tau^2 \cdot \mathcal{L}_{\text{KL}}\left(\sigma(\mathbf{z}_t/\tau), \sigma(\mathbf{z}_s/\tau)\right) + (1-\alpha) \cdot \mathcal{L}_{\text{CE}}(y, \hat{y}_s)$$}
 
 The teacher and student distributions are softened with temperature $T$
 $$
@@ -669,12 +661,13 @@ The soft loss is the KL divergence from the teacher distribution to the student 
 $$
 \mathcal{L}_{\text{soft}} = T^2 \sum_{j=0}^{7} p_j^T \log \left(\frac{p_j^T}{q_j^T}\right)
 $$
+With PyTorch's \texttt{reduction="batchmean"}, training uses this per-query KL averaged over the queries in the batch.
 It teaches the student not just the correct port, but also the teacher's relative preference among the other ports. That matters for backup-port and detour decisions: the teacher may assign meaningful probability to a second-best port even when it is not the hard label.
 The $T^2$ factor compensates for the gradient scaling introduced by dividing logits by $T$, keeping the soft-loss gradient magnitude roughly comparable when $T$ changes.
 
 \subsection{Hard Loss}
 $$
-\mathcal{L}_{\text{hard}} = -\log q{y}
+\mathcal{L}_{\text{hard}} = -\log q_y
 $$
 where $q$ is the ordinary student softmax at temperature 1 and $y$ is the Dijkstra-derived next-hop port. This keeps the student anchored to the ground-truth labels.
 
@@ -687,7 +680,6 @@ With $\alpha=0.4$, the student loss is:
     \item 40\% teacher-distillation loss;
     \item 60\% hard-label cross-entropy.
 \end{itemize}
-The hard loss is unweighted, unlike the teacher's cross-entropy.
 
 \chapter{Implementation and Simulation Platform}
 
