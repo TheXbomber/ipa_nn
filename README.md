@@ -308,6 +308,10 @@ Training uses an 80/20 random split of the snapshots and early stopping on valid
 Pass `--seed` to make the split, model initialization and DataLoader shuffling reproducible. Pass the
 same seed to the evaluation scripts to select the same split.
 
+The teacher uses plain cross-entropy over the 8 ports by default (`--loss-weighting none`).
+`--loss-weighting legacy` restores the original per-port weights `[2,2,2,2,1,1,1,1]` and is provided
+for A/B comparison.
+
 ### Student model
 
 `MLPRouter` is a three-layer MLP (`in → hidden → hidden/2 → 8`) with LayerNorm (important for INT8
