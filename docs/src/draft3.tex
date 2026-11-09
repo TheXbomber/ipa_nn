@@ -246,6 +246,7 @@ The resulting student model is converted and quantized, making it ready for depl
 \section{Dataset Generation}
 
 The \texttt{generate\_dataset.py} script simulates a Walker Delta constellation and generates a dataset of training examples for the models.
+\todo[inline]{Add detailed breakdown of script command line arguments}
 
 It allows the tweaking of the following constellation parameters:
 \begin{itemize}
@@ -549,7 +550,7 @@ $$
 The $+1$ distinguishes "no ingress" at the source ($-1 \to 0$) from port $0$ ($0 \to 1/9$). A valid port $p$ maps to $(p+1)/9$.
 
 \subsection{Current Node Features}
-Six values:
+Six values:\todo{check effective radius}
 \begin{itemize}
     \item $x/\texttt{effective\_radius}$
     \item $y/\texttt{effective\_radius}$
@@ -693,10 +694,10 @@ With $\alpha=0.4$, the student loss is:
 
 \todo[inline]{Batch evaluation suite across per-hop accuracy and end-to-end packet walk simulations (\texttt{eval\_all.py}/\texttt{verify\_routing.py}).}
 
-The \texttt{verify\_routing.py} script is the comprehensive evaluation and validation tool of the project. It measures the performance of the trained Student MLP router on two distinct levels:
+The \texttt{verify\_routing.py} script is the comprehensive evaluation and validation tool of the project. It measures the performance of a trained model checkpoint on two distinct levels:
 \begin{itemize}
     \item per-hop accuracy: accuracy of the single-hop routing decision, compared against the optimal path computed by Dijkstra's algorithm on the same snapshot of the topology graph;
-    \item end-to-end accuracy: accuracy of the complete path from source to destination.
+    \item end-to-end packet behaviour: several metrics defining the behaviour of the packet as it travels to the destination.
 \end{itemize}
 
 Table \ref{tab:metrics}\todo{Update table metrics and values} summarizes the metrics that are evaluated.
@@ -705,7 +706,7 @@ Table \ref{tab:metrics}\todo{Update table metrics and values} summarizes the met
     \renewcommand{\arraystretch}{1.3}
     \begin{tabularx}{\textwidth}{|l|X|c|}
         \hline
-        \textbf{Metric}             & \textbf{Description}                                                            & \textbf{Target Value}  \\
+        \textbf{Metric}             & \textbf{Description}                                                            & \textbf{Target}  \\
         \hline
         Per-Hop accuracy            & Accuracy of individual next-hop port predictions against Dijkstra labels        & $\sim$100\% \\
         \hline
@@ -719,15 +720,15 @@ Table \ref{tab:metrics}\todo{Update table metrics and values} summarizes the met
         \hline
         Average Model Invocations & Average number of hops per route in which the model was used to predict an output port      & -            \\
         \hline
-        Average Path Stretch (Oracle) & Ratio of actual hops taken vs. optimal shortest path length, evaluted agains the global Dijkstra algorithm                    & 1.0$\times$            \\
+        Average Path Stretch (Oracle) & Ratio of actual path length vs. optimal shortest path length, evaluated agains the global Dijkstra algorithm                    & 1.0$\times$            \\
         \hline
-        Average Path Stretch (Reactive) & Ratio of actual hops taken vs. optimal shortest path length, evaluted agains the local Dijkstra algorithm & 1.0$\times$            \\
+        Average Path Stretch (Reactive) & Ratio of actual path length vs. optimal shortest path length, evaluated agains the local Dijkstra algorithm & 1.0$\times$            \\
         \hline
-        Path Match (Oracle) & Ratio of produced paths that are identical to the optimal one, evaluted agains the global Dijkstra algorithm                    & -            \\
+        Path Match (Oracle) & Fraction of physically reachable routes whose full node sequence exactly equals the global Dijkstra path                  & -            \\
         \hline
-        Path Match (Reactive) & Ratio of produced paths that are identical to the optimal one, evaluted agains the local Dijkstra algorithm                    & -            \\
+        Path Match (Reactive) & Fraction of physically reachable routes whose full node sequence exactly equals the local Dijkstra path                     & -            \\
         \hline
-        Physical Drop Rate  & Packets dropped due to transmission over broken links or down interfaces                           & $\sim$0\%                    \\
+        Physical Drop Rate  & Packets dropped due to no usable egress port found or selection of a failed link                           & $\sim$0\%                    \\
         \hline
         Routing Loop Rate           & Percentage of routes resulting in loops (flagged by the loop detector)                           & $\sim$0\%                    \\
         \hline
@@ -738,25 +739,92 @@ Table \ref{tab:metrics}\todo{Update table metrics and values} summarizes the met
     \label{tab:metrics}
 \end{table}
 
+It is possible to evaluated multiple model checkpoints at once by using the\\\texttt{eval\_all.py} script. This script produces a table comparing the selected metrics, which can be exported to a markdown file.
+
 \section{3D Interactive Routing Simulator}
 
 \todo[inline]{Real-time step-by-step packet walk visualization, port probability distribution dashboard, and HTML 3D trajectory exporter (\texttt{interactive\_simulator.py}).}
+The Interactive Simulator defined in\\\texttt{satellite\_simulator/interactive\_simulator.py} provides a real-time step-by-step packet walk visualization featuring the model's computed port probabilities, the chosen path, inference time and other metrics. It runs on a given dataset and model and computes a single source-to-destination path.
+
+The Simulator can also produce a HTML file featuring a 3D visualization of the computed path and the optimal path. The exported visualization can also include multiple timesteps that the user can switch between through the use of a slider.
+
+\begin{table}[H]
+    \centering
+    \renewcommand{\arraystretch}{1.3}
+    \begin{tabularx}{\textwidth}{|X|X|c|}
+        \hline
+        \textbf{Parameter} & \textbf{Description} & \textbf{Default} \\
+        \hhline{|=|=|=|}
+        \texttt{---help, -h} & Show the help message and exit & - \\
+        \hhline{|=|=|=|}
+        \texttt{---model-path, ---model, -m} & Path to model checkpoint & -\\
+        \hline
+        \texttt{---dir, ---data, ---dataset, -d} & Path of the directory containing dataset files & -\\
+        \hline
+        \texttt{---run-idx, ---run} & Run index to load from multi-run dataset directory & 0\\
+        \hline
+        \texttt{---snap-idx, -t} & Snapshot (timestep) index in dataset to simulate & 0\\
+        \hhline{|=|=|=|}
+        \texttt{---src} & Source satellite/node ID or index & Auto\\
+        \hline
+        \texttt{---dst} & Destination satellitenode ID or index & Auto\\
+        \hline
+        \texttt{---routing-mode, ---mode} & Routing mode to be chosen between \texttt{loose\_pif}, \texttt{strict\_pif} or \texttt{full\_ipa} & \texttt{loose\_pif}\\
+        \hline
+        \texttt{---max-hops, ---ttl} & Maximum TTL/hops for packet walk & 100\\
+        \hline
+        \texttt{---allow-gs-relay} & Allow GS to act as intermediate relay hops & False\\
+        \hline
+        \texttt{---loop-mode} & Loop handling mode: \texttt{off}, \texttt{observe}, \texttt{avoid} or \texttt{terminate} & \texttt{off}\\
+        \hhline{|=|=|=|}
+        \texttt{---auto} & Auto-play route walk to completion (ignored if \texttt{---multi-snap} is passed) & False \\
+        \hline
+        \texttt{---delay} & Delay in secons between steps during auto-play & 0.5\\
+        \hhline{|=|=|=|}
+        \texttt{---visualization, ---viz, ---export-html, ---html} & Generate a 3D HTML visualization. Pass \texttt{---no-visualization}, \texttt{---no-viz} or \texttt{---no-html} to disable & \texttt{route.html}\\
+        \hline
+        \texttt{---multi-snap}, \texttt{---all-snaps} & Evaluate route and export multi-snapshot slider in HTML visualizazion across dataset snapshots & False\\
+        \hline
+        \texttt{---num-snaps} & Number of snapshost to simulate for multi-snapshot slider & All\\
+        \hline
+    \end{tabularx}
+    \caption{\texttt{interactive\_simulator.py} - Command Line Parameters}
+    \label{tab:interactive_sim_parameters}
+\end{table}
+
+\tbox{Example usages for \texttt{interactive\_simulator.py}}{
+    Follow a single route step by step and export the 3D HTML view:
+
+    \texttt{python interactive\_simulator.py -m checkpoints/student.pt -d data ---src London ---dst Paris}\\
+
+    Auto-play the route quickly without opening the visualization:
+
+    \texttt{python interactive\_simulator.py -m checkpoints/student.pt -d data ---src 12 ---dst 987 ---auto ---delay 0.1 ---no-viz}
+}
 
 \section{Data Plane Masking and Safety Rules}
+To further improve results, the simulator applies some additional rules and strategies.
 \subsection{Dynamic Port Fallback}
-\todo[inline]{Dynamically falling back to the next-highest active interface when top-1 links fail.}
-if the model's top predicted interface is down, the packet is sent out through the next highest probability healthy interface to ensure a 0\% drop rate under link failures.
+If the model's top predicted interface is down, the packet is sent out through the next highest probability healthy interface to avoid a packet drop under a link failure.
 
 \subsection{Port Masking}
-While the satellite router architecture allocates up to 8 physical interface ports (4 ISLs + 4 GSLs) to handle peak gateway density, average active link utilization per hop is \todo{not always}$\sim 5$ ports (4 ISLs + 1 GSL). The remaining ports are dynamically masked via data-plane state vectors.
+While the satellite router architecture allocates up to 8 physical interface ports (4 ISLs + 4 GSLs) to handle peak gateway density, average active link utilization per hop is \todo{not always}$\sim 5$ ports (4 ISLs + 1 GSL). The remaining unused ports are dynamically masked via data-plane state vectors.
 
-\todo[inline]{Split-Horizon Rule: Hard ingress port masking (-$\infty$) to prevent 2-node ping-pong loops.}
-To further improve results, the simulator applies some additional rules and strategies.
-Furthermore, the logit corresponding to the ingress port is always set to $-\infty$ to guarantee that the packet never immediately bounces back out the port it arrived from.
+Furthermore, the logit corresponding to the ingress port is always set to $-\infty$ to guarantee that the packet never immediately bounces back out the port it arrived from. We call this Split-Horizon Rule.
 
-\subsection{Loop Detection}
-\todo[inline]{Visited-Node Soft Decay: Path history penalty to eliminate multi-hop loops.}
-outgoing ports leading to satellites already recorded in the packet's visited history are \todo{Depends on whether loop detection is on}masked out to prevent loops;
+In a similar fashion, unless the \texttt{---allow-gs-relay} flag is set to true, any port leading directly to a ground station that is not the destination is masked. This is done because in a real scenario a GSL link introduces a signficant degree of latency due to the redirection of the packet towards Earth and later back into orbit.
+
+\subsection{Loop Handling}
+The simulator can be stateful or stateless, depending on the chosen loop mode. In the stateful modes, outgoing ports leading to satellites already recorded in the packet's visited history are penalized in order to avoid potential loops. This is done by reducing the port's corresponding logit by 10 times the number of prior visits. A node is allowed to be revisited once; a loop event is recorded on the third visit to the same node.
+
+Loop handling is controlled by the \texttt{---loop-mode} flag, which accepts four values:
+\begin{itemize}
+    \item in \texttt{off} mode (default) no path history is used, no route is terminated, and no loop metric is reported;
+    \item in \texttt{observe} mode routing is identical to \texttt{off}, but loop events are counted for reporting;
+    \item in \texttt{avoid} mode the visited-node penalty is applied but the route is never terminated;
+    \item in \texttt{terminate} mode the penalty is applied and the route is terminated as soon as a loop event is detected.
+\end{itemize}
+The \texttt{off} and \texttt{observe} modes are therefore strictly stateless, while \texttt{avoid} and \texttt{terminate} require the packet to carry its visited-node history in a real scenario, making the simulator stateful. The loop rate is printed whenever the mode is not \texttt{off}.
 
 \chapter{Experimental Evaluation and Results}
 
