@@ -253,9 +253,10 @@ python satellite_simulator/interactive_simulator.py \
   --routing-mode loose_pif --run-idx 0 --snap-idx 0
 ```
 
-Useful flags: `--auto` (auto-play), `--delay`, `--detect-loops`, `--allow-gs-relays`,
-`--visualization/--viz [file]`, `--no-visualization`, `--multi-snap`, `--num-snaps`.
-Both `.pt` and `.onnx` models are accepted; the checkpoint type is auto-detected.
+Useful flags: `--auto` (auto-play), `--delay`, `--loop-mode {off,observe,avoid,terminate}`,
+`--allow-gs-relays`, `--visualization/--viz [file]`, `--no-visualization`, `--multi-snap`,
+`--num-snaps`. `--detect-loops` is a deprecated alias for `--loop-mode terminate`. Both `.pt` and
+`.onnx` models are accepted; the checkpoint type is auto-detected.
 
 ---
 
@@ -358,13 +359,26 @@ random 80/20 split and evaluate the validation subset; `--seed` seeds that split
 `--no-split`) evaluates every snapshot and disables the split. `--max-routes` limits the number of
 end-to-end routes simulated per snapshot.
 
+`--loop-mode` controls how the packet walk handles path history:
+
+| Mode | Visited-node penalty | Route termination | Loop metric |
+| --- | --- | --- | --- |
+| `off` | no | no | no |
+| `observe` | no | no | yes |
+| `avoid` | yes | no | yes |
+| `terminate` | yes | yes | yes |
+
+The default is `off`. `off` and `observe` keep routing stateless; `observe` additionally reports loop
+events, and is the mode to use when evaluating a deployment that carries no visited-node state.
+`--detect-loops` is a deprecated alias for `--loop-mode terminate`.
+
 ### `verify_routing.py` — single model, full report
 
 ```bash
 python ml_model/testing/verify_routing.py \
   -m checkpoints/student_256h_42ft.pt -d data_960s \
   --routing-mode full_ipa --max-routes 200 --seed 42 \
-  --eval-path-match --detect-loops
+  --eval-path-match --loop-mode observe
 ```
 
 Reports per-hop accuracy and inference time, then end-to-end delivery, stretch against the global

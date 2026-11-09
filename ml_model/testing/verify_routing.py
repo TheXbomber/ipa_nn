@@ -223,7 +223,7 @@ def get_snapshot_eval_cache(data, target_dst_idx=None, max_routes_per_snap=None,
         data._eval_cache = eval_cache
     return eval_cache
 
-def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, routing_mode="loose_pif", target_destination=None, only_model_routes=False, eval_path_match=False, detect_loops=False, max_routes_per_snap=None, use_cache=True, mask_dead_ports=True):
+def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, routing_mode="loose_pif", target_destination=None, only_model_routes=False, eval_path_match=False, detect_loops=None, loop_mode="off", max_routes_per_snap=None, use_cache=True, mask_dead_ports=True):
     import torch
     import math
     import time
@@ -233,6 +233,19 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
         from src.model import GCNRouter, ResGATRouter
     except ImportError:
         from model import GCNRouter, ResGATRouter
+
+    # Loop handling modes:
+    #   off       - stateless: no path history is used and no loop metric is reported (default).
+    #   observe   - stateless routing, but the walker records loop events for reporting.
+    #   avoid     - visited-node logit penalty, no route termination.
+    #   terminate - visited-node penalty and route termination on loop (legacy --detect-loops).
+    if loop_mode not in {"off", "observe", "avoid", "terminate"}:
+        raise ValueError(f"Unknown loop_mode: {loop_mode!r}")
+    if detect_loops is not None:  # Backwards compatibility with the old boolean flag.
+        loop_mode = "terminate" if detect_loops else loop_mode
+    apply_loop_penalty = loop_mode in {"avoid", "terminate"}
+    terminate_loops = loop_mode == "terminate"
+    track_loops = loop_mode != "off"
 
     model.eval()
     is_gcn = hasattr(model, 'conv1') or hasattr(model, 'convs') or isinstance(model, GCNRouter) or isinstance(model, ResGATRouter)
@@ -353,6 +366,7 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
                 model_active_sticky = False
                 route_model_hops = 0
                 route_outcome = None
+                route_had_loop = False
 
                 while not route_done and ttl_remaining > 0:
                     node_ids = getattr(data, 'node_ids', None)
@@ -388,8 +402,7 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
                         table_port < len(neighbors) and
                         table_port < len(if_states) and
                         if_states[table_port] == 1 and
-                        table_port != ingress_port and
-                        (neighbors[table_port] not in visited[-4:])
+                        table_port != ingress_port
                     )
 
                     use_model = False
@@ -487,10 +500,11 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
                         if ingress_port >= 0 and ingress_port < max_degree:
                             logits[ingress_port] = -float('inf')
 
-                        for idx_nbr, nbr in enumerate(neighbors[:max_degree]):
-                            if nbr in visited and idx_nbr != ingress_port:
-                                v_cnt = visited.count(nbr)
-                                logits[idx_nbr] -= 10.0 * v_cnt
+                        if apply_loop_penalty:
+                            for idx_nbr, nbr in enumerate(neighbors[:max_degree]):
+                                if nbr in visited and idx_nbr != ingress_port:
+                                    v_cnt = visited.count(nbr)
+                                    logits[idx_nbr] -= 10.0 * v_cnt
 
                         for idx_nbr, nbr in enumerate(neighbors[:max_degree]):
                             is_nbr_gs = (data.x[nbr, 3].item() == 0.0) or (hasattr(data, "node_ids") and data.node_ids[nbr].startswith("gs_"))
@@ -522,10 +536,15 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
                         route_done = True
                         break
 
-                    if detect_loops and next_node in visited:
-                        route_outcome = 'loop'
-                        route_done = True
-                        break
+                    # Allow one revisit before counting a loop, matching the
+                    # interactive simulator's detection rule. In observe mode the
+                    # event is recorded but routing continues unchanged.
+                    if track_loops and visited.count(next_node) >= 2:
+                        route_had_loop = True
+                        if terminate_loops:
+                            route_outcome = 'loop'
+                            route_done = True
+                            break
 
                     ingress_node = curr
                     curr = next_node
@@ -547,6 +566,8 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
                 total_routes += 1
                 if is_physically_reachable:
                     reachable_routes += 1
+                if route_had_loop:
+                    loop_routes += 1
 
                 if route_outcome == 'success':
                     successful_routes += 1
@@ -580,7 +601,7 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
                                 reactive_p = solver.solve_reactive_dijkstra_path(
                                     full_topo_graph, failed_set_snap, src, dst,
                                     max_ttl=max_hops, allow_gs_relays=False, gs_nodes=set(gs_nodes),
-                                    detect_loops=detect_loops
+                                    loop_mode=loop_mode
                                 )
                                 react_dist_m = sum(full_topo_graph[u][v]['weight'] for u, v in zip(reactive_p[:-1], reactive_p[1:])) if (reactive_p and reactive_p[-1] == dst) else 0.0
                                 eval_cache['reactive_paths'][pair_key] = (reactive_p, react_dist_m)
@@ -594,8 +615,6 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
                             pass
                 elif route_outcome == 'drop':
                     dropped_routes += 1
-                elif route_outcome == 'loop':
-                    loop_routes += 1
                 elif route_outcome == 'ttl_exceeded':
                     ttl_exceeded_routes += 1
 
@@ -640,7 +659,8 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
     else:
         print("  Global Dijkstra (Oracle) Match: N/A (disabled, pass --eval-path-match to enable)")
         print("  Local Dijkstra (Reactive) Match: N/A (disabled, pass --eval-path-match to enable)")
-    if detect_loops:
+    if track_loops:
+        print(f"  Loop Mode:                       {loop_mode}")
         print(f"  Routing Loop Rate:              {loop_routes} ({loop_routes/max(1,total_routes)*100:.2f}%)")
     print(f"  Physical Drop Rate:             {dropped_routes} ({dropped_routes/max(1,total_routes)*100:.2f}%)")
     print(f"  TTL Exceeded Rate:              {ttl_exceeded_routes} ({ttl_exceeded_routes/max(1,total_routes)*100:.2f}%)")
@@ -653,7 +673,7 @@ if __name__ == "__main__":
         epilog=(
             "examples:\n"
             "  # Full IPA report on 200 routes per snapshot, with path-match and loop metrics.\n"
-            "  python verify_routing.py -m checkpoints/st.pt -d data_960s --routing-mode full_ipa --max-routes 200 --seed 42 --eval-path-match --detect-loops\n"
+            "  python verify_routing.py -m checkpoints/st.pt -d data_960s --routing-mode full_ipa --max-routes 200 --seed 42 --eval-path-match --loop-mode observe\n"
             "\n"
             "  # Model quality on the routes that actually invoke the network.\n"
             "  python verify_routing.py -m checkpoints/st.pt -d data_960s --routing-mode loose_pif --only-model-routes --seed 42\n"
@@ -674,7 +694,8 @@ if __name__ == "__main__":
     routing_group.add_argument("--routing-mode", "--mode", type=str, default="loose_pif", choices=["loose_pif", "strict_pif", "full_ipa"], help="Routing mode: 'loose_pif' (table-first, return to table after failure), 'strict_pif' (table-first, stick to model after failure), 'full_ipa' (always use model).")
     routing_group.add_argument("--max-hops", "--ttl", type=int, default=100, help="Maximum TTL/hops for packet walk simulation (default: 100).")
     routing_group.add_argument("--target-destination", "--target-dst", type=str, default=None, help="Target a specific destination node ID (e.g. 'Sydney', 'Tokyo'). If set or auto-detected, end-to-end evaluation will target this destination.")
-    routing_group.add_argument("--detect-loops", action="store_true", default=False, help="Enable loop detection (default: False / disabled).")
+    routing_group.add_argument("--loop-mode", type=str, default="off", choices=["off", "observe", "avoid", "terminate"], help="Loop handling: 'off' = stateless (no path history, no loop metric; default), 'observe' = stateless routing with loop metrics, 'avoid' = visited-node logit penalty, 'terminate' = penalty plus route termination (legacy --detect-loops).")
+    routing_group.add_argument("--detect-loops", action="store_true", default=False, help="Deprecated alias for --loop-mode terminate.")
     routing_group.add_argument("--mask-dead-ports", dest="mask_dead_ports", action="store_true", default=True, help="Enable switch interface masking for dead links (default: True).")
     routing_group.add_argument("--no-mask-dead-ports", dest="mask_dead_ports", action="store_false", help="Disable switch interface masking.")
 
@@ -684,6 +705,9 @@ if __name__ == "__main__":
     eval_group.add_argument("--eval-path-match", "--eval-path-matches", "--path-match", action="store_true", default=False, help="Evaluate exact path match against Oracle & Reactive Dijkstra baselines (default: False / disabled). Path stretch is always computed.")
     eval_group.add_argument("--normalize-scale", action="store_true", help="Use scale-invariant normalized features to evaluate constellations of different sizes (default: False, uses legacy scale).")
     args = parser.parse_args()
+
+    if args.detect_loops:
+        args.loop_mode = "terminate"
 
     import torch
     from torch.utils.data import DataLoader
@@ -782,7 +806,7 @@ if __name__ == "__main__":
         target_destination=args.target_destination,
         only_model_routes=args.only_model_routes,
         eval_path_match=args.eval_path_match,
-        detect_loops=args.detect_loops,
+        loop_mode=args.loop_mode,
         max_routes_per_snap=args.max_routes,
         use_cache=not args.no_cache,
         mask_dead_ports=args.mask_dead_ports

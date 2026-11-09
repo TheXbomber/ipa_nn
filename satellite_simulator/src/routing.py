@@ -256,7 +256,8 @@ class RoutingSolver:
         max_ttl: int = 100,
         allow_gs_relays: bool = False,
         gs_nodes: set = None,
-        detect_loops: bool = False
+        detect_loops: bool = False,
+        loop_mode: str = None
     ) -> list:
         """
         Computes the path taken by an online / reactive Dijkstra agent without prior
@@ -272,10 +273,18 @@ class RoutingSolver:
             max_ttl: Maximum hops allowed before dropping.
             allow_gs_relays: Whether ground stations can be used as intermediate transit nodes.
             gs_nodes: Optional set of ground station nodes to prevent transit relaying.
+            detect_loops: Legacy boolean; terminate the reactive walk when a loop is detected.
+            loop_mode: Loop handling mode ('off', 'observe', 'avoid', 'terminate'). When set,
+                it overrides detect_loops; only 'terminate' stops the reactive walk on a loop.
 
         Returns:
             List of node IDs or indices traversed from source to destination.
         """
+        if loop_mode is not None:
+            if loop_mode not in {"off", "observe", "avoid", "terminate"}:
+                raise ValueError(f"Unknown loop_mode: {loop_mode!r}")
+            detect_loops = loop_mode == "terminate"
+
         if source not in G or target not in G:
             return [source] if source in G else []
 
@@ -316,7 +325,9 @@ class RoutingSolver:
                 if frozenset({curr, next_node}) in failed_set:
                     encountered_failures.add(frozenset({curr, next_node}))
                     continue
-                if detect_loops and next_node in visited:
+                # Allow one revisit before counting a loop, matching the model
+                # walk and the interactive simulator's detection rule.
+                if detect_loops and visited.count(next_node) >= 2:
                     visited.append(next_node)  # Loop detected
                     break
                 curr = next_node

@@ -50,7 +50,8 @@ def main():
     routing_group.add_argument("--routing-mode", "--mode", type=str, default="loose_pif", choices=["loose_pif", "strict_pif", "full_ipa"], help="Routing mode: 'loose_pif' (table-first, return to table after failure), 'strict_pif' (table-first, stick to model after failure), 'full_ipa' (always use model).")
     routing_group.add_argument("--max-hops", "--ttl", type=int, default=100, help="Maximum TTL/hops for packet walk simulation (default: 100).")
     routing_group.add_argument("--target-destination", "--target-dst", type=str, default=None, help="Target a specific destination node ID (e.g. 'Sydney', 'Tokyo'). If set or auto-detected, end-to-end evaluation will target this destination.")
-    routing_group.add_argument("--detect-loops", action="store_true", default=False, help="Enable loop detection (default: False / disabled).")
+    routing_group.add_argument("--loop-mode", type=str, default="off", choices=["off", "observe", "avoid", "terminate"], help="Loop handling: 'off' = stateless (no path history, no loop metric; default), 'observe' = stateless routing with loop metrics, 'avoid' = visited-node logit penalty, 'terminate' = penalty plus route termination (legacy --detect-loops).")
+    routing_group.add_argument("--detect-loops", action="store_true", default=False, help="Deprecated alias for --loop-mode terminate.")
 
     eval_group.add_argument("--seed", type=int, default=None, help="Optional random seed for validation dataset split (default: None for random unseeded split).")
     eval_group.add_argument("--max-routes", type=int, default=100, help="Maximum routes per snapshot to simulate (default: 100, set 0 for all routes)")
@@ -62,6 +63,9 @@ def main():
     output_group.add_argument("--rename", type=str, nargs="+", default=None, help="Rename models using key=value or key:value mappings (e.g. --rename 'closest=Baseline' 'norm=LayerNorm').")
     output_group.add_argument("--save", "--save-md", "--save-output", "--output-md", "-o", dest="save_md", type=str, nargs="?", const="test_results/eval_results.md", default=None, help="Save evaluation results as a formatted markdown (.md) table. Can specify a filepath or defaults to 'test_results/eval_results.md'.")
     args = parser.parse_args()
+
+    if args.detect_loops:
+        args.loop_mode = "terminate"
 
     import torch
     import io
@@ -244,7 +248,7 @@ def main():
             ('Oracle Match', 12),
             ('React Match', 12),
         ])
-    if args.detect_loops:
+    if args.loop_mode != "off":
         cols.append(('Loop Rate', 12))
     cols.extend([
         ('Phys Drop', 12),
@@ -309,7 +313,7 @@ def main():
                 target_destination=args.target_destination,
                 only_model_routes=args.only_model_routes,
                 eval_path_match=args.eval_path_match,
-                detect_loops=args.detect_loops,
+                loop_mode=args.loop_mode,
                 max_routes_per_snap=args.max_routes,
                 use_cache=not args.no_cache
             )
@@ -378,7 +382,7 @@ def main():
                 (oracle_match, 12),
                 (react_match, 12),
             ])
-        if args.detect_loops:
+        if args.loop_mode != "off":
             row_vals.append((loop, 12))
         row_vals.extend([
             (drop, 12),
@@ -409,7 +413,7 @@ def main():
             f"- **Target Destination**: {target_info}",
             f"- **Routing Mode**: `{args.routing_mode}`",
             f"- **Filter**: {filter_str}",
-            f"- **Loop Detection**: {'Enabled' if args.detect_loops else 'Disabled'}",
+            f"- **Loop Mode**: `{args.loop_mode}`",
             f"- **Scale Normalization**: {'Enabled' if args.normalize_scale else 'Disabled'}",
             f"- **Max Routes / Snapshot**: {args.max_routes if (args.max_routes and args.max_routes > 0) else 'Uncapped'}",
             f"- **Max Hops**: {args.max_hops}",

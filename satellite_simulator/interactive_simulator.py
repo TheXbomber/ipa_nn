@@ -18,13 +18,27 @@ def softmax_np(x):
 
 
 class InteractiveRoutingSimulator:
-    def __init__(self, dataset_dir, model_path=None, max_hops=100, max_degree=8, snap_idx=0, run_idx=0, routing_mode="loose_pif", allow_gs_relays=True, detect_loops=False):
+    def __init__(self, dataset_dir, model_path=None, max_hops=100, max_degree=8, snap_idx=0, run_idx=0, routing_mode="loose_pif", allow_gs_relays=True, detect_loops=None, loop_mode="off"):
         self.dataset_dir = dataset_dir
         self.max_hops = max_hops
         self.max_degree = max_degree
         self.routing_mode = routing_mode
         self.allow_gs_relays = allow_gs_relays
-        self.detect_loops = detect_loops
+
+        # Loop handling modes:
+        #   off       - stateless: no path history is used and no loop metric is reported (default).
+        #   observe   - stateless routing, but the walker records loop events for reporting.
+        #   avoid     - visited-node logit penalty, no route termination.
+        #   terminate - visited-node penalty and route termination on loop (legacy --detect-loops).
+        if detect_loops is not None:  # Backwards compatibility with the old boolean flag.
+            loop_mode = "terminate" if detect_loops else loop_mode
+        if loop_mode not in {"off", "observe", "avoid", "terminate"}:
+            raise ValueError(f"Unknown loop_mode: {loop_mode!r}")
+        self.loop_mode = loop_mode
+        self.apply_loop_penalty = loop_mode in {"avoid", "terminate"}
+        self.terminate_loops = loop_mode == "terminate"
+        self.track_loops = loop_mode != "off"
+        self.detect_loops = self.terminate_loops  # Legacy attribute.
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
         # Resolve dataset path (single-file load mode for interactive simulator)
@@ -439,7 +453,7 @@ class InteractiveRoutingSimulator:
                 solver = None
 
         gs_nodes_set = set(i for i, nid in enumerate(node_ids) if nid.startswith("gs_") or (hasattr(snap_data, "x") and snap_data.x[i, 3].item() == 0.0))
-        reactive_path = solver.solve_reactive_dijkstra_path(full_topo_graph, failed_set, src_idx, dst_idx, max_ttl=self.max_hops, allow_gs_relays=self.allow_gs_relays, gs_nodes=gs_nodes_set, detect_loops=self.detect_loops) if solver else []
+        reactive_path = solver.solve_reactive_dijkstra_path(full_topo_graph, failed_set, src_idx, dst_idx, max_ttl=self.max_hops, allow_gs_relays=self.allow_gs_relays, gs_nodes=gs_nodes_set, loop_mode=self.loop_mode) if solver else []
 
         mode = routing_mode or self.routing_mode
         curr = src_idx
@@ -510,11 +524,12 @@ class InteractiveRoutingSimulator:
             if 0 <= ingress_port < self.max_degree:
                 masked_logits[ingress_port] = -float('inf')
                 mask_reasons[ingress_port] = "[MASKED: INGRESS SPLIT-HORIZON]"
-            for idx_nbr, nbr in enumerate(neighbors[:self.max_degree]):
-                if nbr in visited and idx_nbr != ingress_port:
-                    v_count = visited.count(nbr)
-                    masked_logits[idx_nbr] -= 10.0 * v_count
-                    mask_reasons[idx_nbr] = f"[SOFT DECAY: VISITED ({v_count}x)]"
+            if self.apply_loop_penalty:
+                for idx_nbr, nbr in enumerate(neighbors[:self.max_degree]):
+                    if nbr in visited and idx_nbr != ingress_port:
+                        v_count = visited.count(nbr)
+                        masked_logits[idx_nbr] -= 10.0 * v_count
+                        mask_reasons[idx_nbr] = f"[SOFT DECAY: VISITED ({v_count}x)]"
             if not self.allow_gs_relays:
                 for idx_nbr, nbr in enumerate(neighbors[:self.max_degree]):
                     if ((snap_data.x[nbr, 3].item() == 0.0) or idx_to_id[nbr].startswith("gs_")) and nbr != dst_idx:
@@ -597,7 +612,7 @@ class InteractiveRoutingSimulator:
             if port_selected >= len(neighbors) or port_selected == self.max_degree:
                 break
             next_node = neighbors[port_selected]
-            if self.detect_loops and visited.count(next_node) >= 2:
+            if self.track_loops and visited.count(next_node) >= 2:
                 loop_info = {
                     'detected_at_idx': int(curr),
                     'detected_at_id': str(idx_to_id[curr]),
@@ -607,7 +622,8 @@ class InteractiveRoutingSimulator:
                     'hop_count': int(hop_count),
                     'port_selected': int(port_selected)
                 }
-                break
+                if self.terminate_loops:
+                    break
             
             ingress_node = curr
             curr = next_node
@@ -848,7 +864,7 @@ class InteractiveRoutingSimulator:
     def run_interactive_session(self, snap_idx=0, src=None, dst=None, auto_play=False, delay=0.5, export_html=None, multi_snap=False, num_snaps=None):
         """Runs the interactive hop-by-hop simulator loop for a selected route."""
         if multi_snap and not export_html:
-            export_html = "interactive_route.html"
+            export_html = "route.html"
 
         snap_data = self.dataset[snap_idx]
         num_nodes = snap_data.x.size(0)
@@ -969,7 +985,7 @@ class InteractiveRoutingSimulator:
                 solver = None
 
         gs_nodes_set = set(gs_indices)
-        reactive_path = solver.solve_reactive_dijkstra_path(full_topo_graph, failed_set, src_idx, dst_idx, max_ttl=self.max_hops, allow_gs_relays=self.allow_gs_relays, gs_nodes=gs_nodes_set, detect_loops=self.detect_loops) if solver else []
+        reactive_path = solver.solve_reactive_dijkstra_path(full_topo_graph, failed_set, src_idx, dst_idx, max_ttl=self.max_hops, allow_gs_relays=self.allow_gs_relays, gs_nodes=gs_nodes_set, loop_mode=self.loop_mode) if solver else []
         if not multi_snap and reactive_path and reactive_path[-1] == dst_idx:
             react_dist_km = sum(full_topo_graph[u][v]['weight'] for u, v in zip(reactive_path[:-1], reactive_path[1:])) / 1000.0
             react_latency_ms = (react_dist_km * 1000.0 / 299792458.0) * 1000.0
@@ -1079,11 +1095,12 @@ class InteractiveRoutingSimulator:
                 mask_reasons[ingress_port] = "[MASKED: INGRESS SPLIT-HORIZON]"
 
             # Apply Soft Logit Penalty for Visited Nodes (Full path visit-count decay)
-            for idx_nbr, nbr in enumerate(neighbors[:self.max_degree]):
-                if nbr in visited and idx_nbr != ingress_port:
-                    v_count = visited.count(nbr)
-                    masked_logits[idx_nbr] -= 10.0 * v_count
-                    mask_reasons[idx_nbr] = f"[SOFT DECAY: VISITED ({v_count}x)]"
+            if self.apply_loop_penalty:
+                for idx_nbr, nbr in enumerate(neighbors[:self.max_degree]):
+                    if nbr in visited and idx_nbr != ingress_port:
+                        v_count = visited.count(nbr)
+                        masked_logits[idx_nbr] -= 10.0 * v_count
+                        mask_reasons[idx_nbr] = f"[SOFT DECAY: VISITED ({v_count}x)]"
 
             # Mask Intermediate Ground Stations (if allow_gs_relays is False)
             if not self.allow_gs_relays:
@@ -1224,8 +1241,8 @@ class InteractiveRoutingSimulator:
 
             # Check Termination Conditions (Packet Drop, TTL Exceeded, or Loop Detected)
             is_loop = False
-            if self.detect_loops and port_selected < len(neighbors) and visited.count(neighbors[port_selected]) >= 2:
-                is_loop = True
+            if self.track_loops and port_selected < len(neighbors) and visited.count(neighbors[port_selected]) >= 2:
+                is_loop = self.terminate_loops
                 target_node = neighbors[port_selected]
                 loop_info = {
                     'detected_at_idx': int(curr),
@@ -1521,7 +1538,7 @@ def build_3d_arrowheads(positions, indices, color, name_prefix, idx_to_id):
     )
 
 
-def export_route_html(snap_data=None, visited_indices=None, opt_indices=None, idx_to_id=None, output_path="interactive_route.html", model_name=None, dataset_name=None, snap_idx=0, failed_edges=None, routing_mode=None, model_used_nodes=None, *, frames=None, reactive_indices=None, **kwargs):
+def export_route_html(snap_data=None, visited_indices=None, opt_indices=None, idx_to_id=None, output_path="route.html", model_name=None, dataset_name=None, snap_idx=0, failed_edges=None, routing_mode=None, model_used_nodes=None, *, frames=None, reactive_indices=None, **kwargs):
     """Exports interactive Plotly 3D HTML visualization using the unified shared visualization engine."""
     script_dir = os.path.dirname(os.path.abspath(__file__))
     project_root = os.path.dirname(script_dir)
@@ -1582,17 +1599,21 @@ if __name__ == "__main__":
     route_group.add_argument("--routing-mode", "--mode", type=str, choices=["loose_pif", "strict_pif", "full_ipa"], default="loose_pif", help="Routing mode: 'loose_pif' (default, Proactive to IPA Fallback), 'strict_pif' (sticky fallback to NN model), or 'full_ipa' (always use NN model).")
     route_group.add_argument("--max-hops", "--ttl", type=int, default=100, help="Maximum TTL/hops for packet walk (default: 100).")
     route_group.add_argument("--allow-gs-relays", action=argparse.BooleanOptionalAction, default=False, help="Allow ground stations to act as intermediate relay hops (default: False).")
-    route_group.add_argument("--detect-loops", action="store_true", default=False, help="Enable loop detection (default: False / disabled).")
+    route_group.add_argument("--loop-mode", type=str, default="off", choices=["off", "observe", "avoid", "terminate"], help="Loop handling: 'off' = stateless (no path history, no loop metric; default), 'observe' = stateless routing with loop metrics, 'avoid' = visited-node logit penalty, 'terminate' = penalty plus route termination (legacy --detect-loops).")
+    route_group.add_argument("--detect-loops", action="store_true", default=False, help="Deprecated alias for --loop-mode terminate.")
 
     play_group.add_argument("--auto", action="store_true", help="Auto-play route walk to completion (default: False).")
     play_group.add_argument("--delay", type=float, default=0.5, help="Delay in seconds between steps during auto-play (default: 0.5).")
 
-    viz_group.add_argument("--visualization", "--viz", "--export-html", "--html", dest="visualization", type=str, nargs='?', const="interactive_route.html", default="interactive_route.html", help="Generate interactive 3D HTML visualization (default: 'interactive_route.html'). Pass a custom filename (e.g. --html test.html) or --no-visualization to skip.")
+    viz_group.add_argument("--visualization", "--viz", "--export-html", "--html", dest="visualization", type=str, nargs='?', const="route.html", default="route.html", help="Generate interactive 3D HTML visualization (default: 'route.html'). Pass a custom filename (e.g. --html test.html) or --no-visualization to skip.")
     viz_group.add_argument("--no-visualization", "--no-viz", "--no-html", dest="visualization", action="store_const", const=None, help="Skip generating HTML visualization.")
     viz_group.add_argument("--multi-snap", "--all-snaps", action="store_true", help="Evaluate route and export multi-snapshot slider in HTML visualization across dataset snapshots (default: False).")
     viz_group.add_argument("--num-snaps", type=int, default=None, help="Number of snapshots to simulate for multi-snapshot slider (default: all available snapshots).")
 
     args = parser.parse_args()
+
+    if args.detect_loops:
+        args.loop_mode = "terminate"
 
     import numpy as np
     import torch
@@ -1638,12 +1659,12 @@ if __name__ == "__main__":
         run_idx=args.run_idx,
         routing_mode=args.routing_mode,
         allow_gs_relays=args.allow_gs_relays,
-        detect_loops=args.detect_loops
+        loop_mode=args.loop_mode
     )
 
     export_html_target = args.visualization
     if args.multi_snap and not export_html_target:
-        export_html_target = "interactive_route.html"
+        export_html_target = "route.html"
 
     simulator.run_interactive_session(
         snap_idx=args.snap_idx,
