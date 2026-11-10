@@ -151,7 +151,7 @@ and evaluates positions at any timestep. `NetworkTopology` then builds a Network
 
 - **Intra-plane ISLs** — permanent ring links inside each plane.
 - **Inter-plane ISLs** — selected by `--inter-plane-strategy`
-  (`closest`, `closest_adj_plane`, `furthest`, `grid`, `plane_agnostic`, `knn`, `none`), limited by
+  (`closest`, `closest_adj_plane`, `furthest`, `grid`, `none`), limited by
   `--max-isl` and Earth line-of-sight.
 - **GSLs** — selected by `--gsl-strategy` (`closest`, `closest_k`, `all_visible`), gated by
   `--min-elevation` and capped per station by `--max-gsl-links`.

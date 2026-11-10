@@ -183,7 +183,7 @@ class NetworkTopology:
                             inter_isl_degree[sat1_id] += 1
                             inter_isl_degree[best_sat2_id] += 1
 
-            elif self.inter_plane_strategy in ['closest', 'furthest', 'plane_agnostic', 'knn']:
+            elif self.inter_plane_strategy in ['closest', 'furthest']:
                 # 'closest' / 'furthest': connects each satellite to up to max_inter_isl
                 # line-of-sight satellites across ANY other plane (p_other != p).
                 is_furthest = (self.inter_plane_strategy == 'furthest')

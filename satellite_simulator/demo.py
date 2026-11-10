@@ -279,7 +279,7 @@ if __name__ == "__main__":
     sim_group.add_argument("-s", "--step", "--timestep", dest="step", type=float, default=60.0, help="Simulation time step in seconds (default: 60.0s)")
 
     net_group.add_argument("--min-elevation", type=float, default=25.0, help="Minimum GSL elevation threshold in degrees (default: 25.0)")
-    net_group.add_argument("--inter-plane-strategy", type=str, default="closest", choices=["grid", "closest", "closest_adj_plane", "furthest", "plane_agnostic", "knn", "none"], help="Strategy for inter-plane ISLs: 'closest', 'closest_adj_plane', 'furthest', 'grid', 'none' (default: 'closest')")
+    net_group.add_argument("--inter-plane-strategy", type=str, default="closest", choices=["grid", "closest", "closest_adj_plane", "furthest", "none"], help="Strategy for inter-plane ISLs: 'closest', 'closest_adj_plane', 'furthest', 'grid', 'none' (default: 'closest')")
     net_group.add_argument("--gsl-strategy", type=str, default="closest_k", choices=["closest", "closest_k", "all_visible"], help="Strategy for GSL connections (default: 'closest_k')")
     net_group.add_argument("--max-gsl-links", type=int, default=8, help="Maximum GSL links per Ground Station for closest_k strategy (default: 8)")
 

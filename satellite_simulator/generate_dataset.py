@@ -335,11 +335,11 @@ def main():
 
     net_group.add_argument("--max-isl", type=float, default=4500000.0, help="Maximum ISL distance in meters (default: 4500000.0 = 4500km).")
     net_group.add_argument("--min-elevation", type=float, default=25.0, help="Minimum GSL elevation threshold in degrees (default: 25.0).")
-    net_group.add_argument("--inter-plane-strategy", type=str, default="closest", choices=["grid", "closest", "closest_adj_plane", "furthest", "plane_agnostic", "knn", "none"], help="Strategy for inter-plane ISLs: 'closest' (closest across any plane), 'closest_adj_plane' (closest in adjacent plane), 'furthest' (furthest across any plane), 'grid', or 'none' (default: 'closest').")
+    net_group.add_argument("--inter-plane-strategy", type=str, default="closest", choices=["grid", "closest", "closest_adj_plane", "furthest", "none"], help="Strategy for inter-plane ISLs: 'closest' (closest across any plane), 'closest_adj_plane' (closest in adjacent plane), 'furthest' (furthest across any plane), 'grid', or 'none' (default: 'closest').")
     net_group.add_argument("--gsl-strategy", type=str, default="closest_k", choices=["closest", "closest_k", "all_visible"], help="Strategy for GSL connections ('closest', 'closest_k', or 'all_visible', default: 'closest_k').")
     net_group.add_argument("--max-gsl-links", type=int, default=8, help="Maximum GSL links per Ground Station for closest_k strategy (default: 8).")
 
-    fail_group.add_argument("--max-failures", "-k", type=int, default=6, help="Maximum number of simultaneous link failures K (default: 6).")
+    fail_group.add_argument("--max-failures", "-k", type=int, default=200, help="Maximum number of simultaneous link failures K (default: 200).")
     fail_group.add_argument("--failure-strategy", type=str, default="hybrid", choices=["random", "targeted", "hybrid"], help="Strategy for link failure generation: 'random' (uniform across graph), 'targeted' (specifically along calculated active shortest paths), or 'hybrid' (mix of targeted and random; default).")
     fail_group.add_argument("--hybrid-ratio", "--hybrid-split", dest="hybrid_ratio", type=float, default=0.5, help="Fraction of failures that are targeted in 'hybrid' failure strategy (float from 0.0 to 1.0, default: 0.5 for 50%% targeted / 50%% random).")
     
