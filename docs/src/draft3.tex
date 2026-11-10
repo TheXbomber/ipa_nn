@@ -117,7 +117,7 @@ where $S=N/P$ is the number of satellites per plane.
 
 \todo[inline]{Graph Neural Networks (GNNs) and Graph Convolutional Networks (GCNs) in communication networks.}
 
-\section{Intelligent Packets Architecture (IPA)}
+\section{Intelligent Packet Architecture (IPA)}
 
 \todo[inline]{IPA architecture}
 Rather than relying on global routing tables or centralized controllers to recompute paths when links fail, Intelligent Packets (IPA) carry compact Machine Learning models directly inside their packet headers. At each hop, the router extracts the packet's carried weights, feeds them the local runtime state, and performs a forward inference. The model autonomously selects the next best egress port or drops the packet.
@@ -246,9 +246,77 @@ The resulting student model is converted and quantized, making it ready for depl
 \section{Dataset Generation}
 
 The \texttt{generate\_dataset.py} script simulates a Walker Delta constellation and generates a dataset of training examples for the models.
-\todo[inline]{Add detailed breakdown of script command line arguments}
 
-It allows the tweaking of the following constellation parameters:
+{\renewcommand{\arraystretch}{1.3}
+\begin{xltabular}{\textwidth}{|X|X|c|}
+    \hline
+    \textbf{Parameter} & \textbf{Description} & \textbf{Default} \\
+    \hhline{|=|=|=|}
+    \endhead
+    \texttt{---help, -h} & Show the help message and exit & - \\
+    \hhline{|=|=|=|}
+    \texttt{---runs} & Number of simulation runs to generate & 5\\
+    \hline
+    \texttt{---dir, ---data, ---dataset, -d} & Path of the directory where to save the dataset & -\\
+    \hline
+    \texttt{---duration} & Simulation duration per run (in seconds) & 600\\
+    \hline
+    \texttt{---step} & Timestep size (in seconds) & 60\\
+    \hline
+    \texttt{---workers} & Number of parallel CPU worker processes & Auto\\
+    \hline
+    \texttt{---save-routing-tables} & Save full Dijkstra next-hop routing tables in the dataset (takes a lot of space) & False\\
+    \hhline{|=|=|=|}
+    \texttt{---seed} & Seed for random generation & 42\\
+    \hline
+    \texttt{---random-constellation} & Create a new random Walker constellation for every run (ignores fixed constellation parameters if passed) & False\\
+    \hline
+    \texttt{---num-sats, ---sats} & Number of satellites $T$ of the fixed constellation & 960\\
+    \hline
+    \texttt{---planes} & Number of planes $P$ of the fixed constellation & 40\\
+    \hline
+    \texttt{---phasing} & Phasing parameter $F$ of the fixed constellation & 1\\
+    \hline
+    \texttt{---inclination, ---inc} & Inclination in degrees of the fixed constellation & 53\\
+    \hline
+    \texttt{---altitude, ---alt} & Altitude in km of the fixed constellation & 550\\
+    \hline
+    \texttt{---stations, ---stations-file} & Path to JSON file specifying fixed custom ground stations & None (random)\\
+    \hline
+    \texttt{---num-rand-stations} & Number of random ground stations to generate (ignored if \texttt{---stations} is passed) & 6\\
+    \hline
+    \texttt{---target--destination, ---target-dst} & Generate all routes towards one specific destination & None (random)\\
+    \hhline{|=|=|=|}
+    \texttt{---max-isl} & Maximum ISL distance in meters & 4500000 \\
+    \hline
+    \texttt{---min-elevation} & Minimum GSL elevation threshold in degrees & 25\\
+    \hline
+    \texttt{---inter-plane-strategy} & Strategy for inter-plane ISL: \texttt{closest}, \texttt{closest\_adj\_plane}, \texttt{furthest}, \texttt{grid} or \texttt{none} & \texttt{closest}\\
+    \hline
+    \texttt{---gsl-strategy} & Stragegy for GSL connections: \texttt{closest}, \texttt{closest\_k} or \texttt{all\_visible} & \texttt{closest\_k}\\
+    \hline
+    \texttt{---max-gsl-links} & Maximum GSL links per GS for \texttt{closet\_k} strategy & 8\\
+    \hhline{|=|=|=|}
+    \texttt{---max-failures} & Maximum number $K$ of simultaneous link failures & 200\\
+    \hline
+    \texttt{---failure-strategy} & Strategy for link failure generation: \texttt{random}, \texttt{targeted} or \texttt{hybrid} & \texttt{hybrid}\\
+    \hline
+    \texttt{---hybrid-ratio, ---hybrid-split} & Fraction of failures that are targeted in \textsl{hybrid} failure strategy & 0.5\\
+    \hline
+    \caption{\texttt{generate\_dataset.py} - Command Line Arguments}
+    \label{tab:sat_generator_parameters}
+\end{xltabular}}
+
+\tbox{Example usages of \texttt{generate\_dataset.py}}{
+    Default run, fixed 960/40/1 Walker constellation, 6 random GS, 200 hybrid 50\% link failures:\\
+    \texttt{python3 generate\_dataset.py --dir data}\\
+
+    Random Walker constellation per run (seed 42):\\
+    \texttt{python3 generate\_dataset.py --dir data --runs 5 --random-constellation --seed 42}
+}\todo{check}
+
+\subsection{Constellation}
+The Generator can create a Walker constellation and allows the tweaking of the following parameters:
 \begin{itemize}
     \item number of satellites;
     \item number of orbital planes;
@@ -268,6 +336,9 @@ By default, it generates a reference Walker Delta constellation with the followi
     six visible satellites for an elevation angle above 7 degrees with one Walker constellation.
 }
 
+Alternatively, it can generate a Walker constellation with randomized parameters for every run when the \texttt{---random-constellation} argument is passed in the command line .
+
+\subsection{Network Topology}
 In regards to network topology, these are the configurable parameters:
 \begin{itemize}
     \item maximum ISL distance;
@@ -276,13 +347,41 @@ In regards to network topology, these are the configurable parameters:
     \item GSL connection strategy.
 \end{itemize}
 
-To simulate failures, the script injects between 0 and $K$ random broken Inter-Satellite Links (ISLs) at every $t$ seconds timestep. This teaches the GCN how to route around broken links using backup ports. The configurable parameters are the following:
+The default maximum ISL distance is 4500 km and the minimum GSL elevation threshold is 25°.\todo{add reference}
+
+We can choose from 5 strategies for how a satellite forms an inter-plane link.
+\begin{itemize}
+    \item \textbf{Grid}: satellite $s$ in plane $p$ connects to satellite $s$ in plane $p+1 \mod P$; regular grid-like wiring.
+    \item \textbf{Closest}: each satellite connects to up to 2 nearest line-of-sight satellites in any other plane, using multi-pass matching (default).
+    \item \textbf{Closest on Adjacent Planes}: each satellite connects to its closest line-of-sight satellite in the adjacent plane $p+1$.
+    \item \textbf{Furthest}: Same as closest, but selects the farthest eligible satellites instead of the nearest.
+    \item \textbf{None}: no inter-plane ISLs are created; only intra-plane rings and GSLs remain.
+\end{itemize}
+
+Similarly, we can choose from 3 strategies for deciding how to form the GSL links.
+\begin{itemize}
+    \item \textbf{Closest}: adds exactly one GSL per ground station: the nearest visible satellite.
+    \item \textbf{Closest K}: adds up to $K$ nearest visible satellites per ground station; default is $K = 8$.
+    \item \textbf{All Visible}: adds every visible satellite as a GSL, subject to the maximum node degree cap (default: 8).
+\end{itemize}
+
+\subsection{Failures}
+To simulate failures, the Generator injects between 0 and $K$ (default: 200) random broken links at every $t$ seconds timestep. This helps the model learn how to route around broken links using backup ports. The configurable parameters are the following:
 \begin{itemize}
     \item maximum number of failures;
     \item failure placement strategy;
     \item hybrid split.
 \end{itemize}
 
+There are 3 strategies for the placemnt of failures.
+\begin{itemize}
+    \item \textbf{Random}: samples $K$ edges uniformly from all graph edges.
+    \item \textbf{Targeted}: samples $K$ edges from edges lying on active shortest paths.
+    \item \textbf{Hybrid}: default, splits $K$ into targeted and random part according to a specific ratio (default: 50\%).
+\end{itemize}
+Failures are per-timestep and deterministic when the seed set.
+
+\subsection{Dataset features}
 For the dataset, we can choose these options:
 \begin{itemize}
     \item number of runs;
@@ -297,19 +396,23 @@ For each run $X$, it exports two JSONL files:
     \item \texttt{routing\_runX.jsonl}: stores the local Dijkstra shortest path decisions for every satellite pair at each timestep.
 \end{itemize}
 
-The ground stations can be generated at random or can be loaded from a JSON file.
+The ground stations can be generated at random or can be loaded from a JSON file by passing the \texttt{---stations} command line argument.
+\tbox{Example of ground station list JSON file}{
+\lstinputlisting[language=java]{code/gs_json_ex.json}
+}
 
 The training dataset is created by concatenating the routing decisions from multiple simulation runs.
 
 \todo[inline]{3D ECEF Coordinate representation of satellite positions $(x, y, z)$ and Ground Stations.}
 
 \section{Orbital Simulator}
-\todo[inline]{Ground-Truth Dijkstra Path Labeling under dynamic link failure scenarios (6, 20, 50 ISL failures).}
 The routing is carried out by applying the Dijkstra algorithm to the final graph, comprehensive of failures. The algorithm has a nominal view of the entire topology, meaning it knows the position of all the satellites and ground stations, alongside their connecting links, at each timestep but it is not aware of failures in advance.
 
 When encountering a failure, the algorithm recomputes the shortest path on the residual graph obtained by removing the broken link. We can thus say that this is a local Dijkstra algorithm, since it needs to encounter a failure in order to discover it.
 
 The dataset can be visualized in an HTML file via the \texttt{demo.py} script. By inputing a source and a destination, we can also visualize the shortest path connecting the two positions obtained by running the Dijkstra algorithm on the dataset.
+
+\todo[inline]{Insert table detailing the arguments of the script}
 
 \section{Teacher Model: Graph Convolutional Network (GCN)}
 
@@ -325,7 +428,7 @@ The teacher model is defined in \texttt{ml\_model/src/model.py}. It is \todo{ins
 %     \item Stage 2: Neighbor Inspection - Uses 6 GCN layers to inspect the neighboring nodes, up to 6 hops away.
 %     \item Stage 3: Port Classification - Uses 2 linear combination layers to devise a probability for each possible output port.
 % \end{itemize}
-\todo[inline]{Add text to introduce the second table}
+\todo[inline]{Add text to introduce the table}
 \begin{figure}[htbp]
     \centering
     \begin{tikzpicture}[
@@ -384,22 +487,20 @@ probability for each possible output port.
     \label{fig:teacher_diagram}
 \end{figure}
 
-\begin{table}[H]
-    \centering
-    \renewcommand{\arraystretch}{1.3}
-    \begin{tabularx}{\textwidth}{|X|l|X|X|X|}
+{\renewcommand{\arraystretch}{1.3}
+\begin{xltabular}{\textwidth}{|X|l|X|X|X|}
     \hline
-        \textbf{Stage / Layer} & \textbf{Architecture} & \textbf{Weights} & \textbf{Biases} & \textbf{Total} \\ \hline
-        \textbf{Stage 1: Input Projection} & \texttt{Linear(6 $\rightarrow$ 256)} & $6 \times 256 = 1,536$ & $256$ & \textbf{1,792} \\ \hline
-        \textbf{Stage 2: 6 GCN Layers} & $6 \times \texttt{GCNConv(256, 256)}$ & $6 \times (256 \times 256) = 393,216$ & $6 \times 256 = 1,536$ & \textbf{394,752} \\ \hline
-        \textbf{Stage 2: 6 LayerNorms} & $6 \times \texttt{LayerNorm(256)}$ & $6 \times 256 = 1,536$ & $6 \times 256 = 1,536$ & \textbf{3,072} \\ \hline
-        \textbf{Stage 3: Classifier Layer 1} & \texttt{Linear(517 $\rightarrow$ 256)} & $517 \times 256 = 132,352$ & $256$ & \textbf{132,608} \\ \hline
-        \textbf{Stage 3: Classifier Layer 2} & \texttt{Linear(256 $\rightarrow$ 8)} & $256 \times 8 = 2,048$ & $8$ & \textbf{2,056} \\ \hline
-        \textbf{Total} & & & & \textbf{534,280 parameters} ($\sim$534.3 K) \\ \hline
-    \end{tabularx}
+        \textbf{Stage / Layer} & \textbf{Architecture} & \textbf{Weights} & \textbf{Biases} & \textbf{Total} \\ \hhline{|=|=|=|=|=|}
+        \endhead
+        Stage 1: Input Projection & \texttt{Linear(6 $\rightarrow$ 256)} & $6 \times 256 = 1,536$ & $256$ & 1,792 \\ \hline
+        Stage 2: 6 GCN Layers & $6 \times \texttt{GCNConv(256, 256)}$ & $6 \times (256 \times 256) = 393,216$ & $6 \times 256 = 1,536$ & 394,752 \\ \hline
+        Stage 2: 6 LayerNorms & $6 \times \texttt{LayerNorm(256)}$ & $6 \times 256 = 1,536$ & $6 \times 256 = 1,536$ & 3,072 \\ \hline
+        Stage 3: Classifier Layer 1 & \texttt{Linear(517 $\rightarrow$ 256)} & $517 \times 256 = 132,352$ & $256$ & 132,608 \\ \hline
+        Stage 3: Classifier Layer 2 & \texttt{Linear(256 $\rightarrow$ 8)} & $256 \times 8 = 2,048$ & $8$ & 2,056 \\ \hline
+        Total & & & & 534,280 parameters ($\sim$534.3 K) \\ \hline
     \caption{Teacher Model Parameter Breakdown by Stage}
     \label{tab:teacher_model_parameters}
-\end{table}
+\end{xltabular}}
 
 \subsection{Loss Function}
 The Teacher model uses unweighted cross-entropy as loss function.
@@ -479,21 +580,19 @@ The architecture is a 3-layer fully connected network $\texttt{fc1}\to\texttt{fc
     \label{fig:student_diagram}
 \end{figure}
 
-\begin{table}[H]
-    \centering
-    \renewcommand{\arraystretch}{1.3}
-    \begin{tabularx}{\textwidth}{|X|l|X|c|X|}
+{\renewcommand{\arraystretch}{1.3}
+\begin{xltabular}{\textwidth}{|X|l|X|c|X|}
     \hline
-        \textbf{Layer} & \textbf{Architecture} & \textbf{Weights} & \textbf{Biases} & \textbf{Total Parameters} \\ \hline
-        \textbf{LayerNorm} & \texttt{nn.LayerNorm(42)} & $42$ & $42$ & \textbf{84} \\ \hline
-        \textbf{FC 1} & \texttt{Linear(42 $\rightarrow$ 256)} & $42 \times 256 = 10,752$ & $256$ & \textbf{11,008} \\ \hline
-        \textbf{FC 2} & \texttt{Linear(256 $\rightarrow$ 128)} & $256 \times 128 = 32,768$ & $128$ & \textbf{32,896} \\ \hline
-        \textbf{FC 3} & \texttt{Linear(128 $\rightarrow$ 8)} & $128 \times 8 = 1,024$ & $8$ & \textbf{1,032} \\ \hline
-        \textbf{Total} & & & & \textbf{45,020 parameters} ($\sim$45.0 K) \\ \hline
-    \end{tabularx}
+        \textbf{Layer} & \textbf{Architecture} & \textbf{Weights} & \textbf{Biases} & \textbf{Total Parameters} \\ \hhline{|=|=|=|=|=|}
+        \endhead
+        LayerNorm & \texttt{nn.LayerNorm(42)} & $42$ & $42$ & 84 \\ \hline
+        FC 1 & \texttt{Linear(42 $\rightarrow$ 256)} & $42 \times 256 = 10,752$ & $256$ & 11,008 \\ \hline
+        FC 2 & \texttt{Linear(256 $\rightarrow$ 128)} & $256 \times 128 = 32,768$ & $128$ & 32,896 \\ \hline
+        FC 3 & \texttt{Linear(128 $\rightarrow$ 8)} & $128 \times 8 = 1,024$ & $8$ & 1,032 \\ \hline
+        Total & & & & 45,020 parameters ($\sim$45.0 K) \\ \hline
     \caption{Student Model Parameter Breakdown}
     \label{tab:student_model_parameters}
-\end{table}
+\end{xltabular}}
 
 For activation we use the \todo{add reference}ReLU function. This choice is made for hardware efficiency as, unlike GELU or Sigmoid, ReLU requires only a single comparision instruction, $\max(0,x)$.
 
@@ -501,13 +600,12 @@ A very mild droput rate ($p = 0.05$) was introduced during training. High dropou
 
 At every satellite hop, the student model constructs and evaluates a 42-element (variable) input feature vector carrying the information described in \todo{update table}table \ref{tab:features}.
 
-\begin{table}[H]
-    \centering
-    \renewcommand{\arraystretch}{1.3} % Adds vertical padding between rows
-    \begin{tabularx}{\textwidth}{|X|c|X|}
+{\renewcommand{\arraystretch}{1.3}
+\begin{xltabular}{\textwidth}{|X|c|X|}
         \hline
         \textbf{Feature}                           & \textbf{Subset Size} & \textbf{Description}                                                                                                                                                                                                  \\
-        \hline
+        \hhline{|=|=|=|}
+        \endhead
         Local Interface States                     & 8                    & Binary vector $[s_0, s_1, \dots, s_7] \in \{0, 1\}$ indicating if port is up ($1$) or down/unsused ($0$).                                                                                     \\
         \hline
         Ingress Port                               & 1                    & The incoming port index through which the packet arrived at the current satellite.                                                                                                                                    \\
@@ -526,10 +624,9 @@ At every satellite hop, the student model constructs and evaluates a 42-element 
         \hline
         Relative Orbital Plane Distance & 1 & Normalized difference between current plane and destination plane.\\
         \hline
-    \end{tabularx}
     \caption{Feature Set Description}
     \label{tab:features}
-\end{table}
+\end{xltabular}}
 
 The model outputs the probability distribution over the possible next hops. The outgoing port with the highest probability is selected as the next hop (classes 0 to 7: forward the packet to outgoing interface port 0 through 7).
 
@@ -620,33 +717,31 @@ This is $0$ when both nodes are in the same plane, and grows as the destination 
 
 \subsection{Feature Tiers}
 The \texttt{distill\_student.py} script allows the user to choose between 4 feature tiers for the input vector, as described in table \ref{tab:feature_tiers}.
-\begin{table}[H]
-    \centering
-    \renewcommand{\arraystretch}{1.3} % Adds vertical padding between rows
-    \begin{tabularx}{\textwidth}{|c|c|X|X|}
+{\renewcommand{\arraystretch}{1.3}
+\begin{xltabular}{\textwidth}{|c|c|X|X|}
     \hline
-        \textbf{Tier} & \textbf{Input Dim} & \textbf{Included Features} & \textbf{Tradeoff / Purpose (Incremental)} \\ \hline
-        \textbf{Compact} & \textbf{21} & 
+        \textbf{Tier} & \textbf{Input Dim} & \textbf{Included Features} & \textbf{Tradeoff / Purpose (Incremental)} \\ \hhline{|=|=|=|=|}
+        \endhead
+        Compact & 21 & 
         $\bullet$ Interface states (8)\newline
         $\bullet$ Ingress (1)\newline
         $\bullet$ Current XYZ \& Attributes (6)\newline
         $\bullet$ Dest XYZ \& Attributes (6) & 
-        \textbf{Minimalist representation}: baseline set; saves 50\% of feature footprint. \\ \hline
-        \textbf{Relative} & \textbf{25} & 
+        Minimalist representation: baseline set; saves 50\% of feature footprint. \\ \hline
+        Relative & 25 & 
         + Relative Vector (3)\newline
         + Relative Distance (1) & 
         Adds pure 3D relative vector and distance; improves spatial awareness. \\ \hline
-        \textbf{Full} & \textbf{33} & 
+        Full & 33 & 
         + Port Cosines (8) & 
         Adds port cosines for maximum directional accuracy and routing performance. \\ \hline
-        \textbf{Enhanced} & \textbf{42} & 
+        Enhanced & 42 & 
         + Neighbor Port Distances to Dest (8)\newline
         + Relative Orbital Plane Distance (1) & 
         Adds explicit 3D euclidean distance gradients from each neighbor port and plane alignment for maximum routing resiliency and backup port ordering. \\ \hline
-    \end{tabularx}
     \caption{Feature Tier Options}
     \label{tab:feature_tiers}
-\end{table}
+\end{xltabular}}
 
 \section{Knowledge Distillation Loss Function}
 
@@ -701,13 +796,12 @@ The \texttt{verify\_routing.py} script is the comprehensive evaluation and valid
 \end{itemize}
 
 Table \ref{tab:metrics}\todo{Update table metrics and values} summarizes the metrics that are evaluated.
-\begin{table}[H]
-    \centering
-    \renewcommand{\arraystretch}{1.3}
-    \begin{tabularx}{\textwidth}{|l|X|c|}
+{\renewcommand{\arraystretch}{1.3}
+\begin{xltabular}{\textwidth}{|l|X|c|}
         \hline
         \textbf{Metric}             & \textbf{Description}                                                            & \textbf{Target}  \\
-        \hline
+        \hhline{|=|=|=|}
+        \endhead
         Per-Hop accuracy            & Accuracy of individual next-hop port predictions against Dijkstra labels        & $\sim$100\% \\
         \hline
         Delivery Rate               & Percentage of end-to-end packets reaching destination & $\sim$100\%     \\
@@ -734,10 +828,9 @@ Table \ref{tab:metrics}\todo{Update table metrics and values} summarizes the met
         \hline
         TTL Exceeded Rate           & Packets exceeding max TTL without reaching destination                & $\sim$0\%                    \\
         \hline
-    \end{tabularx}
     \caption{Key Metrics Calculated}
     \label{tab:metrics}
-\end{table}
+\end{xltabular}}
 
 It is possible to evaluated multiple model checkpoints at once by using the\\\texttt{eval\_all.py} script. This script produces a table comparing the selected metrics, which can be exported to a markdown file.
 
@@ -748,13 +841,12 @@ The Interactive Simulator defined in\\\texttt{satellite\_simulator/interactive\_
 
 The Simulator can also produce a HTML file featuring a 3D visualization of the computed path and the optimal path. The exported visualization can also include multiple timesteps that the user can switch between through the use of a slider.
 
-\begin{table}[H]
-    \centering
-    \renewcommand{\arraystretch}{1.3}
-    \begin{tabularx}{\textwidth}{|X|X|c|}
+{\renewcommand{\arraystretch}{1.3}
+\begin{xltabular}{\textwidth}{|X|X|c|}
         \hline
         \textbf{Parameter} & \textbf{Description} & \textbf{Default} \\
         \hhline{|=|=|=|}
+        \endhead
         \texttt{---help, -h} & Show the help message and exit & - \\
         \hhline{|=|=|=|}
         \texttt{---model-path, ---model, -m} & Path to model checkpoint & -\\
@@ -787,10 +879,9 @@ The Simulator can also produce a HTML file featuring a 3D visualization of the c
         \hline
         \texttt{---num-snaps} & Number of snapshost to simulate for multi-snapshot slider & All\\
         \hline
-    \end{tabularx}
-    \caption{\texttt{interactive\_simulator.py} - Command Line Parameters}
+    \caption{\texttt{interactive\_simulator.py} - Command Line Arguments}
     \label{tab:interactive_sim_parameters}
-\end{table}
+\end{xltabular}}
 
 \tbox{Example usages for \texttt{interactive\_simulator.py}}{
     Follow a single route step by step and export the 3D HTML view:
@@ -855,7 +946,7 @@ ONNX Runtime (ORT) is a lightweight execution engine optimized for low latency a
 
 Insert \texttt{model\_parametes\_sizes.md} here.
 
-\section{Impact of Neurons Number}
+\section{Impact of Number of Neurons}
 \todo[inline]{Evaluation with different hidden dimensions.}
 
 \section{Robustness Under Severe Link Failures}
