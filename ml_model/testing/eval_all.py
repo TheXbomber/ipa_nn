@@ -243,7 +243,7 @@ def main():
     cols = [
         ('Model Checkpoint', model_col_w),
         ('Per-Hop Acc', 28),
-        ('Inf Time', 10),
+        ('Call Time', 10),
         ('Size', 11),
         ('Model Invocs', 22),
         ('Reachable Deliv', 22),
@@ -337,7 +337,9 @@ def main():
             return val.replace("optimal shortest path", "").strip()
 
         acc = extract_metric(out, 'Per-Hop Decision Accuracy:')
-        inf_time = extract_metric(out, 'Median Per-Hop Inference Time:')
+        inf_time = extract_metric(out, 'Median Per-Hop Call Time:')
+        if inf_time == "N/A":
+            inf_time = extract_metric(out, 'Median Per-Hop Inference Time:')
         if inf_time == "N/A":
             inf_time = extract_metric(out, 'Average Per-Hop Inference Time:')
         inf_time = inf_time.split('(')[0].strip()

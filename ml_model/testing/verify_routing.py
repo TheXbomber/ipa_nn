@@ -657,8 +657,8 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
     print("="*60)
     print(f"Total Per-Hop Decisions Evaluated: {total_samples}")
     print(f"Per-Hop Decision Accuracy:       {correct_hops} / {total_samples} ({acc:.2f}%)")
-    print(f"Median Per-Hop Inference Time:   {med_inf_us:.2f} μs ({med_inf_us / 1000.0:.4f} ms) [n={timed_inf_hops}, mean {mean_timed_us:.2f} μs, p95 {p95_inf_us:.2f} μs]")
-    print(f"Average Per-Hop Inference Time:  {mean_timed_us:.2f} μs ({mean_timed_us / 1000.0:.4f} ms)")
+    print(f"Median Per-Hop Call Time:        {med_inf_us:.2f} μs ({med_inf_us / 1000.0:.4f} ms) [n={timed_inf_hops}, mean {mean_timed_us:.2f} μs, p95 {p95_inf_us:.2f} μs]")
+    print(f"Average Per-Hop Call Time:       {mean_timed_us:.2f} μs ({mean_timed_us / 1000.0:.4f} ms)")
     print("-"*60)
     print("End-to-End Traffic Path Evaluation:")
     if only_model_routes:

@@ -36,8 +36,8 @@ METRIC_DEFINITIONS = {
         "format": "{:.2f}%"
     },
     "inf_time": {
-        "aliases": ["inf_time", "inftime", "latency", "speed", "inf-time"],
-        "name": "Inference Latency",
+        "aliases": ["inf_time", "inftime", "latency", "speed", "inf-time", "call_time", "call-time"],
+        "name": "Per-Hop Call Time",
         "unit": "μs",
         "higher_is_better": False,
         "format": "{:.1f} μs"
@@ -178,7 +178,7 @@ def parse_markdown_table(filepath: str) -> List[Dict[str, Any]]:
                 if pct_match:
                     parsed_metrics["acc"] = float(pct_match.group(1))
 
-            elif "inf time" in h_norm or "latency" in h_norm:
+            elif "inf time" in h_norm or "latency" in h_norm or "call time" in h_norm:
                 # Format: "297.23 μs"
                 val_match = re.search(r"(\d+\.?\d*)", val_clean)
                 if val_match:

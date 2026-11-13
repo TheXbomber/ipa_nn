@@ -387,7 +387,7 @@ events, and is the mode to use when evaluating a deployment that carries no visi
 
 `--latency-device` selects the device used for model inference during the walk. `auto` (default) keeps
 PyTorch on GPU when available; `cpu` forces single-threaded host inference so the reported per-hop
-latency is comparable between PyTorch and ONNX. The `Inf Time` column is the median over hops after 10
+latency is comparable between PyTorch and ONNX. The `Call Time` column is the median over hops after 10
 warm-up calls; the full mean and p95 are printed by `verify_routing.py`. ONNX models always receive CPU
 input tensors, even in `auto` mode.
 
