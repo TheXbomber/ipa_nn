@@ -8,11 +8,18 @@ class ONNXRouterWrapper(nn.Module):
     Wraps an ONNX model session to expose the exact same interface as PyTorch MLPRouter
     for verify_routing, eval_all, and interactive simulator.
     """
-    def __init__(self, onnx_path: str):
+    def __init__(self, onnx_path: str, num_threads: int = None):
         super().__init__()
         import onnxruntime as ort
         self.onnx_path = onnx_path
-        self.session = ort.InferenceSession(onnx_path, providers=['CPUExecutionProvider'])
+        if num_threads:
+            opts = ort.SessionOptions()
+            opts.intra_op_num_threads = int(num_threads)
+            opts.inter_op_num_threads = 1
+            opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+            self.session = ort.InferenceSession(onnx_path, sess_options=opts, providers=['CPUExecutionProvider'])
+        else:
+            self.session = ort.InferenceSession(onnx_path, providers=['CPUExecutionProvider'])
         self.input_name = self.session.get_inputs()[0].name
         self.output_name = self.session.get_outputs()[0].name
 

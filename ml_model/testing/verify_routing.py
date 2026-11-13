@@ -1,5 +1,6 @@
 import os
 import sys
+import statistics
 
 script_dir = os.path.dirname(os.path.abspath(__file__))
 ml_model_dir = os.path.dirname(script_dir)
@@ -223,7 +224,7 @@ def get_snapshot_eval_cache(data, target_dst_idx=None, max_routes_per_snap=None,
         data._eval_cache = eval_cache
     return eval_cache
 
-def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, routing_mode="loose_pif", target_destination=None, only_model_routes=False, eval_path_match=False, detect_loops=None, loop_mode="off", max_routes_per_snap=None, use_cache=True, mask_dead_ports=True):
+def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, routing_mode="loose_pif", target_destination=None, only_model_routes=False, eval_path_match=False, detect_loops=None, loop_mode="off", max_routes_per_snap=None, use_cache=True, mask_dead_ports=True, timing_warmup=10):
     import torch
     import math
     import time
@@ -275,6 +276,8 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
 
     total_inf_time_s = 0.0
     total_inf_hops = 0
+    inf_times = []
+    timed_inf_hops = 0
     warned_target_not_found = False
 
     mode_scope = " (ONLY routes using model decisions)" if only_model_routes else ""
@@ -481,15 +484,21 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
                             if device.type == 'cuda': torch.cuda.synchronize()
                             t1 = time.perf_counter()
                         else:
-                            inp_vec = torch.tensor(feat_vec, dtype=torch.float32).unsqueeze(0).to(device)
-                            if device.type == 'cuda': torch.cuda.synchronize()
+                            # The ONNX wrapper executes on CPU, so keep its input there;
+                            # otherwise a device-to-host copy lands inside the timed region.
+                            inp_device = torch.device('cpu') if getattr(model, 'onnx_path', None) else device
+                            inp_vec = torch.tensor(feat_vec, dtype=torch.float32).unsqueeze(0).to(inp_device)
+                            if inp_device.type == 'cuda': torch.cuda.synchronize()
                             t0 = time.perf_counter()
                             logits_raw = model(inp_vec)[0]
-                            if device.type == 'cuda': torch.cuda.synchronize()
+                            if inp_device.type == 'cuda': torch.cuda.synchronize()
                             t1 = time.perf_counter()
                         
                         total_inf_time_s += (t1 - t0)
                         total_inf_hops += 1
+                        if total_inf_hops > timing_warmup:
+                            inf_times.append(t1 - t0)
+                            timed_inf_hops += 1
                         logits = logits_raw.clone()
 
                         if mask_dead_ports:
@@ -628,7 +637,17 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
     reactive_avg_stretch = (sum(reactive_path_stretches) / len(reactive_path_stretches)) if reactive_path_stretches else 1.0
 
     avg_inf_us = (total_inf_time_s / max(1, total_inf_hops)) * 1e6
-    avg_inf_ms = avg_inf_us / 1000.0
+
+    # Median is reported as the primary latency figure: the mean is skewed by
+    # cold-start and scheduler outliers.
+    if inf_times:
+        med_inf_us = statistics.median(inf_times) * 1e6
+        mean_timed_us = (sum(inf_times) / len(inf_times)) * 1e6
+        ordered = sorted(inf_times)
+        p95_idx = max(0, min(len(ordered) - 1, math.ceil(0.95 * len(ordered)) - 1))
+        p95_inf_us = ordered[p95_idx] * 1e6
+    else:
+        med_inf_us = mean_timed_us = p95_inf_us = avg_inf_us
 
     pct_model_routes = (routes_with_model / max(1, total_simulated_routes)) * 100.0
     avg_model_hops_when_used = (total_model_hops / max(1, routes_with_model)) if routes_with_model > 0 else 0.0
@@ -638,7 +657,8 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
     print("="*60)
     print(f"Total Per-Hop Decisions Evaluated: {total_samples}")
     print(f"Per-Hop Decision Accuracy:       {correct_hops} / {total_samples} ({acc:.2f}%)")
-    print(f"Average Per-Hop Inference Time:  {avg_inf_us:.2f} μs ({avg_inf_ms:.4f} ms)")
+    print(f"Median Per-Hop Inference Time:   {med_inf_us:.2f} μs ({med_inf_us / 1000.0:.4f} ms) [n={timed_inf_hops}, mean {mean_timed_us:.2f} μs, p95 {p95_inf_us:.2f} μs]")
+    print(f"Average Per-Hop Inference Time:  {mean_timed_us:.2f} μs ({mean_timed_us / 1000.0:.4f} ms)")
     print("-"*60)
     print("End-to-End Traffic Path Evaluation:")
     if only_model_routes:
@@ -704,6 +724,7 @@ if __name__ == "__main__":
     eval_group.add_argument("--only-model-routes", "--eval-model-only", action="store_true", help="Only evaluate routes where the model decision was used at least once (excludes pure table routes).")
     eval_group.add_argument("--eval-path-match", "--eval-path-matches", "--path-match", action="store_true", default=False, help="Evaluate exact path match against Oracle & Reactive Dijkstra baselines (default: False / disabled). Path stretch is always computed.")
     eval_group.add_argument("--normalize-scale", action="store_true", help="Use scale-invariant normalized features to evaluate constellations of different sizes (default: False, uses legacy scale).")
+    eval_group.add_argument("--latency-device", type=str, default="auto", choices=["auto", "cpu"], help="Device used for model inference during the walk: 'auto' (GPU if available) or 'cpu' (host-side, gives comparable per-hop latency; default: auto).")
     args = parser.parse_args()
 
     if args.detect_loops:
@@ -733,6 +754,11 @@ if __name__ == "__main__":
         from onnx_wrapper import ONNXRouterWrapper
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    force_cpu = getattr(args, "latency_device", "auto") == "cpu"
+    if force_cpu:
+        device = torch.device("cpu")
+        torch.set_num_threads(1)
+        print("Latency device: forced CPU (host-side inference timing)")
     print(f"Using device: {device}")
 
     student_checkpoint = args.model
@@ -759,7 +785,7 @@ if __name__ == "__main__":
     val_loader = DataLoader(val_dataset, batch_size=1, shuffle=False, collate_fn=collate_snapshots)
 
     if student_checkpoint.endswith('.onnx'):
-        model = ONNXRouterWrapper(student_checkpoint)
+        model = ONNXRouterWrapper(student_checkpoint, num_threads=1 if force_cpu else None)
         print(f"Loaded ONNX Router Model: '{os.path.abspath(student_checkpoint)}' (in_features={model.in_features}, num_ports={model.num_ports}).")
     else:
         student_state = torch.load(student_checkpoint, map_location=device)

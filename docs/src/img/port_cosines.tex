@@ -1,0 +1,70 @@
+\documentclass[border=8pt,10pt]{standalone}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,calc}
+
+\definecolor{accent}{HTML}{C2410C}
+
+\begin{document}
+\begin{tikzpicture}[
+    >={Triangle[length=1.4mm,width=1.0mm]},
+    ray/.style={gray!60, line width=0.5pt},
+    unit/.style={black!85, line width=0.7pt, ->},
+    destray/.style={accent, dashed, line width=0.6pt, ->},
+    destunit/.style={accent, line width=1pt, ->},
+    sat/.style={circle, draw=gray!60, fill=white, line width=0.5pt, inner sep=0pt, minimum size=4.4pt},
+    lbl/.style={font=\small, inner sep=1.5pt},
+]
+
+\def\R{2.2}    % neighbour distance
+\def\U{0.72}   % unit-vector length
+\def\D{3.5}    % destination distance
+
+% ---- outgoing port rays ------------------------------------------------
+\foreach \a in {-15,-75,135}{%
+    \draw[ray] (0,0) -- (\a:\R);
+    \node[sat] at (\a:\R) {};
+    \draw[unit] (0,0) -- (\a:\U);
+}
+% selected port p0 (largest cosine)
+\draw[ray] (0,0) -- (15:\R);
+\node[sat, draw=accent, line width=0.9pt] at (15:\R) {};
+\draw[unit, accent, line width=1pt] (0,0) -- (15:\U);
+
+% ---- direction toward the destination ----------------------------------
+\draw[destray] (45:\U) -- (45:\D);
+\draw[destunit] (0,0) -- (45:\U);
+\node[fill=accent, draw=accent, inner sep=0pt, minimum size=3.6pt, rotate=45]
+      at (45:\D) {};
+
+% ---- current node ------------------------------------------------------
+\node[circle, fill=black!85, inner sep=0pt, minimum size=3.4pt] at (0,0) {};
+\node[lbl, anchor=north east] at (-0.12,-0.10) {$v$};
+
+% ---- angle between destination direction and p0 ------------------------
+\draw[gray!55, line width=0.4pt] (45:0.95) arc[start angle=45, end angle=15, radius=0.95];
+\node[lbl, text=black!70, inner sep=1pt] at (30:1.14) {$\theta_0$};
+
+% ---- unit-vector label -------------------------------------------------
+\node[lbl, text=accent!85!black, anchor=west] at (45:1.90) {$\hat{u}_t$};
+
+% ---- port labels with cosine values ------------------------------------
+\node[lbl, text=accent!85!black, anchor=west] at (15:2.45) {$p_0\;\; 0.97$};
+\node[lbl, anchor=west] at (-15:2.45) {$p_1\;\; 0.71$};
+\node[lbl, anchor=north] at (-75:2.45) {$p_2\;\; -0.26$};
+\node[lbl, anchor=south east] at (135:2.45) {$p_3\;\; -0.71$};
+
+\node[lbl, anchor=south west] at (45:\D) {destination $t$};
+
+% ---- formula -----------------------------------------------------------
+\node[align=center, inner sep=0pt] at (0.30,-3.90) {%
+    $\displaystyle
+     \cos\theta_p \;=\; \hat{u}_p \cdot \hat{u}_t
+     \;=\; \frac{(\mathbf{p}-v)\cdot(t-v)}
+                {\lVert \mathbf{p}-v\rVert\,\lVert t-v\rVert}$\\[4pt]
+    \small next hop $=\arg\max_p \cos\theta_p$
+    \quad$\cdot$\quad unused ports: $\cos\theta_p=-1$};
+\end{tikzpicture}
+\end{document}

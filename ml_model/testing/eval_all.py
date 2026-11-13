@@ -58,6 +58,7 @@ def main():
     eval_group.add_argument("--only-model-routes", "--eval-model-only", action="store_true", help="Only evaluate routes where the model decision was used at least once (excludes pure table routes).")
     eval_group.add_argument("--eval-path-match", "--eval-path-matches", "--path-match", action="store_true", default=False, help="Evaluate exact path match against Oracle & Reactive Dijkstra baselines (default: False / disabled). Path stretch is always computed.")
     eval_group.add_argument("--normalize-scale", action="store_true", help="Use scale-invariant normalized features to evaluate constellations of different sizes (default: False, uses legacy scale).")
+    eval_group.add_argument("--latency-device", type=str, default="auto", choices=["auto", "cpu"], help="Device used for model inference: 'auto' (GPU if available) or 'cpu' (host-side; comparable PyTorch vs ONNX per-hop latency; default: auto).")
 
     output_group.add_argument("--model-names", "--names", "--labels", type=str, nargs="+", default=None, help="Custom display names for models. Can be positional (1:1 matching model count) or key=value / key:value pairs (e.g. --names 'PyTorch FP32' 'ONNX INT8' or --names 'st_closest=Student' 'tc_closest=Teacher').")
     output_group.add_argument("--rename", type=str, nargs="+", default=None, help="Rename models using key=value or key:value mappings (e.g. --rename 'closest=Baseline' 'norm=LayerNorm').")
@@ -98,8 +99,13 @@ def main():
         from onnx_wrapper import ONNXRouterWrapper
         from verify_routing import verify_dataset_routing
 
-    device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+    force_cpu = args.latency_device == 'cpu'
+    device = torch.device('cpu' if force_cpu or not torch.cuda.is_available() else 'cuda')
     print(f"Loading dataset from '{args.dir}' on device {device}...", flush=True)
+    if force_cpu:
+        print("Latency device: forced CPU (host-side inference timing)", flush=True)
+        torch.set_num_threads(1)
+    latency_threads = 1 if force_cpu else None
     full_dataset = SatelliteDataset(topo_path_or_dir=args.dir, verbose=True, normalize_scale=args.normalize_scale, use_cache=not args.no_cache)
     if args.eval_all:
         val_dataset = full_dataset
@@ -238,6 +244,7 @@ def main():
         ('Model Checkpoint', model_col_w),
         ('Per-Hop Acc', 28),
         ('Inf Time', 10),
+        ('Size', 11),
         ('Model Invocs', 22),
         ('Reachable Deliv', 22),
         ('Oracle Str', 10),
@@ -265,9 +272,10 @@ def main():
         if not os.path.exists(ckpt_path):
             print(f"{os.path.basename(ckpt_path):<40} | FILE NOT FOUND: '{ckpt_path}'", flush=True)
             continue
+        size_kb = os.path.getsize(ckpt_path) / 1024.0
         
         if ckpt_path.endswith('.onnx'):
-            model = ONNXRouterWrapper(ckpt_path)
+            model = ONNXRouterWrapper(ckpt_path, num_threads=latency_threads)
         else:
             state_dict = torch.load(ckpt_path, map_location=device)
             has_in_proj = 'in_proj.weight' in state_dict
@@ -329,7 +337,10 @@ def main():
             return val.replace("optimal shortest path", "").strip()
 
         acc = extract_metric(out, 'Per-Hop Decision Accuracy:')
-        inf_time = extract_metric(out, 'Average Per-Hop Inference Time:').split('(')[0].strip()
+        inf_time = extract_metric(out, 'Median Per-Hop Inference Time:')
+        if inf_time == "N/A":
+            inf_time = extract_metric(out, 'Average Per-Hop Inference Time:')
+        inf_time = inf_time.split('(')[0].strip()
         model_routes = extract_metric(out, 'Routes Using Model Decisions:')
         if report_model_routes is None:
             report_model_routes = model_routes
@@ -372,6 +383,7 @@ def main():
             (model_name, model_col_w),
             (acc, 28),
             (inf_time, 10),
+            (f"{size_kb:.1f} KB", 11),
             (model_invocs, 22),
             (reach_deliv, 22),
             (oracle_stretch, 10),
@@ -409,6 +421,7 @@ def main():
             f"- **Generated**: {datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
             f"- **Dataset(s)**: `{', '.join(args.dir) if isinstance(args.dir, list) else args.dir}`",
             f"- **Seed**: {seed_str}",
+            f"- **Latency Device**: `{args.latency_device}`",
             f"- **Split**: {'All snapshots (no split)' if args.eval_all else '80/20 validation'}",
             f"- **Target Destination**: {target_info}",
             f"- **Routing Mode**: `{args.routing_mode}`",

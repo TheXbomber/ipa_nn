@@ -350,6 +350,19 @@ python ml_model/testing/test_onnx_inference.py \
   -d data_960s
 ```
 
+Latency and size benchmark (PyTorch FP32 vs ONNX FP32 vs ONNX INT8):
+
+```bash
+python ml_model/testing/benchmark_inference.py \
+  -i checkpoints/960s_200fl_5400_300_hybrid_closest/st_960s_200fl_256h_42ft_closest.pt \
+  -d data_960s_200f_5400_300_hybrid_closest
+```
+
+It times batch-1 forward calls round-robin across the three artifacts, reports mean/median/std/p95/p99
+and throughput, compares their file sizes, and writes a Markdown report plus a PNG/PDF plot to
+`test_results/inference_bench/`. ONNX paths default to the checkpoint's sibling `.onnx` and
+`_quant.onnx` files.
+
 ---
 
 ## 3. Evaluation and plotting
@@ -371,6 +384,12 @@ end-to-end routes simulated per snapshot.
 The default is `off`. `off` and `observe` keep routing stateless; `observe` additionally reports loop
 events, and is the mode to use when evaluating a deployment that carries no visited-node state.
 `--detect-loops` is a deprecated alias for `--loop-mode terminate`.
+
+`--latency-device` selects the device used for model inference during the walk. `auto` (default) keeps
+PyTorch on GPU when available; `cpu` forces single-threaded host inference so the reported per-hop
+latency is comparable between PyTorch and ONNX. The `Inf Time` column is the median over hops after 10
+warm-up calls; the full mean and p95 are printed by `verify_routing.py`. ONNX models always receive CPU
+input tensors, even in `auto` mode.
 
 ### `verify_routing.py` — single model, full report
 
