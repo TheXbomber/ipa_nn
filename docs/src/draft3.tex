@@ -408,7 +408,7 @@ The training dataset is created by concatenating the routing decisions from mult
 \section{Orbital Simulator}
 The routing is carried out by applying the Dijkstra algorithm to the final graph, comprehensive of failures. The algorithm has a nominal view of the entire topology, meaning it knows the position of all the satellites and ground stations, alongside their connecting links, at each timestep but it is not aware of failures in advance.
 
-When encountering a failure, the algorithm recomputes the shortest path on the residual graph obtained by removing the broken link. We can thus say that this is a local Dijkstra algorithm, since it needs to encounter a failure in order to discover it.
+When encountering a failure, the algorithm recomputes the shortest path on the residual graph obtained by removing the broken link. We can thus say that this is a local Dijkstra algorithm, since it needs to encounter a failure in order to discover it. In the remainder of this work, the shortest path computed on the complete snapshot with all failed links already removed is called the \emph{Global Oracle}, while this failure-by-failure repair is called the \emph{Local Oracle}.
 
 The dataset can be visualized in an HTML file via the \texttt{demo.py} script. By inputing a source and a destination, we can also visualize the shortest path connecting the two positions obtained by running the Dijkstra algorithm on the dataset.
 
@@ -416,13 +416,23 @@ The dataset can be visualized in an HTML file via the \texttt{demo.py} script. B
 
 \section{Teacher Model: Graph Convolutional Network (GCN)}
 
-The teacher model is based on a Graph Convolutional Network (GCN) \cite{kipf2017semi}, an architecture that is capable of processing graph-structured data and learning routing policies that account for the global connectivity of the network.
+The teacher model is based on a Graph Convolutional Network (GCN) \cite{kipf2017semi}, an architecture that is capable of processing graph-structured data and learning routing policies from the connectivity of the network.
 
-The model is trained on full graph snapshots and understands the entire constellation's topology and multi-hop structure. 
+The model is trained on full graph snapshots and observes the entire constellation's topology and multi-hop structure in a single forward pass. Its supervision comes from Dijkstra's algorithm run globally on the same snapshot, so the teacher is referred to as the \emph{Global Oracle}: it sees the whole graph and is taught the globally optimal next hop, not a locally repaired one.
 
-The network takes as input the full constellation topology graph obtained from the orbital simulator and calculates the optimal next hop for each packet.
+The network takes as input the full constellation topology graph obtained from the orbital simulator and calculates the optimal next hop for each packet query. Concretely, the input is:
+\begin{itemize}
+    \item a node feature matrix $\mathbf{X} \in \mathbb{R}^{N \times 6}$, with one row per satellite or ground station containing its normalized ECEF coordinates $(x, y, z)$, the node type, the orbital plane index and the satellite index;
+    \item the directed edge list $\mathcal{E}$ describing the current inter-satellite and ground-station links (node adjacency and link distances);
+    \item the query pair $(\texttt{src}, \texttt{dst})$ identifying the current node and the packet's destination.
+\end{itemize}
+With $|V| \approx 985$ nodes the full snapshot has a graph diameter of about 14 hops.
 
-The teacher model is defined in \texttt{ml\_model/src/model.py}. It is \todo{insert size comparison table}much larger than the student model and operates on the full graph. It takes 6 input features, the \todo{ECEF?}coordinates of the source and destination nodes, and comprises of 9 layers mapped over 3 stages, as shown in figure \ref{fig:teacher_diagram}.
+The teacher model is defined in \texttt{ml\_model/src/model.py}. It is \todo{insert size comparison table}much larger than the student model and operates on the full graph. It comprises 9 layers mapped over 3 stages, as shown in figure \ref{fig:teacher_diagram}. After projecting the 6 node features to 256 dimensions, six GCN layers propagate information along the edges. Each layer therefore extends the receptive field by one hop, so a single forward pass aggregates information from at most a 6-hop neighbourhood; this is not an unbounded global receptive field, and nodes farther than 6 hops contribute only indirectly through the stacked layers. \todo{Review this next part}The final decision is produced from a 517-dimensional pair representation,
+$$
+\bigl[\mathbf{h}_{\text{src}},\ \mathbf{h}_{\text{dst}},\ \Delta\mathbf{p},\ \lVert\Delta\mathbf{p}\rVert,\ \Delta\text{plane}\bigr],
+$$
+which concatenates the source and destination embeddings (256 each), the relative displacement (3), the relative distance (1) and the relative orbital-plane distance (1), and is mapped to the 8 port logits by two linear layers.
 % \begin{itemize}
 %     \item Stage 1: Input Projection - Maps the input features into the first layer through a linear combination.
 %     \item Stage 2: Neighbor Inspection - Uses 6 GCN layers to inspect the neighboring nodes, up to 6 hops away.
@@ -518,7 +528,7 @@ The teacher therefore treats next-hop selection as an 8-class classification pro
 \section{Student Model: Lightweight Multilayer Perceptron (MLP)}
 In LEO satellite networks, packet routing cannot rely on heavy, high-latency deep learning models. Routing decisions must be executed in microseconds to avoid buffer bloadt and queueing latency in space as satellite run processors with strictly limited cache. As such, the model must never require global link-state flood packets and must decide using only what the current satellite can sense locally.
 
-The student model is a lightweight Multi-Layer Perceptron (MLP) that is distilled from the teacher model. It only takes local telemetry available at the current satllite and outputs routing decisions in micorseconds without \todo{elaborate}flooding the graph state over the constellation. It is defined in \texttt{ml\_model/src/student\_model.py}.
+The student model is a lightweight Multi-Layer Perceptron (MLP) that is distilled from the teacher model. It only takes local telemetry available at the current satellite and outputs routing decisions in microseconds without \todo{elaborate}flooding the graph state over the constellation. It is defined in \texttt{ml\_model/src/student\_model.py}.
 
 \todo[inline]{Description and reasoning behind the 3 layers}
 \todo[inline]{Insert table of layers in \texttt{model\_structure.md}}
@@ -598,7 +608,9 @@ For activation we use the \todo{add reference}ReLU function. This choice is made
 
 A very mild droput rate ($p = 0.05$) was introduced during training. High dropout ($p\ge0.2$) degraded routing precision on deterministic grid paths, while zero dropout caused the student to overfit to specific satellite IDs in the training set rather than learning generalized geometric navigation.
 
-At every satellite hop, the student model constructs and evaluates a 42-element (variable) input feature vector carrying the information described in \todo{update table}table \ref{tab:features}.
+At every satellite hop, the student model constructs and evaluates a 42-element input feature vector carrying the information described in table \ref{tab:features}. The 42 values are concatenated in a fixed order, the vector therefore has a constant width regardless of constellation size or node identity.
+
+At inference the student receives only this vector. It has no graph, no adjacency matrix and no message passing: the model is a plain MLP that maps $\mathbb{R}^{42} \to \mathbb{R}^{8}$ in a single forward pass. The feature tiers in table \ref{tab:feature_tiers} shorten the vector to 33, 25 or 21 elements by dropping the optional spatial groups.
 
 {\renewcommand{\arraystretch}{1.3}
 \begin{xltabular}{\textwidth}{|X|c|X|}
@@ -692,7 +704,9 @@ Range is $[-1, 1]$:
     \item near $0\to$ perpendicular;
     \item near $-1\to$ away from the destination.
 \end{itemize}
-Unused ports are set to $-1.0$. This is the main "which neighbour is geometrically promising?" feature.
+Unused ports are set to $-1.0$. This is the main feature deciding which neighbor is geometrically promising.
+
+\cfig{port_cosines.pdf}{1.2}{Directional port cosines. For each outgoing port $p$, the feature is the cosine between the unit vector along the port direction $\hat{u}_p$ and the unit vector from the current node toward the destination $\hat{u}_t$. The port with the largest cosine, here $p_0$, is the most promising geometrically. Unused ports are set to $-1$.}
 
 \subsection{Port Distance Progress}
 For each port:
@@ -808,7 +822,9 @@ Table \ref{tab:metrics}\todo{Update table metrics and values} summarizes the met
         \hline
         Reachable Delivery Rate     & Percentage of end-to-end packets reaching destination, evaluated only on physically reachable destinations     & $\sim$100\%   \\
         \hline
-        Average Inference Time & Average time taken by the model at each hop to predict the output port         & $<$ 1 ms            \\
+        Isolated Inference Latency (median / p95) & Median and 95th percentile of a single batch-1 forward pass on a pre-built feature vector, measured on CPU with one thread after warm-up. It is the model's compute cost, isolated from the evaluator.         & $<$ 1 ms            \\
+        \hline
+        Call Time (in-situ, diagnostic) & Wall-clock time of the model call as observed inside the packet-walk evaluator. It includes runtime, wrapper and cache effects around the call and depends on evaluator state, so it is not a property of the model.         & -            \\
         \hline
         Model Invocations & Number of times the model was used to predict an output port.         & -            \\
         \hline
@@ -832,7 +848,26 @@ Table \ref{tab:metrics}\todo{Update table metrics and values} summarizes the met
     \label{tab:metrics}
 \end{xltabular}}
 
-It is possible to evaluated multiple model checkpoints at once by using the\\\texttt{eval\_all.py} script. This script produces a table comparing the selected metrics, which can be exported to a markdown file.
+It is possible to evaluate multiple model checkpoints at once by using the\\\texttt{eval\_all.py} script. This script produces a table comparing the selected metrics, which can be exported to a markdown file.
+
+\subsection{Isolated Inference Latency}
+\label{sec:latency_protocol}
+
+The per-hop wall-clock time measured inside the packet-walk evaluator is not a portable property of the model. Around every call the evaluator builds the feature vector, converts tensors, applies port masking and advances the route. Those operations evict the model weights from cache and add runtime overhead, so the same checkpoint can appear several times slower in situ than in isolation.
+
+The isolated inference latency removes this environment. The model is given a pre-built input vector and only the forward pass is timed:
+\begin{itemize}
+    \item batch size 1, i.e.\ one packet decision per call;
+    \item CPU execution with a single thread, for both PyTorch and ONNX Runtime;
+    \item real student feature vectors sampled from the dataset and cycled during the run;
+    \item warm-up calls discarded, followed by 2000 timed calls;
+    \item median and 95th percentile reported: the median is the typical cost, while the p95 is the tail relevant to a per-hop deadline.
+\end{itemize}
+Feature construction, port masking, loop handling, Dijkstra and model loading stay outside the timer. For ONNX the raw \texttt{session.run()} call is timed, without the torch-to-numpy wrapper.
+
+The protocol is implemented in \texttt{eval\_all.py} (\texttt{---latency-benchmark}) and in the standalone \texttt{benchmark\_inference.py}. When several backends are compared, each runs a contiguous block of calls after a short reheat, and the blocks alternate between backends. Timing the backends call-by-call in a round-robin instead lets one model's weights be evicted by the next model's footprint; on this machine that inflated the ONNX latency by roughly a factor of two. The contiguous-block protocol keeps each backend's weights resident while still spreading slow clock drift across backends.
+
+The in-situ call time remains available through \texttt{---report-call-time}, but it is reported separately and treated as a diagnostic. Graph models (the GCN teacher) report no isolated latency: a full-snapshot forward computes embeddings for all nodes at once and is not comparable to a single MLP hop decision. Their backbone cost is amortised over every query made on that snapshot, so it belongs in a graph-specific measurement rather than in the per-hop column.
 
 \section{3D Interactive Routing Simulator}
 
@@ -925,24 +960,51 @@ The \texttt{off} and \texttt{observe} modes are therefore strictly stateless, wh
 
 \todo[inline]{Key Metrics: Per-hop accuracy, delivery rate, exact path match, path stretch, loop rate, and per-hop inference speed.}
 
+\section{Inference Latency}
+\label{sec:latency_results}
+
+Table \ref{tab:latency} reports the isolated latency of the three student artifacts measured on the same machine, together with the in-situ call time from a packet-walk evaluation with one snapshot and 100 routes on CPU. The student is the 42-feature, 256-hidden-unit MLP, with 45,020 parameters; the teacher used as the accuracy reference has 534,280 parameters.
+
+{\renewcommand{\arraystretch}{1.3}
+\setlength{\tabcolsep}{4pt}
+\begin{xltabular}{\textwidth}{|X|l|r|r|r|r|}
+    \hline
+    \textbf{Artifact} & \textbf{Precision} & \textbf{Median ($\mu$s)} & \textbf{p95 ($\mu$s)} & \textbf{In-situ ($\mu$s)} & \textbf{Size (KB)} \\
+    \hhline{|=|=|=|=|=|=|}
+    \endhead
+    PyTorch \texttt{.pt}       & FP32 & 26.41 & 32.65 & 76.64 & 179.7 \\ \hline
+    ONNX \texttt{.onnx}        & FP32 & 7.94  & 9.85  & 39.38 & 176.8 \\ \hline
+    ONNX \texttt{\_quant.onnx} & INT8 & 8.23  & 10.35 & 43.06 & 49.2  \\ \hline
+    \caption{Isolated and in-situ latency of the student router. Isolated values (Median, p95) are batch-1 forward passes on CPU with one thread, after warm-up; the in-situ values come from the packet-walk evaluator and are diagnostic only.}
+    \label{tab:latency}
+\end{xltabular}}
+
+Exporting the trained network to ONNX reduces the median latency from 26.41 $\mu$s to 7.94 $\mu$s, a factor of about 3.3 in this run. The dedicated 3000-call benchmark, which measures each backend in contiguous blocks, gives 28.6 $\mu$s and 8.1 $\mu$s, i.e.\ a factor of about 3.5. Quantization to INT8 does not lower the batch-1 latency further (8.23 $\mu$s against 7.94 $\mu$s): at this size the forward pass is dominated by runtime and memory overhead rather than by arithmetic throughput. Its benefit is the artifact size, 49.2 KB against 176.8 KB for FP32 ONNX (27.8\%), while per-hop accuracy moves from 83.52\% to 83.28\%, a degradation of 0.24 percentage points.
+
+The in-situ values are 2.9, 5.0 and 5.2 times the isolated medians for PyTorch, ONNX FP32 and ONNX INT8. The gap is not additional arithmetic inside the timer: both measurements time the same model call. It comes from cold caches (the evaluator rebuilds the feature vector between hops, evicting the weights), from tensor conversions in the ONNX wrapper, and from scheduler and allocator noise. On the GPU path the effect is much larger: with PyTorch on the GPU, the in-situ call time is 392.23 $\mu$s against 27.70 $\mu$s isolated, a factor of 14.2. For a network this small, that call is dominated by kernel launch and synchronisation rather than by compute. The in-situ number is therefore reported only as a diagnostic of a particular evaluation run.
+
+Graph teachers are not entered in table \ref{tab:latency}. A full-snapshot GCN forward produces embeddings for all nodes at once and is not comparable to a single MLP hop decision; its cost is amortised over every query made on that snapshot and would need a separate graph-specific protocol.
+
+Finally, these are desktop x86 measurements, not flight-processor measurements. The arithmetic cost of one hop can be projected from the roughly 44,600 multiply-accumulate operations of the student: at one MAC per cycle this corresponds to about 44.6k cycles, or 223 $\mu$s at 200 MHz, 111 $\mu$s at 400 MHz and 45 $\mu$s at 1 GHz. The projection is an upper bound, since it assumes one MAC per cycle and ignores memory stalls, vectorisation and quantized kernels. A deployment figure must be measured on the target core, but even this conservative estimate remains within the 1 ms per-hop budget.
+
 \section{Impact of Feature Tiering (MTU Overhead Tradeoff)}
 
 \todo[inline]{Performance comparison across 42-feature, 33-feature, 25-feature, and 21-feature Student models.}
 To reduce the size of the model, we can make several choices:
 \begin{itemize}
     \item changing the number of input features;
-    \item chagning the hidden dimension of either model;
+    \item changing the hidden dimension of either model;
     \item quantization for weights and activations.
 \end{itemize}
 
 \todo[inline]{MTU header payload savings vs. accuracy tradeoff.}
 In \cite{polverini2026intelligentPacketsEmbeddingMachineLearningModelsIntoNetworkPackets}, evaluation is carried over a GÉANT network with 22 nodes and routers are identified using one-hot categorical IDs, totaling 39 features for 22 nodes. If we were to do the same with our \todo{Update to reflect constellation size}64-satellite constellation, we would increse the number of features to 138, thus also increasing packet header size to the point where it violates the MTU.
 
-The solution is to replace static one-hot IDs with normalized Cartesian coordinates and orbital indices, totaling 22 features, keeping the header size small.
+The solution is to replace static one-hot IDs with normalized Cartesian coordinates and orbital indices, starting from 21 features in the Compact tier (table \ref{tab:feature_tiers}), keeping the header size small.
 
-Another key advantage is that the model learns 3D geometric spatial relationships instead of memorizing specific node numbers. This makes the model fully node-invariant: it works identically across any number of satellites, keeping the input dimension fixed at 22 features.
+Another key advantage is that the model learns 3D geometric spatial relationships instead of memorizing specific node numbers. This makes the model fully node-invariant: it works identically across any number of satellites, keeping the input dimension independent of the constellation size.
 
-ONNX Runtime (ORT) is a lightweight execution engine optimized for low latency and minimal memory overhead. Exporting to ONNX allows running dynamic weight quantization, shrinking 32-bit floating point weights down to 6-bit integers \cite{jacob2018quantization,gholami2021survey}.
+ONNX Runtime (ORT) is a lightweight execution engine optimized for low latency and minimal memory overhead. Exporting to ONNX allows running dynamic weight quantization, shrinking 32-bit floating point weights down to 8-bit integers \cite{jacob2018quantization,gholami2021survey}. The quantized artifact is 49.2 KB, against 176.8 KB for the FP32 ONNX export (27.8\%), with a per-hop accuracy change of 0.24 percentage points.
 
 Insert \texttt{model\_parametes\_sizes.md} here.
 
@@ -975,7 +1037,7 @@ Insert \texttt{model\_parametes\_sizes.md} here.
 
 \todo[inline]{Successfully demonstrated GCN-to-MLP Knowledge Distillation for LEO satellite routing.}
 
-\todo[inline]{Reduced per-hop inference latency by $\sim$3.7x with negligible accuracy degradation (<0.25\%).}\todo{Check data}
+\todo[inline]{Reduced per-hop inference latency by $\sim$3.5x with negligible accuracy degradation (<0.25\%).}\todo{Check data}
 
 \todo[inline]{Created an end-to-end interactive simulation and automated evaluation suite.}
 

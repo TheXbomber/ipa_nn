@@ -86,27 +86,35 @@ def synthetic_inputs(in_features: int, count: int = 256):
     return rng.uniform(-1.0, 1.0, size=(count, in_features)).astype(np.float32), None, "synthetic (uniform [-1, 1])"
 
 
-def bench_backends(entries, iterations: int, warmup: int):
-    """Interleaved, round-robin timing of every backend on identical inputs.
+def bench_backends(entries, iterations: int, warmup: int, blocks: int = 5):
+    """Time each backend in short contiguous blocks, reheating between switches.
 
-    Each backend carries its own pre-built single-row payloads, so neither is
-    charged for per-call host-side conversion of the input array.
+    Timing every call round-robin across backends keeps their weights fighting
+    for cache: one backend's footprint evicts another's and inflates measured
+    latency (about 2x for ONNX in practice). Here each backend runs a
+    contiguous block after a short reheat, so its weights stay resident, while
+    alternating blocks spreads slow clock drift across backends.
     """
     names = list(entries.keys())
-
-    for _ in range(warmup):
-        for name in names:
-            entries[name]["fn"](entries[name]["payloads"][0])
+    blocks = max(1, min(blocks, max(1, iterations)))
+    per_block = iterations // blocks
+    remainder = iterations % blocks
+    warm_per_block = max(1, warmup // blocks) if warmup > 0 else 0
 
     timings = {name: [] for name in names}
-    for i in range(iterations):
-        k = i % len(names)
-        for name in names[k:] + names[:k]:
-            payload = entries[name]["payloads"][i % len(entries[name]["payloads"])]
-            t0 = time.perf_counter()
-            entries[name]["fn"](payload)
-            t1 = time.perf_counter()
-            timings[name].append((t1 - t0) * 1e6)
+    for b in range(blocks):
+        count = per_block + (1 if b < remainder else 0)
+        for name in names:
+            fn = entries[name]["fn"]
+            payloads = entries[name]["payloads"]
+            for _ in range(warm_per_block):
+                fn(payloads[0])
+            for i in range(count):
+                payload = payloads[i % len(payloads)]
+                t0 = time.perf_counter()
+                fn(payload)
+                t1 = time.perf_counter()
+                timings[name].append((t1 - t0) * 1e6)
     return timings
 
 
@@ -410,7 +418,7 @@ def main():
     lines.append("## Notes")
     lines.append("")
     lines.append("- Timings cover the forward pass only: feature extraction and host-side tensor marshalling are excluded.")
-    lines.append("- Calls are interleaved round-robin across backends on identical inputs, so CPU frequency drift does not favour one backend.")
+    lines.append("- Each backend runs contiguous blocks after a reheat, so its weights stay in cache; blocks alternate across backends to spread clock drift.")
     lines.append("- ONNX INT8 uses dynamic post-training quantization (`QuantType.QInt8`); activations are quantized at run time.")
     lines.append("- `.pt` size includes PyTorch pickle metadata; `.onnx` size includes the serialized graph, not only the weights.")
     lines.append("")

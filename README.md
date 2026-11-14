@@ -358,7 +358,7 @@ python ml_model/testing/benchmark_inference.py \
   -d data_960s_200f_5400_300_hybrid_closest
 ```
 
-It times batch-1 forward calls round-robin across the three artifacts, reports mean/median/std/p95/p99
+It times batch-1 forward calls in alternating contiguous blocks per artifact, reports mean/median/std/p95/p99
 and throughput, compares their file sizes, and writes a Markdown report plus a PNG/PDF plot to
 `test_results/inference_bench/`. ONNX paths default to the checkpoint's sibling `.onnx` and
 `_quant.onnx` files.
@@ -386,10 +386,12 @@ events, and is the mode to use when evaluating a deployment that carries no visi
 `--detect-loops` is a deprecated alias for `--loop-mode terminate`.
 
 `--latency-device` selects the device used for model inference during the walk. `auto` (default) keeps
-PyTorch on GPU when available; `cpu` forces single-threaded host inference so the reported per-hop
-latency is comparable between PyTorch and ONNX. The `Call Time` column is the median over hops after 10
-warm-up calls; the full mean and p95 are printed by `verify_routing.py`. ONNX models always receive CPU
-input tensors, even in `auto` mode.
+PyTorch on GPU when available; `cpu` forces single-threaded host inference. Per-hop call time is
+diagnostic in-situ timing (it includes evaluator and runtime overhead), not the model's standalone
+latency, so it is omitted from the results table unless `--report-call-time` is passed. When enabled,
+the `Call Time` column is the median over hops after 10 warm-up calls; `verify_routing.py` prints the
+median, mean and p95. ONNX models always receive CPU input tensors, even in `auto` mode. For the
+inference latency to quote, use `benchmark_inference.py`.
 
 ### `verify_routing.py` — single model, full report
 
@@ -416,6 +418,12 @@ python ml_model/testing/eval_all.py \
 Supports directory globs, keyword filtering (`--filter`, `--filter-any`), display names/renames, and
 markdown report export with the exact command transcript.
 
+By default the table reports routing metrics, artifact size and invocation counts. `--latency-benchmark`
+adds isolated forward-pass latency measured on real feature vectors (batch 1, CPU, one thread,
+warm-up excluded): `Latency` (median) and `Latency p95`. Graph models are reported as `N/A`. Tune the
+protocol with `--latency-iterations`, `--latency-warmup` and `--latency-inputs`. `--report-call-time`
+adds the in-situ call time instead (diagnostic only).
+
 ### `plot_results.py` — comparison charts
 
 ```bash
@@ -424,9 +432,10 @@ python ml_model/testing/plot_results.py \
   -m acc oracle_str deliv --format both
 ```
 
-Metrics: `acc`, `inf_time`, `oracle_str` (Global Oracle stretch), `react_str` (Local Oracle stretch),
-`deliv`, `oracle_match` (Global Oracle exact match), `react_match` (Local Oracle exact match),
-`loop_rate`, `hops_per_route`, `total_invocs`, `phys_drop`, `ttl_exceed`. Run `--help` for the full table.
+Metrics: `acc`, `inf_time` (in-situ call time, diagnostic), `latency` (isolated median), `latency_p95`
+(isolated p95), `oracle_str` (Global Oracle stretch), `react_str` (Local Oracle stretch), `deliv`,
+`oracle_match` (Global Oracle exact match), `react_match` (Local Oracle exact match), `loop_rate`,
+`hops_per_route`, `total_invocs`, `phys_drop`, `ttl_exceed`. Run `--help` for the full table.
 
 ### Comparing modes fairly
 

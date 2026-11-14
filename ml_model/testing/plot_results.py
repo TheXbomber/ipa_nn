@@ -36,11 +36,25 @@ METRIC_DEFINITIONS = {
         "format": "{:.2f}%"
     },
     "inf_time": {
-        "aliases": ["inf_time", "inftime", "latency", "speed", "inf-time", "call_time", "call-time"],
-        "name": "Per-Hop Call Time",
+        "aliases": ["inf_time", "inftime", "speed", "inf-time", "call_time", "call-time"],
+        "name": "Per-Hop Call Time (in-situ)",
         "unit": "μs",
         "higher_is_better": False,
         "format": "{:.1f} μs"
+    },
+    "latency": {
+        "aliases": ["latency", "isolated_latency", "isolated-latency", "forward_latency", "forward-latency", "fwd_latency"],
+        "name": "Isolated Inference Latency (median)",
+        "unit": "μs",
+        "higher_is_better": False,
+        "format": "{:.2f} μs"
+    },
+    "latency_p95": {
+        "aliases": ["latency_p95", "latency-p95", "p95_latency", "p95-latency", "p95"],
+        "name": "Isolated Inference Latency (p95)",
+        "unit": "μs",
+        "higher_is_better": False,
+        "format": "{:.2f} μs"
     },
     "oracle_str": {
         "aliases": ["oracle_str", "oracle", "oracle_stretch", "oracle-str", "global_oracle", "global-oracle"],
@@ -178,11 +192,23 @@ def parse_markdown_table(filepath: str) -> List[Dict[str, Any]]:
                 if pct_match:
                     parsed_metrics["acc"] = float(pct_match.group(1))
 
-            elif "inf time" in h_norm or "latency" in h_norm or "call time" in h_norm:
+            elif "latency" in h_norm and "p95" in h_norm:
+                # Format: "20.78 μs"
+                val_match = re.search(r"(\d+\.?\d*)", val_clean)
+                if val_match:
+                    parsed_metrics["latency_p95"] = float(val_match.group(1))
+
+            elif "inf time" in h_norm or "call time" in h_norm or "inference latency" in h_norm:
                 # Format: "297.23 μs"
                 val_match = re.search(r"(\d+\.?\d*)", val_clean)
                 if val_match:
                     parsed_metrics["inf_time"] = float(val_match.group(1))
+
+            elif "latency" in h_norm:
+                # Format: "16.24 μs"
+                val_match = re.search(r"(\d+\.?\d*)", val_clean)
+                if val_match:
+                    parsed_metrics["latency"] = float(val_match.group(1))
 
             elif "invoc" in h_norm:
                 # Format: "17726 (11.82 hp/rt)" or "17726 (11.82 h/route)"
@@ -425,7 +451,9 @@ def main():
 
 available metrics:
   acc             : Per-Hop Accuracy (%)
-  inf_time        : Per-Hop Call Time (μs)
+  inf_time        : Per-Hop Call Time, in-situ diagnostic (μs)
+  latency         : Isolated Inference Latency, median (μs)
+  latency_p95     : Isolated Inference Latency, p95 (μs)
   oracle_str      : Path Distance Stretch vs Global Oracle (x)
   react_str       : Path Distance Stretch vs Local Oracle (x)
   deliv           : Reachable Destination Delivery Rate (%)
@@ -470,7 +498,7 @@ available metrics:
 
     metrics_group.add_argument(
         "--metrics", "-m", type=str, nargs="+", default=None,
-        help="Space-separated list of metrics to plot (e.g., -m acc oracle_str inf_time). Defaults to ['acc', 'oracle_str', 'inf_time', 'deliv']."
+        help="Space-separated list of metrics to plot (e.g., -m acc oracle_str latency). Defaults to ['acc', 'latency', 'oracle_str', 'deliv']."
     )
     metrics_group.add_argument("--all-metrics", "-a", action="store_true", help="Plot all available metrics in a grid (default: False).")
 
@@ -571,7 +599,7 @@ available metrics:
                 print(f"Error: No valid metrics selected for '{base_out}'.", file=sys.stderr)
                 return
         else:
-            chosen_metrics = ["acc", "oracle_str", "inf_time", "deliv"]
+            chosen_metrics = ["acc", "latency", "oracle_str", "deliv"]
 
         # Filter out metrics that are not present in the data
         valid_metrics = [m for m in chosen_metrics if any(m in r for r in plot_rows)]

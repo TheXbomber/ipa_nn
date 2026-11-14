@@ -59,6 +59,11 @@ def main():
     eval_group.add_argument("--eval-path-match", "--eval-path-matches", "--path-match", action="store_true", default=False, help="Evaluate exact path match against the Global Oracle and Local Oracle baselines (default: False / disabled). Path stretch is always computed.")
     eval_group.add_argument("--normalize-scale", action="store_true", help="Use scale-invariant normalized features to evaluate constellations of different sizes (default: False, uses legacy scale).")
     eval_group.add_argument("--latency-device", type=str, default="auto", choices=["auto", "cpu"], help="Device used for model inference: 'auto' (GPU if available) or 'cpu' (host-side; comparable PyTorch vs ONNX per-hop latency; default: auto).")
+    eval_group.add_argument("--report-call-time", action="store_true", default=False, help="Include the in-situ per-hop model call time in the results table. Diagnostic only: it includes evaluator and runtime overhead, so it is not the model's standalone inference latency (default: False).")
+    eval_group.add_argument("--latency-benchmark", action="store_true", default=False, help="Measure isolated forward-pass latency (batch 1, CPU, one thread, warm-up excluded) for student MLP / ONNX routers and add Latency and Latency p95 columns. Graph models are reported as N/A (default: False).")
+    eval_group.add_argument("--latency-iterations", type=int, default=2000, help="Timed forward passes per model for --latency-benchmark (default: 2000).")
+    eval_group.add_argument("--latency-warmup", type=int, default=200, help="Warm-up forward passes per model for --latency-benchmark (default: 200).")
+    eval_group.add_argument("--latency-inputs", type=int, default=256, help="Number of real feature vectors used for --latency-benchmark (default: 256).")
 
     output_group.add_argument("--model-names", "--names", "--labels", type=str, nargs="+", default=None, help="Custom display names for models. Can be positional (1:1 matching model count) or key=value / key:value pairs (e.g. --names 'PyTorch FP32' 'ONNX INT8' or --names 'st_closest=Student' 'tc_closest=Teacher').")
     output_group.add_argument("--rename", type=str, nargs="+", default=None, help="Rename models using key=value or key:value mappings (e.g. --rename 'closest=Baseline' 'norm=LayerNorm').")
@@ -72,6 +77,11 @@ def main():
     import io
     import glob
     import re
+    import copy
+    import math
+    import statistics
+    import time
+    import numpy as np
     from torch.utils.data import DataLoader
 
     def natural_sort_key(s: str):
@@ -105,7 +115,7 @@ def main():
     if force_cpu:
         print("Latency device: forced CPU (host-side inference timing)", flush=True)
         torch.set_num_threads(1)
-    latency_threads = 1 if force_cpu else None
+    latency_threads = 1 if (force_cpu or args.latency_benchmark) else None
     full_dataset = SatelliteDataset(topo_path_or_dir=args.dir, verbose=True, normalize_scale=args.normalize_scale, use_cache=not args.no_cache)
     if args.eval_all:
         val_dataset = full_dataset
@@ -120,6 +130,70 @@ def main():
     if args.num_snaps is not None and args.num_snaps < len(val_dataset):
         val_dataset = torch.utils.data.Subset(val_dataset, range(args.num_snaps))
     loader = DataLoader(val_dataset, batch_size=1, shuffle=False, collate_fn=collate_snapshots)
+
+    def collect_latency_inputs(dataset, max_inputs: int):
+        """Collect real per-hop student feature vectors for isolated timing."""
+        chunks = []
+        total = 0
+        for i in range(len(dataset)):
+            data = dataset[i]
+            sx = getattr(data, "student_x", None)
+            if sx is None or sx.numel() == 0:
+                continue
+            chunks.append(sx.detach().cpu().numpy().astype(np.float32))
+            total += chunks[-1].shape[0]
+            if total >= max_inputs:
+                break
+        if not chunks:
+            return None
+        return np.concatenate(chunks, axis=0)[:max_inputs]
+
+    def benchmark_isolated_latency(model, inputs_np, iterations: int, warmup: int):
+        """Median and p95 of isolated batch-1 forward passes (CPU, one thread)."""
+        if inputs_np is None or not hasattr(model, "fc1"):
+            return None
+        in_features = int(getattr(model, "in_features", inputs_np.shape[1]))
+        x_np = inputs_np[:, :in_features]
+        n = x_np.shape[0]
+        if n == 0:
+            return None
+
+        prev_threads = torch.get_num_threads()
+        torch.set_num_threads(1)
+        try:
+            if getattr(model, "onnx_path", None):
+                session = model.session
+                input_name = model.input_name
+                output_name = model.output_name
+
+                def call(idx):
+                    session.run([output_name], {input_name: x_np[idx:idx + 1]})
+            else:
+                cpu_model = copy.deepcopy(model).to("cpu").eval()
+                tensors = [torch.from_numpy(x_np[i:i + 1]) for i in range(n)]
+
+                def call(idx):
+                    cpu_model(tensors[idx])
+
+            with torch.inference_mode():
+                for i in range(warmup):
+                    call(i % n)
+                times = []
+                for i in range(iterations):
+                    t0 = time.perf_counter()
+                    call(i % n)
+                    times.append(time.perf_counter() - t0)
+        finally:
+            torch.set_num_threads(prev_threads)
+
+        times.sort()
+        median_us = statistics.median(times) * 1e6
+        p95_us = times[min(len(times) - 1, math.ceil(0.95 * len(times)) - 1)] * 1e6
+        return median_us, p95_us
+
+    latency_inputs = collect_latency_inputs(full_dataset, args.latency_inputs) if args.latency_benchmark else None
+    if args.latency_benchmark and latency_inputs is None:
+        print("Warning: no student feature vectors found; --latency-benchmark will report N/A.", flush=True)
 
     model_paths = []
     inline_names = {}
@@ -243,13 +317,21 @@ def main():
     cols = [
         ('Model Checkpoint', model_col_w),
         ('Per-Hop Acc', 28),
-        ('Call Time', 10),
+    ]
+    if args.latency_benchmark:
+        cols.extend([
+            ('Latency', 11),
+            ('Latency p95', 13),
+        ])
+    if args.report_call_time:
+        cols.append(('Call Time', 10))
+    cols.extend([
         ('Size', 11),
         ('Model Invocs', 22),
         ('Reachable Deliv', 22),
         ('Global Str', 11),
         ('Local Str', 11),
-    ]
+    ])
     if args.eval_path_match:
         cols.extend([
             ('Global Match', 13),
@@ -329,6 +411,14 @@ def main():
         finally:
             sys.stdout = old_stdout
 
+        latency_stats = None
+        if args.latency_benchmark:
+            latency_stats = benchmark_isolated_latency(
+                model, latency_inputs,
+                iterations=args.latency_iterations,
+                warmup=args.latency_warmup,
+            )
+
         def extract_metric(out_text, key):
             lines = [line for line in out_text.splitlines() if key in line]
             if not lines:
@@ -337,12 +427,14 @@ def main():
             return val.replace("optimal shortest path", "").strip()
 
         acc = extract_metric(out, 'Per-Hop Decision Accuracy:')
-        inf_time = extract_metric(out, 'Median Per-Hop Call Time:')
-        if inf_time == "N/A":
-            inf_time = extract_metric(out, 'Median Per-Hop Inference Time:')
-        if inf_time == "N/A":
-            inf_time = extract_metric(out, 'Average Per-Hop Inference Time:')
-        inf_time = inf_time.split('(')[0].strip()
+        inf_time = "N/A"
+        if args.report_call_time:
+            inf_time = extract_metric(out, 'Median Per-Hop Call Time:')
+            if inf_time == "N/A":
+                inf_time = extract_metric(out, 'Median Per-Hop Inference Time:')
+            if inf_time == "N/A":
+                inf_time = extract_metric(out, 'Average Per-Hop Inference Time:')
+            inf_time = inf_time.split('(')[0].strip()
         model_routes = extract_metric(out, 'Routes Using Model Decisions:')
         if report_model_routes is None:
             report_model_routes = model_routes
@@ -392,13 +484,27 @@ def main():
         row_vals = [
             (model_name, model_col_w),
             (acc, 28),
-            (inf_time, 10),
+        ]
+        if args.latency_benchmark:
+            if latency_stats is not None:
+                row_vals.extend([
+                    (f"{latency_stats[0]:.2f} μs", 11),
+                    (f"{latency_stats[1]:.2f} μs", 13),
+                ])
+            else:
+                row_vals.extend([
+                    ("N/A", 11),
+                    ("N/A", 13),
+                ])
+        if args.report_call_time:
+            row_vals.append((inf_time, 10))
+        row_vals.extend([
             (f"{size_kb:.1f} KB", 11),
             (model_invocs, 22),
             (reach_deliv, 22),
             (oracle_stretch, 10),
             (react_stretch, 10),
-        ]
+        ])
         if args.eval_path_match:
             row_vals.extend([
                 (oracle_match, 12),
@@ -431,7 +537,8 @@ def main():
             f"- **Generated**: {datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
             f"- **Dataset(s)**: `{', '.join(args.dir) if isinstance(args.dir, list) else args.dir}`",
             f"- **Seed**: {seed_str}",
-            f"- **Latency Device**: `{args.latency_device}`",
+            *([f"- **Latency (isolated)**: batch 1, CPU, 1 thread, {args.latency_warmup} warm-up + {args.latency_iterations} timed calls, median / p95; models timed sequentially"] if args.latency_benchmark else []),
+            *([f"- **Latency Device**: `{args.latency_device}`"] if args.report_call_time else []),
             f"- **Split**: {'All snapshots (no split)' if args.eval_all else '80/20 validation'}",
             f"- **Target Destination**: {target_info}",
             f"- **Routing Mode**: `{args.routing_mode}`",
