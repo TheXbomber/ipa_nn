@@ -872,7 +872,7 @@ The in-situ call time remains available through \texttt{---report-call-time}, bu
 \section{3D Interactive Routing Simulator}
 
 \todo[inline]{Real-time step-by-step packet walk visualization, port probability distribution dashboard, and HTML 3D trajectory exporter (\texttt{interactive\_simulator.py}).}
-The Interactive Simulator defined in\\\texttt{satellite\_simulator/interactive\_simulator.py} provides a real-time step-by-step packet walk visualization featuring the model's computed port probabilities, the chosen path, inference time and other metrics. It runs on a given dataset and model and computes a single source-to-destination path.
+The Interactive Simulator defined in\\\texttt{satellite\_simulator/interactive\_simulator.py} provides a real-time step-by-step packet walk visualization featuring the model's computed port probabilities, the chosen path, the isolated model latency, the in-situ per-hop call time and other metrics. It runs on a given dataset and model and computes a single source-to-destination path.
 
 The Simulator can also produce a HTML file featuring a 3D visualization of the computed path and the optimal path. The exported visualization can also include multiple timesteps that the user can switch between through the use of a slider.
 

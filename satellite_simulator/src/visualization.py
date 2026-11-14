@@ -1386,10 +1386,11 @@ def build_3d_arrowheads(positions, indices, color='#00ffcc', name_prefix='Active
     )
 
 
-def format_path_metrics_desc(node_positions, visited_indices, opt_indices=None, is_delivered=None, loop_info=None, avg_inf_us=None, reactive_indices=None):
+def format_path_metrics_desc(node_positions, visited_indices, opt_indices=None, is_delivered=None, loop_info=None, avg_inf_us=None, isolated_latency_us=None, reactive_indices=None):
     """
     Computes hops, length (km), and latency (ms) for active, Global Oracle, and Local Oracle paths,
-    as well as distance stretch, hop stretch, and average inference speed. Returns a formatted HTML string.
+    as well as distance stretch, hop stretch, isolated model latency and average in-situ call time.
+    Returns a formatted HTML string.
     """
     if hasattr(node_positions, 'cpu'):
         node_positions = node_positions.cpu().numpy()
@@ -1401,8 +1402,16 @@ def format_path_metrics_desc(node_positions, visited_indices, opt_indices=None, 
     has_react = bool(reactive_indices and len(reactive_indices) > 1)
 
     inf_str = ""
+    latency_parts = []
+    if isolated_latency_us:
+        latency_parts.append(
+            f"Model latency (isolated): <b>{isolated_latency_us[0]:.2f} μs</b>"
+            f" (p95 {isolated_latency_us[1]:.2f} μs)"
+        )
     if avg_inf_us is not None:
-        inf_str = f" | Avg Inf: <b>{avg_inf_us:.2f} μs</b>" if avg_inf_us > 0 else " | Avg Inf: <b>0.00 μs</b>"
+        latency_parts.append(f"Avg call (in-situ): <b>{avg_inf_us:.2f} μs</b>")
+    if latency_parts:
+        inf_str = "<br>" + " | ".join(latency_parts)
 
     def _get_path_dist_m(path):
         d = 0.0

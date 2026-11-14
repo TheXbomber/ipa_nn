@@ -258,6 +258,11 @@ Useful flags: `--auto` (auto-play), `--delay`, `--loop-mode {off,observe,avoid,t
 `--num-snaps`. `--detect-loops` is a deprecated alias for `--loop-mode terminate`. Both `.pt` and
 `.onnx` models are accepted; the checkpoint type is auto-detected.
 
+At startup the simulator measures the model's **isolated latency** (batch 1, CPU, one thread,
+warm-up excluded) and shows it in the HUD and final summary. The per-hop **call time** is the
+in-situ wall-clock cost inside the simulator loop (CUDA launch/sync, tensor conversion and cache
+effects included), so it is larger and run-dependent; it is a diagnostic, not the model's latency.
+
 ---
 
 ## 2. Machine-learning pipeline

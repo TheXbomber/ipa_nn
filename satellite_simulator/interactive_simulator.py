@@ -4,6 +4,11 @@ import math
 import argparse
 import time
 import glob
+import copy
+import statistics
+
+import numpy as np
+import torch
 
 def softmax_np(x):
     """Computes softmax over 1D numpy array handling -inf cleanly."""
@@ -79,6 +84,7 @@ class InteractiveRoutingSimulator:
             raise FileNotFoundError(f"Model file '{model_path}' not found.")
 
         self.model_name = os.path.basename(model_path)
+        self.model_path = model_path
         self.use_onnx = str(model_path).endswith('.onnx')
         self.pytorch_model = None
         self.onnx_session = None
@@ -168,6 +174,83 @@ class InteractiveRoutingSimulator:
                     _ = self.pytorch_model(dummy_in)[0].cpu().numpy()
             if torch.cuda.is_available():
                 torch.cuda.synchronize()
+
+        # Headline latency: the model's own compute cost, independent of the
+        # simulator loop and of whether the model routes a given hop.
+        self.isolated_latency_us = self._measure_isolated_latency()
+        if self.isolated_latency_us is not None:
+            median_us, p95_us = self.isolated_latency_us
+            print(f"Isolated model latency: {median_us:.2f} μs median (p95 {p95_us:.2f} μs) [CPU, 1 thread, batch 1]")
+        elif self.is_gcn:
+            print("Isolated model latency: N/A (full-snapshot graph model)")
+
+    def _measure_isolated_latency(self, warmup: int = 200, iterations: int = 2000):
+        """Median and p95 of one batch-1 forward pass (CPU, one thread).
+
+        Mirrors eval_all.py --latency-benchmark and benchmark_inference.py:
+        the timer covers only the model call on a pre-built feature vector.
+        Graph models return None because a full-snapshot forward is not a
+        single hop decision.
+        """
+        if self.is_gcn:
+            return None
+
+        in_features = int(getattr(self, "in_features", 42))
+
+        # Prefer real student feature vectors from the loaded dataset.
+        x = None
+        try:
+            snap = self.dataset[0]
+            sx = getattr(snap, "student_x", None)
+            if sx is not None and sx.numel() > 0:
+                x = sx.detach().cpu().numpy().astype(np.float32)[:, :in_features]
+        except Exception:
+            x = None
+        if x is None or x.shape[0] == 0:
+            x = np.zeros((1, in_features), dtype=np.float32)
+        x = x[:256]
+        n = x.shape[0]
+
+        prev_threads = torch.get_num_threads()
+        torch.set_num_threads(1)
+        try:
+            if self.use_onnx:
+                import onnxruntime as ort
+                opts = ort.SessionOptions()
+                opts.intra_op_num_threads = 1
+                opts.inter_op_num_threads = 1
+                opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+                session = ort.InferenceSession(
+                    self.model_path, sess_options=opts, providers=["CPUExecutionProvider"]
+                )
+                input_name = session.get_inputs()[0].name
+                output_name = session.get_outputs()[0].name
+                rows = [x[i:i + 1] for i in range(n)]
+
+                def call(i):
+                    session.run([output_name], {input_name: rows[i % n]})
+            else:
+                cpu_model = copy.deepcopy(self.pytorch_model).to("cpu").eval()
+                rows = [torch.from_numpy(x[i:i + 1]) for i in range(n)]
+
+                def call(i):
+                    with torch.inference_mode():
+                        cpu_model(rows[i % n])
+
+            for i in range(warmup):
+                call(i)
+            times = []
+            for i in range(iterations):
+                t0 = time.perf_counter()
+                call(i)
+                times.append(time.perf_counter() - t0)
+        finally:
+            torch.set_num_threads(prev_threads)
+
+        times.sort()
+        median_us = statistics.median(times) * 1e6
+        p95_us = times[min(len(times) - 1, math.ceil(0.95 * len(times)) - 1)] * 1e6
+        return median_us, p95_us
 
     @staticmethod
     def _coord_scale(snap_data):
@@ -390,7 +473,7 @@ class InteractiveRoutingSimulator:
         coords_m = snap_data.x[:, :3] * self._coord_scale(snap_data)
         node_pos_np = coords_m.cpu().numpy() if hasattr(coords_m, 'cpu') else np.array(coords_m)
         is_deliv = (len(visited) > 1 and visited[-1] == dst_idx)
-        return format_path_metrics_desc(node_pos_np, visited, opt_path, is_delivered=is_deliv, loop_info=loop_info, avg_inf_us=avg_inf_us, reactive_indices=reactive_path)
+        return format_path_metrics_desc(node_pos_np, visited, opt_path, is_delivered=is_deliv, loop_info=loop_info, avg_inf_us=avg_inf_us, isolated_latency_us=self.isolated_latency_us, reactive_indices=reactive_path)
 
     def simulate_path_for_snapshot(self, snap_idx, src, dst, routing_mode=None):
         """Simulates autonomous hop-by-hop packet walk on a snapshot without interactive prompts."""
@@ -505,6 +588,8 @@ class InteractiveRoutingSimulator:
             inp_tensor, feat_vector, _ = self._compute_input_tensor(
                 snap_data, curr, dst_idx, ingress_node, neighbors, if_states, coords_m
             )
+            if not self.use_onnx and self.device.type == 'cuda':
+                torch.cuda.synchronize()
             t_inf_start = time.perf_counter()
             if self.use_onnx:
                 raw_logits = self.onnx_session.run([self.onnx_output_name], {self.onnx_input_name: inp_tensor.numpy().astype(np.float32)})[0][0]
@@ -516,6 +601,8 @@ class InteractiveRoutingSimulator:
             else:
                 with torch.no_grad():
                     raw_logits = self.pytorch_model(inp_tensor.to(self.device))[0].cpu().numpy()
+            if not self.use_onnx and self.device.type == 'cuda':
+                torch.cuda.synchronize()
             t_inf_end = time.perf_counter()
             hop_inf_us = (t_inf_end - t_inf_start) * 1e6
 
@@ -560,12 +647,15 @@ class InteractiveRoutingSimulator:
                         else:
                             selection_type = "PRIMARY TOP-1 ROUTE" if p == top1_raw else "RANK-BASED ACTIVE FALLBACK"
                         break
-                total_inf_time_us += hop_inf_us
-                inf_hops_count += 1
             else:
                 port_selected = table_port
                 selection_type = "MATCH-ACTION TABLE ROUTE"
-                hop_inf_us = 0.0
+
+            # The model is evaluated on every hop to render probabilities, even
+            # when the match-action table supplies the routing decision. Count
+            # and time every invocation so the displayed value is real.
+            total_inf_time_us += hop_inf_us
+            inf_hops_count += 1
 
             optimal_port = None
             if opt_path and curr in opt_path:
@@ -999,7 +1089,6 @@ class InteractiveRoutingSimulator:
             # Check Destination Arrival
             if curr == dst_idx:
                 avg_inf_us = total_inf_time_us / max(1, inf_hops_count)
-                avg_inf_ms = avg_inf_us / 1000.0
                 
                 sim_dist_m = sum(full_topo_graph[u][v]['weight'] for u, v in zip(visited[:-1], visited[1:])) if len(visited) > 1 else 0.0
                 sim_dist_km = sim_dist_m / 1000.0
@@ -1009,7 +1098,10 @@ class InteractiveRoutingSimulator:
                     print("\n" + "*"*75)
                     print(f"🎉 SUCCESS! Destination '{idx_to_id[dst_idx]}' reached in {hop_count} hops.")
                     print(f"    Total Path Distance:       {sim_dist_km:.1f} km ({sim_latency_ms:.2f} ms propagation delay)")
-                    print(f"    Avg Inference Speed:       {avg_inf_us:.2f} μs per hop ({avg_inf_ms:.3f} ms)")
+                    if getattr(self, "isolated_latency_us", None) is not None:
+                        iso_med, iso_p95 = self.isolated_latency_us
+                        print(f"    Model Latency (isolated):  {iso_med:.2f} μs median (p95 {iso_p95:.2f} μs) [CPU, 1 thread]")
+                    print(f"    Avg Call Time (in-situ):   {avg_inf_us:.2f} μs per model invocation")
                     try:
                         active_g = get_active_graph()
                         opt_p = nx.dijkstra_path(active_g, src_idx, dst_idx, weight='weight')
@@ -1162,12 +1254,15 @@ class InteractiveRoutingSimulator:
                         else:
                             selection_type = "PRIMARY TOP-1 ROUTE" if p == top1_raw else "RANK-BASED ACTIVE FALLBACK"
                         break
-                total_inf_time_us += hop_inf_us
-                inf_hops_count += 1
             else:
                 port_selected = table_port
                 selection_type = "MATCH-ACTION TABLE ROUTE"
-                hop_inf_us = 0.0
+
+            # The model is evaluated on every hop to render probabilities, even
+            # when the match-action table supplies the routing decision. Count
+            # and time every invocation so the displayed value is real.
+            total_inf_time_us += hop_inf_us
+            inf_hops_count += 1
 
             optimal_port = None
             if opt_path and curr in opt_path:
@@ -1412,7 +1507,12 @@ class InteractiveRoutingSimulator:
         if react_info is not None:
             header_line += f" | Local Oracle: \033[38;5;208m{react_info}\033[0m"
         print(header_line)
-        print(f"TTL Remaining: {ttl_remaining}/{self.max_hops} | Inference time: \033[1;35m{hop_inf_us:.2f} μs\033[0m ({inf_ms:.3f} ms)")
+        print(f"TTL Remaining: {ttl_remaining}/{self.max_hops}")
+        latency_parts = []
+        if getattr(self, "isolated_latency_us", None) is not None:
+            latency_parts.append(f"Model latency (isolated): {self.isolated_latency_us[0]:.2f} μs")
+        latency_parts.append(f"Call time (in-situ): \033[1;35m{hop_inf_us:.2f} μs\033[0m ({inf_ms:.3f} ms)")
+        print(" | ".join(latency_parts))
         print(f"Visited Path:  {' -> '.join(visited_history)}")
         print("-" * 88)
         print(f"{'Port':<6} {'Neighbor Node':<14} {'Link Status':<12} {'Raw Logit':<11} {'Masked Prob':<12} {'Action Status'}")
