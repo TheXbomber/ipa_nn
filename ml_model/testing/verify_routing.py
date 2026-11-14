@@ -28,7 +28,7 @@ def get_routing_solver_cls():
             _RoutingSolver = getattr(_mod, "RoutingSolver", None)
     except Exception as e:
         _RoutingSolver = None
-        print(f"Warning: could not import RoutingSolver ({e}); reactive Dijkstra baselines will be unavailable.", flush=True)
+        print(f"Warning: could not import RoutingSolver ({e}); Local Oracle (per-hop Dijkstra) baselines will be unavailable.", flush=True)
     return _RoutingSolver
 
 def get_snapshot_eval_cache(data, target_dst_idx=None, max_routes_per_snap=None, max_degree=8, use_cache=True):
@@ -648,6 +648,9 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
         p95_inf_us = ordered[p95_idx] * 1e6
     else:
         med_inf_us = mean_timed_us = p95_inf_us = avg_inf_us
+        # Too few calls to exclude the warm-up window; report every call instead
+        # of an n=0 that contradicts the quoted median.
+        timed_inf_hops = total_inf_hops
 
     pct_model_routes = (routes_with_model / max(1, total_simulated_routes)) * 100.0
     avg_model_hops_when_used = (total_model_hops / max(1, routes_with_model)) if routes_with_model > 0 else 0.0
@@ -671,14 +674,14 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
     print(f"  Physically Reachable Routes:    {reachable_routes} / {max(1, total_routes)} ({(reachable_routes/max(1,total_routes))*100.0:.2f}%)")
     print(f"  Reachable Path Delivery Rate:   {reachable_successful_routes} / {max(1, reachable_routes)} ({reachable_deliv_acc:.2f}%)")
     print(f"  Overall Delivery Rate:          {successful_routes} / {max(1, total_routes)} ({route_success_acc:.2f}%)")
-    print(f"  Global Dijkstra (Oracle) Stretch: {avg_stretch:.3f}x")
-    print(f"  Local Dijkstra (Reactive) Stretch: {reactive_avg_stretch:.3f}x")
+    print(f"  Global Oracle Stretch: {avg_stretch:.3f}x")
+    print(f"  Local Oracle Stretch: {reactive_avg_stretch:.3f}x")
     if eval_path_match:
-        print(f"  Global Dijkstra (Oracle) Match: {exact_path_matches} / {max(1, reachable_routes)} ({exact_match_acc:.2f}%)")
-        print(f"  Local Dijkstra (Reactive) Match: {reactive_exact_path_matches} / {max(1, reachable_routes)} ({reactive_match_acc:.2f}%)")
+        print(f"  Global Oracle Match: {exact_path_matches} / {max(1, reachable_routes)} ({exact_match_acc:.2f}%)")
+        print(f"  Local Oracle Match: {reactive_exact_path_matches} / {max(1, reachable_routes)} ({reactive_match_acc:.2f}%)")
     else:
-        print("  Global Dijkstra (Oracle) Match: N/A (disabled, pass --eval-path-match to enable)")
-        print("  Local Dijkstra (Reactive) Match: N/A (disabled, pass --eval-path-match to enable)")
+        print("  Global Oracle Match: N/A (disabled, pass --eval-path-match to enable)")
+        print("  Local Oracle Match: N/A (disabled, pass --eval-path-match to enable)")
     if track_loops:
         print(f"  Loop Mode:                       {loop_mode}")
         print(f"  Routing Loop Rate:              {loop_routes} ({loop_routes/max(1,total_routes)*100:.2f}%)")
@@ -722,7 +725,7 @@ if __name__ == "__main__":
     eval_group.add_argument("--seed", type=int, default=None, help="Optional random seed for validation dataset split (default: None for random unseeded split).")
     eval_group.add_argument("--max-routes", type=int, default=100, help="Maximum routes per snapshot to simulate (default: 100, set 0 for all routes)")
     eval_group.add_argument("--only-model-routes", "--eval-model-only", action="store_true", help="Only evaluate routes where the model decision was used at least once (excludes pure table routes).")
-    eval_group.add_argument("--eval-path-match", "--eval-path-matches", "--path-match", action="store_true", default=False, help="Evaluate exact path match against Oracle & Reactive Dijkstra baselines (default: False / disabled). Path stretch is always computed.")
+    eval_group.add_argument("--eval-path-match", "--eval-path-matches", "--path-match", action="store_true", default=False, help="Evaluate exact path match against the Global Oracle and Local Oracle baselines (default: False / disabled). Path stretch is always computed.")
     eval_group.add_argument("--normalize-scale", action="store_true", help="Use scale-invariant normalized features to evaluate constellations of different sizes (default: False, uses legacy scale).")
     eval_group.add_argument("--latency-device", type=str, default="auto", choices=["auto", "cpu"], help="Device used for model inference during the walk: 'auto' (GPU if available) or 'cpu' (host-side, gives comparable per-hop latency; default: auto).")
     args = parser.parse_args()

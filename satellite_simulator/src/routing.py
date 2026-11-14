@@ -260,8 +260,8 @@ class RoutingSolver:
         loop_mode: str = None
     ) -> list:
         """
-        Computes the path taken by an online / reactive Dijkstra agent without prior
-        knowledge of network failures (Local Dijkstra Reactive). The agent discovers
+        Computes the path taken by an online Dijkstra agent without prior
+        knowledge of network failures (Local Oracle). The agent discovers
         failed incident links locally at visited nodes and re-runs Dijkstra on its
         discovered topology graph to route around obstacles.
 
@@ -273,9 +273,9 @@ class RoutingSolver:
             max_ttl: Maximum hops allowed before dropping.
             allow_gs_relays: Whether ground stations can be used as intermediate transit nodes.
             gs_nodes: Optional set of ground station nodes to prevent transit relaying.
-            detect_loops: Legacy boolean; terminate the reactive walk when a loop is detected.
+            detect_loops: Legacy boolean; terminate the Local Oracle walk when a loop is detected.
             loop_mode: Loop handling mode ('off', 'observe', 'avoid', 'terminate'). When set,
-                it overrides detect_loops; only 'terminate' stops the reactive walk on a loop.
+                it overrides detect_loops; only 'terminate' stops the Local Oracle walk on a loop.
 
         Returns:
             List of node IDs or indices traversed from source to destination.

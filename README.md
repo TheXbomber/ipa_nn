@@ -167,7 +167,7 @@ dead link.
 | --- | --- |
 | `solve_shortest_path` | Reference Dijkstra path, latency and hop count. |
 | `solve_local_reroute` | The IPA reference policy: hop-by-hop local rerouting around failed links. Produces the labelled traces used for training. |
-| `solve_reactive_dijkstra_path` | Per-hop reactive baseline used as an evaluation reference. |
+| `solve_reactive_dijkstra_path` | Per-hop Local Oracle baseline used as an evaluation reference. |
 | `get_routing_table` | Static per-node next-hop tables (optional dataset export). |
 | `compute_network_metrics` | Connectivity, latency and hop statistics. |
 
@@ -400,9 +400,9 @@ python ml_model/testing/verify_routing.py \
   --eval-path-match --loop-mode observe
 ```
 
-Reports per-hop accuracy and inference time, then end-to-end delivery, stretch against the global
-Dijkstra oracle and the local reactive baseline, exact path-match rates, loop rate, physical drops and
-TTL exhaustion.
+Reports per-hop accuracy and call time, then end-to-end delivery, stretch against the Global Oracle
+(global Dijkstra) and the Local Oracle (per-hop Dijkstra baseline), exact path-match rates, loop rate,
+physical drops and TTL exhaustion.
 
 ### `eval_all.py` — several models side by side
 
@@ -424,7 +424,8 @@ python ml_model/testing/plot_results.py \
   -m acc oracle_str deliv --format both
 ```
 
-Metrics: `acc`, `inf_time`, `oracle_str`, `react_str`, `deliv`, `oracle_match`, `react_match`,
+Metrics: `acc`, `inf_time`, `oracle_str` (Global Oracle stretch), `react_str` (Local Oracle stretch),
+`deliv`, `oracle_match` (Global Oracle exact match), `react_match` (Local Oracle exact match),
 `loop_rate`, `hops_per_route`, `total_invocs`, `phys_drop`, `ttl_exceed`. Run `--help` for the full table.
 
 ### Comparing modes fairly

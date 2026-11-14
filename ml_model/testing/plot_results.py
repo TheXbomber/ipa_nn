@@ -43,15 +43,15 @@ METRIC_DEFINITIONS = {
         "format": "{:.1f} μs"
     },
     "oracle_str": {
-        "aliases": ["oracle_str", "oracle", "oracle_stretch", "oracle-str"],
-        "name": "Oracle Path Stretch",
+        "aliases": ["oracle_str", "oracle", "oracle_stretch", "oracle-str", "global_oracle", "global-oracle"],
+        "name": "Global Oracle Path Stretch",
         "unit": "x",
         "higher_is_better": False,
         "format": "{:.3f}x"
     },
     "react_str": {
-        "aliases": ["react_str", "reactive", "react_stretch", "react-str"],
-        "name": "Reactive Path Stretch",
+        "aliases": ["react_str", "reactive", "react_stretch", "react-str", "local_oracle", "local-oracle"],
+        "name": "Local Oracle Path Stretch",
         "unit": "x",
         "higher_is_better": False,
         "format": "{:.3f}x"
@@ -64,15 +64,15 @@ METRIC_DEFINITIONS = {
         "format": "{:.2f}%"
     },
     "oracle_match": {
-        "aliases": ["oracle_match", "oracle-match", "oracle_path_match", "oracle-path-match"],
-        "name": "Oracle Exact Path Match",
+        "aliases": ["oracle_match", "oracle-match", "oracle_path_match", "oracle-path-match", "global_match", "global-match"],
+        "name": "Global Oracle Exact Path Match",
         "unit": "%",
         "higher_is_better": True,
         "format": "{:.2f}%"
     },
     "react_match": {
-        "aliases": ["react_match", "react-match", "react_path_match", "reactive_match"],
-        "name": "Reactive Exact Path Match",
+        "aliases": ["react_match", "react-match", "react_path_match", "reactive_match", "local_match", "local-match"],
+        "name": "Local Oracle Exact Path Match",
         "unit": "%",
         "higher_is_better": True,
         "format": "{:.2f}%"
@@ -199,29 +199,29 @@ def parse_markdown_table(filepath: str) -> List[Dict[str, Any]]:
                 if pct_match:
                     parsed_metrics["deliv"] = float(pct_match.group(1))
 
-            elif "oracle str" in h_norm:
-                # Format: "1.313x"
-                str_match = re.search(r"(\d+\.?\d*)x?", val_clean)
-                if str_match:
-                    parsed_metrics["oracle_str"] = float(str_match.group(1))
-
-            elif "react str" in h_norm:
-                # Format: "1.285x"
-                str_match = re.search(r"(\d+\.?\d*)x?", val_clean)
-                if str_match:
-                    parsed_metrics["react_str"] = float(str_match.group(1))
-
-            elif "oracle match" in h_norm:
+            elif "oracle match" in h_norm or ("match" in h_norm and "global" in h_norm):
                 # Format: "524 / 1000 (52.40%)" or "52.40%"
                 pct_match = re.search(r"\((\d+\.?\d*)%\)", val_clean) or re.search(r"(\d+\.?\d*)%", val_clean)
                 if pct_match:
                     parsed_metrics["oracle_match"] = float(pct_match.group(1))
 
-            elif "react match" in h_norm:
+            elif "react match" in h_norm or ("match" in h_norm and "local" in h_norm):
                 # Format: "524 / 1000 (52.40%)" or "52.40%"
                 pct_match = re.search(r"\((\d+\.?\d*)%\)", val_clean) or re.search(r"(\d+\.?\d*)%", val_clean)
                 if pct_match:
                     parsed_metrics["react_match"] = float(pct_match.group(1))
+
+            elif "react str" in h_norm or "local oracle" in h_norm or "local str" in h_norm:
+                # Format: "1.285x"
+                str_match = re.search(r"(\d+\.?\d*)x?", val_clean)
+                if str_match:
+                    parsed_metrics["react_str"] = float(str_match.group(1))
+
+            elif "oracle str" in h_norm or "global oracle" in h_norm or "global str" in h_norm:
+                # Format: "1.313x"
+                str_match = re.search(r"(\d+\.?\d*)x?", val_clean)
+                if str_match:
+                    parsed_metrics["oracle_str"] = float(str_match.group(1))
 
             elif "loop" in h_norm:
                 # Format: "0 (0.00%)" or "0.40% (4)" or "0.00%"
@@ -425,12 +425,12 @@ def main():
 
 available metrics:
   acc             : Per-Hop Accuracy (%)
-  inf_time        : Inference Latency (μs)
+  inf_time        : Per-Hop Call Time (μs)
   oracle_str      : Path Distance Stretch vs Global Oracle (x)
-  react_str       : Path Distance Stretch vs Local Reactive (x)
+  react_str       : Path Distance Stretch vs Local Oracle (x)
   deliv           : Reachable Destination Delivery Rate (%)
   oracle_match    : Exact Path Match vs Global Oracle (%)
-  react_match     : Exact Path Match vs Local Reactive (%)
+  react_match     : Exact Path Match vs Local Oracle (%)
   loop_rate       : Routing Loop Rate (%)
   hops_per_route  : Average Invocations (Hops per Route)
   total_invocs    : Total Model Invocations (raw count)

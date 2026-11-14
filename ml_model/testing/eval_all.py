@@ -56,7 +56,7 @@ def main():
     eval_group.add_argument("--seed", type=int, default=None, help="Optional random seed for validation dataset split (default: None for random unseeded split).")
     eval_group.add_argument("--max-routes", type=int, default=100, help="Maximum routes per snapshot to simulate (default: 100, set 0 for all routes)")
     eval_group.add_argument("--only-model-routes", "--eval-model-only", action="store_true", help="Only evaluate routes where the model decision was used at least once (excludes pure table routes).")
-    eval_group.add_argument("--eval-path-match", "--eval-path-matches", "--path-match", action="store_true", default=False, help="Evaluate exact path match against Oracle & Reactive Dijkstra baselines (default: False / disabled). Path stretch is always computed.")
+    eval_group.add_argument("--eval-path-match", "--eval-path-matches", "--path-match", action="store_true", default=False, help="Evaluate exact path match against the Global Oracle and Local Oracle baselines (default: False / disabled). Path stretch is always computed.")
     eval_group.add_argument("--normalize-scale", action="store_true", help="Use scale-invariant normalized features to evaluate constellations of different sizes (default: False, uses legacy scale).")
     eval_group.add_argument("--latency-device", type=str, default="auto", choices=["auto", "cpu"], help="Device used for model inference: 'auto' (GPU if available) or 'cpu' (host-side; comparable PyTorch vs ONNX per-hop latency; default: auto).")
 
@@ -247,13 +247,13 @@ def main():
         ('Size', 11),
         ('Model Invocs', 22),
         ('Reachable Deliv', 22),
-        ('Oracle Str', 10),
-        ('React Str', 10),
+        ('Global Str', 11),
+        ('Local Str', 11),
     ]
     if args.eval_path_match:
         cols.extend([
-            ('Oracle Match', 12),
-            ('React Match', 12),
+            ('Global Match', 13),
+            ('Local Match', 12),
         ])
     if args.loop_mode != "off":
         cols.append(('Loop Rate', 12))
@@ -349,18 +349,26 @@ def main():
         model_invocs = extract_metric(out, 'Total Model Invocations:')
         reach_deliv = extract_metric(out, 'Reachable Path Delivery Rate:')
         
-        oracle_match = extract_metric(out, 'Global Dijkstra (Oracle) Match:')
+        oracle_match = extract_metric(out, 'Global Oracle Match:')
         if oracle_match == "N/A":
-            oracle_match = extract_metric(out, 'Path Match Rate:')
+            oracle_match = extract_metric(out, 'Global Dijkstra (Oracle) Match:')
+            if oracle_match == "N/A":
+                oracle_match = extract_metric(out, 'Path Match Rate:')
             if oracle_match == "N/A":
                 oracle_match = extract_metric(out, 'Exact Path Match Rate:')
 
-        oracle_stretch = extract_metric(out, 'Global Dijkstra (Oracle) Stretch:')
+        oracle_stretch = extract_metric(out, 'Global Oracle Stretch:')
+        if oracle_stretch == "N/A":
+            oracle_stretch = extract_metric(out, 'Global Dijkstra (Oracle) Stretch:')
         if oracle_stretch == "N/A":
             oracle_stretch = extract_metric(out, 'Average Path Stretch Factor:')
 
-        react_match = extract_metric(out, 'Local Dijkstra (Reactive) Match:')
-        react_stretch = extract_metric(out, 'Local Dijkstra (Reactive) Stretch:')
+        react_match = extract_metric(out, 'Local Oracle Match:')
+        if react_match == "N/A":
+            react_match = extract_metric(out, 'Local Dijkstra (Reactive) Match:')
+        react_stretch = extract_metric(out, 'Local Oracle Stretch:')
+        if react_stretch == "N/A":
+            react_stretch = extract_metric(out, 'Local Dijkstra (Reactive) Stretch:')
 
         loop = extract_metric(out, 'Routing Loop Rate:')
         drop = extract_metric(out, 'Physical Drop Rate:')

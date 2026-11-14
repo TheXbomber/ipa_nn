@@ -729,9 +729,9 @@ class InteractiveRoutingSimulator:
 
             if is_optimal:
                 if status_tag:
-                    status_tag += " [ORACLE CHOICE]"
+                    status_tag += " [GLOBAL ORACLE CHOICE]"
                 else:
-                    status_tag = "[ORACLE CHOICE]"
+                    status_tag = "[GLOBAL ORACLE CHOICE]"
 
             if is_reactive:
                 if status_tag:
@@ -964,15 +964,15 @@ class InteractiveRoutingSimulator:
             if not multi_snap and opt_path:
                 opt_dist_km = sum(active_g[u][v]['weight'] for u, v in zip(opt_path[:-1], opt_path[1:])) / 1000.0
                 opt_latency_ms = (opt_dist_km * 1000.0 / 299792458.0) * 1000.0
-                print(f"Global Dijkstra (Oracle) Path:  {len(opt_path)-1} hops ({opt_dist_km:.1f} km, {opt_latency_ms:.2f} ms latency)")
+                print(f"Global Oracle Path:  {len(opt_path)-1} hops ({opt_dist_km:.1f} km, {opt_latency_ms:.2f} ms latency)")
                 print(f"  Path: {' -> '.join([idx_to_id[n] for n in opt_path])}")
             elif not multi_snap:
-                print("Global Dijkstra (Oracle) Path:  N/A (Graph Disconnected)")
+                print("Global Oracle Path:  N/A (Graph Disconnected)")
         except Exception:
             active_g = get_active_graph()
             opt_path = []
             if not multi_snap:
-                print("Global Dijkstra (Oracle) Path:  N/A (Graph Disconnected)")
+                print("Global Oracle Path:  N/A (Graph Disconnected)")
 
         try:
             from satellite_simulator.src.routing import RoutingSolver
@@ -989,10 +989,10 @@ class InteractiveRoutingSimulator:
         if not multi_snap and reactive_path and reactive_path[-1] == dst_idx:
             react_dist_km = sum(full_topo_graph[u][v]['weight'] for u, v in zip(reactive_path[:-1], reactive_path[1:])) / 1000.0
             react_latency_ms = (react_dist_km * 1000.0 / 299792458.0) * 1000.0
-            print(f"Local Dijkstra (Reactive) Path: {len(reactive_path)-1} hops ({react_dist_km:.1f} km, {react_latency_ms:.2f} ms latency)")
+            print(f"Local Oracle Path: {len(reactive_path)-1} hops ({react_dist_km:.1f} km, {react_latency_ms:.2f} ms latency)")
             print(f"  Path: {' -> '.join([idx_to_id[n] for n in reactive_path])}")
         elif not multi_snap:
-            print("Local Dijkstra (Reactive) Path: N/A (Failed or Dropped)")
+            print("Local Oracle Path: N/A (Failed or Dropped)")
         print("="*75 + "\n")
 
         while True:
@@ -1020,7 +1020,7 @@ class InteractiveRoutingSimulator:
                         hop_stretch = float(hop_count) / float(opt_len) if opt_len > 0 else 1.0
                         dist_stretch = sim_dist_m / opt_dist_m if opt_dist_m > 0 else 1.0
 
-                        print(f"    Global Dijkstra (Oracle):  {opt_len} hops ({opt_dist_km:.1f} km, {opt_latency_ms:.2f} ms)")
+                        print(f"    Global Oracle:  {opt_len} hops ({opt_dist_km:.1f} km, {opt_latency_ms:.2f} ms)")
                         print(f"      Hop Count Stretch:       {hop_stretch:.3f}x ({hop_count}/{opt_len} hops)")
                         print(f"      Path Distance Stretch:   {dist_stretch:.3f}x ({sim_dist_km:.1f} km / {opt_dist_km:.1f} km)")
                     except Exception:
@@ -1034,7 +1034,7 @@ class InteractiveRoutingSimulator:
                         react_hop_stretch = float(hop_count) / float(react_len) if react_len > 0 else 1.0
                         react_dist_stretch = sim_dist_m / react_dist_m if react_dist_m > 0 else 1.0
 
-                        print(f"    Local Dijkstra (Reactive): {react_len} hops ({react_dist_km:.1f} km, {react_latency_ms:.2f} ms)")
+                        print(f"    Local Oracle: {react_len} hops ({react_dist_km:.1f} km, {react_latency_ms:.2f} ms)")
                         print(f"      Hop Count Stretch:       {react_hop_stretch:.3f}x ({hop_count}/{react_len} hops)")
                         print(f"      Path Distance Stretch:   {react_dist_stretch:.3f}x ({sim_dist_km:.1f} km / {react_dist_km:.1f} km)")
                     print("*"*75 + "\n")
@@ -1408,9 +1408,9 @@ class InteractiveRoutingSimulator:
         print(f"HOP {hop_count:02d} | Current Node: \033[1;36m{curr_node_id}\033[0m (idx: {curr_idx}) -> Target: \033[1;33m{dst_node_id}\033[0m (idx: {dst_idx})")
         header_line = f"Mode: \033[1;34m{mode_str}\033[0m | Table Route Target: \033[1;34m{tbl_info}\033[0m"
         if opt_info is not None:
-            header_line += f" | Oracle Choice: \033[1;33m{opt_info}\033[0m"
+            header_line += f" | Global Oracle Choice: \033[1;33m{opt_info}\033[0m"
         if react_info is not None:
-            header_line += f" | Local Dijkstra: \033[38;5;208m{react_info}\033[0m"
+            header_line += f" | Local Oracle: \033[38;5;208m{react_info}\033[0m"
         print(header_line)
         print(f"TTL Remaining: {ttl_remaining}/{self.max_hops} | Inference time: \033[1;35m{hop_inf_us:.2f} μs\033[0m ({inf_ms:.3f} ms)")
         print(f"Visited Path:  {' -> '.join(visited_history)}")
@@ -1436,7 +1436,7 @@ class InteractiveRoutingSimulator:
                     status_tag += " \033[1;34m[TABLE TARGET]\033[0m"
 
                 if optimal_port is not None and p == optimal_port:
-                    status_tag += " \033[1;33m[ORACLE CHOICE]\033[0m"
+                    status_tag += " \033[1;33m[GLOBAL ORACLE CHOICE]\033[0m"
 
                 if reactive_port is not None and p == reactive_port:
                     status_tag += " \033[38;5;208m[LOCAL DIJKSTRA CHOICE]\033[0m"
@@ -1447,7 +1447,7 @@ class InteractiveRoutingSimulator:
                 prob_s = f"{probabilities[p]:5.1f}%"
                 status_tag = "[UNUSED PORT]"
                 if optimal_port is not None and p == optimal_port:
-                    status_tag += " \033[1;33m[ORACLE CHOICE]\033[0m"
+                    status_tag += " \033[1;33m[GLOBAL ORACLE CHOICE]\033[0m"
                 if reactive_port is not None and p == reactive_port:
                     status_tag += " \033[38;5;208m[LOCAL DIJKSTRA CHOICE]\033[0m"
                 print(f"Port {p:<1}  {'N/A':<14} {'N/A':<21} {raw_l:<11} {prob_s:<12} {status_tag}")
@@ -1460,7 +1460,7 @@ class InteractiveRoutingSimulator:
             if table_port == max_degree and port_selected != max_degree:
                 drop_tag += " \033[1;34m[TABLE TARGET]\033[0m"
             if optimal_port == max_degree:
-                drop_tag += " \033[1;33m[ORACLE CHOICE]\033[0m"
+                drop_tag += " \033[1;33m[GLOBAL ORACLE CHOICE]\033[0m"
             if reactive_port == max_degree:
                 drop_tag += " \033[38;5;208m[LOCAL DIJKSTRA CHOICE]\033[0m"
             print(f"Port 8  {'EXPLICIT DROP':<14} {'N/A':<21} {drop_raw:<11} {drop_prob:<12} {drop_tag}")

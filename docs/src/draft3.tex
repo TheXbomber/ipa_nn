@@ -814,13 +814,13 @@ Table \ref{tab:metrics}\todo{Update table metrics and values} summarizes the met
         \hline
         Average Model Invocations & Average number of hops per route in which the model was used to predict an output port      & -            \\
         \hline
-        Average Path Stretch (Oracle) & Ratio of actual path length vs. optimal shortest path length, evaluated agains the global Dijkstra algorithm                    & 1.0$\times$            \\
+        Average Path Stretch (Global Oracle) & Ratio of actual path length vs. optimal shortest path length, evaluated agains the global Dijkstra algorithm                    & 1.0$\times$            \\
         \hline
-        Average Path Stretch (Reactive) & Ratio of actual path length vs. optimal shortest path length, evaluated agains the local Dijkstra algorithm & 1.0$\times$            \\
+        Average Path Stretch (Local Oracle) & Ratio of actual path length vs. optimal shortest path length, evaluated agains the local Dijkstra algorithm & 1.0$\times$            \\
         \hline
-        Path Match (Oracle) & Fraction of physically reachable routes whose full node sequence exactly equals the global Dijkstra path                  & -            \\
+        Path Match (Global Oracle) & Fraction of physically reachable routes whose full node sequence exactly equals the global Dijkstra path                  & -            \\
         \hline
-        Path Match (Reactive) & Fraction of physically reachable routes whose full node sequence exactly equals the local Dijkstra path                     & -            \\
+        Path Match (Local Oracle) & Fraction of physically reachable routes whose full node sequence exactly equals the local Dijkstra path                     & -            \\
         \hline
         Physical Drop Rate  & Packets dropped due to no usable egress port found or selection of a failed link                           & $\sim$0\%                    \\
         \hline

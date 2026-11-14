@@ -1388,7 +1388,7 @@ def build_3d_arrowheads(positions, indices, color='#00ffcc', name_prefix='Active
 
 def format_path_metrics_desc(node_positions, visited_indices, opt_indices=None, is_delivered=None, loop_info=None, avg_inf_us=None, reactive_indices=None):
     """
-    Computes hops, length (km), and latency (ms) for active, Global Oracle, and Local Reactive paths,
+    Computes hops, length (km), and latency (ms) for active, Global Oracle, and Local Oracle paths,
     as well as distance stretch, hop stretch, and average inference speed. Returns a formatted HTML string.
     """
     if hasattr(node_positions, 'cpu'):
@@ -1423,11 +1423,11 @@ def format_path_metrics_desc(node_positions, visited_indices, opt_indices=None, 
         if has_opt:
             opt_hops = len(opt_indices) - 1
             opt_dist_km = _get_path_dist_m(opt_indices) / 1000.0
-            extra += f" | Oracle: <b>{opt_hops}h ({opt_dist_km:.1f} km)</b>"
+            extra += f" | Global Oracle: <b>{opt_hops}h ({opt_dist_km:.1f} km)</b>"
         if has_react:
             react_hops = len(reactive_indices) - 1
             react_dist_km = _get_path_dist_m(reactive_indices) / 1000.0
-            extra += f" | Reactive: <b>{react_hops}h ({react_dist_km:.1f} km)</b>"
+            extra += f" | Local Oracle: <b>{react_hops}h ({react_dist_km:.1f} km)</b>"
         return f"{loop_str}{extra}{inf_str}"
 
     if not has_vis:
@@ -1435,11 +1435,11 @@ def format_path_metrics_desc(node_positions, visited_indices, opt_indices=None, 
         if has_opt:
             opt_hops = len(opt_indices) - 1
             opt_dist_km = _get_path_dist_m(opt_indices) / 1000.0
-            extra += f" | Oracle: <b>{opt_hops}h ({opt_dist_km:.1f} km)</b>"
+            extra += f" | Global Oracle: <b>{opt_hops}h ({opt_dist_km:.1f} km)</b>"
         if has_react:
             react_hops = len(reactive_indices) - 1
             react_dist_km = _get_path_dist_m(reactive_indices) / 1000.0
-            extra += f" | Reactive: <b>{react_hops}h ({react_dist_km:.1f} km)</b>"
+            extra += f" | Local Oracle: <b>{react_hops}h ({react_dist_km:.1f} km)</b>"
         return f"<b style='color:#ff5252;'>Active: Disconnected</b>{extra}{inf_str}"
 
     sim_hops = len(visited_indices) - 1
@@ -1460,12 +1460,12 @@ def format_path_metrics_desc(node_positions, visited_indices, opt_indices=None, 
         opt_dist_m = _get_path_dist_m(opt_indices)
         opt_dist_km = opt_dist_m / 1000.0
         if opt_delivered:
-            comparisons.append(f"Oracle: <b>{opt_hops}h ({opt_dist_km:.1f} km)</b>")
+            comparisons.append(f"Global Oracle: <b>{opt_hops}h ({opt_dist_km:.1f} km)</b>")
             if is_delivered and opt_dist_m > 0:
                 dist_stretch = sim_dist_m / opt_dist_m
-                comparisons.append(f"Str vs Oracle: <b>{dist_stretch:.2f}x</b>")
+                comparisons.append(f"Stretch vs Global Oracle: <b>{dist_stretch:.2f}x</b>")
         else:
-            comparisons.append(f"Oracle: <b style='color:#ff5252;'>No Path ({opt_hops}h)</b>")
+            comparisons.append(f"Global Oracle: <b style='color:#ff5252;'>No Path ({opt_hops}h)</b>")
 
     react_delivered = bool(has_react and target_idx is not None and reactive_indices[-1] == target_idx)
     if has_react:
@@ -1473,12 +1473,12 @@ def format_path_metrics_desc(node_positions, visited_indices, opt_indices=None, 
         react_dist_m = _get_path_dist_m(reactive_indices)
         react_dist_km = react_dist_m / 1000.0
         if react_delivered:
-            comparisons.append(f"Reactive: <b>{react_hops}h ({react_dist_km:.1f} km)</b>")
+            comparisons.append(f"Local Oracle: <b>{react_hops}h ({react_dist_km:.1f} km)</b>")
             if is_delivered and react_dist_m > 0:
                 react_stretch = sim_dist_m / react_dist_m
-                comparisons.append(f"Str vs React: <b>{react_stretch:.2f}x</b>")
+                comparisons.append(f"Stretch vs Local Oracle: <b>{react_stretch:.2f}x</b>")
         else:
-            comparisons.append(f"Reactive: <b style='color:#ff5252;'>Undelivered ({react_hops}h)</b>")
+            comparisons.append(f"Local Oracle: <b style='color:#ff5252;'>Undelivered ({react_hops}h)</b>")
 
     comp_str = (" | " + " | ".join(comparisons)) if comparisons else ""
     return f"{status_prefix}{comp_str}{inf_str}"
@@ -2028,7 +2028,7 @@ def export_route_html(
                 out_pts.append(shifted)
             return out_pts
 
-        # D5. Global Dijkstra (Oracle) Path (Yellow line + markers, Left Lane -10 km)
+        # D5. Global Oracle Path (Yellow line + markers, Left Lane -10 km)
         if f_opt and len(f_opt) > 1:
             track_opt = compute_track_positions(f_opt, lateral_offset_m=-10000.0, altitude_offset_m=4000.0)
             ox, oy, oz = [], [], []
@@ -2040,14 +2040,14 @@ def export_route_html(
                 ox.extend([p1[0], p2[0], None])
                 oy.extend([p1[1], p2[1], None])
                 oz.extend([p1[2], p2[2], None])
-                c_entry = [u_lbl, v_lbl, hop_i, 'Global Dijkstra (Oracle)']
+                c_entry = [u_lbl, v_lbl, hop_i, 'Global Oracle']
                 opt_cust.extend([c_entry, c_entry, None])
             traces.append(go.Scatter3d(
                 x=ox, y=oy, z=oz,
                 mode='lines+markers',
                 line=dict(color='#ffd600', width=5),
                 marker=dict(size=6, color='#ffd600'),
-                name='Global Dijkstra (Oracle)',
+                name='Global Oracle',
                 legendgroup='opt_path',
                 showlegend=(k == active_idx),
                 customdata=opt_cust,
@@ -2055,12 +2055,12 @@ def export_route_html(
                 visible=is_cur
             ))
         else:
-            traces.append(go.Scatter3d(x=[], y=[], z=[], mode='lines', name='Global Dijkstra (Oracle)', legendgroup='opt_path', showlegend=False, visible=is_cur))
+            traces.append(go.Scatter3d(x=[], y=[], z=[], mode='lines', name='Global Oracle', legendgroup='opt_path', showlegend=False, visible=is_cur))
 
         # D6. Optimal Direction Arrows (Left Lane, pos_frac=0.52)
         if f_opt and len(f_opt) > 1:
             opt_dict = {n: track_opt[i] for i, n in enumerate(f_opt)}
-            opt_arrow = build_3d_arrowheads(opt_dict, f_opt, '#ffd600', 'Global Dijkstra (Oracle)', f_idx_to_id, pos_frac=0.52)
+            opt_arrow = build_3d_arrowheads(opt_dict, f_opt, '#ffd600', 'Global Oracle', f_idx_to_id, pos_frac=0.52)
             if opt_arrow:
                 opt_arrow.visible = is_cur
                 opt_arrow.showlegend = False
@@ -2071,7 +2071,7 @@ def export_route_html(
         else:
             traces.append(go.Mesh3d(x=[], y=[], z=[], i=[], j=[], k=[], visible=is_cur, showlegend=False))
 
-        # D6b. Local Dijkstra (Reactive) Path (Orange line + markers, Right Lane +10 km)
+        # D6b. Local Oracle Path (Orange line + markers, Right Lane +10 km)
         f_react = f.get('reactive_indices', [])
         if f_react and len(f_react) > 1:
             track_react = compute_track_positions(f_react, lateral_offset_m=10000.0, altitude_offset_m=4000.0)
@@ -2084,14 +2084,14 @@ def export_route_html(
                 rx.extend([p1[0], p2[0], None])
                 ry.extend([p1[1], p2[1], None])
                 rz.extend([p1[2], p2[2], None])
-                c_entry = [u_lbl, v_lbl, hop_i, 'Local Dijkstra (Reactive)']
+                c_entry = [u_lbl, v_lbl, hop_i, 'Local Oracle']
                 react_cust.extend([c_entry, c_entry, None])
             traces.append(go.Scatter3d(
                 x=rx, y=ry, z=rz,
                 mode='lines+markers',
                 line=dict(color='#ff9100', width=5),
                 marker=dict(size=6, color='#ff9100'),
-                name='Local Dijkstra (Reactive)',
+                name='Local Oracle',
                 legendgroup='reactive_path',
                 showlegend=(k == active_idx),
                 customdata=react_cust,
@@ -2099,12 +2099,12 @@ def export_route_html(
                 visible=is_cur
             ))
         else:
-            traces.append(go.Scatter3d(x=[], y=[], z=[], mode='lines', name='Local Dijkstra (Reactive)', legendgroup='reactive_path', showlegend=False, visible=is_cur))
+            traces.append(go.Scatter3d(x=[], y=[], z=[], mode='lines', name='Local Oracle', legendgroup='reactive_path', showlegend=False, visible=is_cur))
 
-        # D6c. Reactive Direction Arrows (Right Lane, pos_frac=0.58)
+        # D6c. Local Oracle Direction Arrows (Right Lane, pos_frac=0.58)
         if f_react and len(f_react) > 1:
             react_dict = {n: track_react[i] for i, n in enumerate(f_react)}
-            react_arrow = build_3d_arrowheads(react_dict, f_react, '#ff9100', 'Local Dijkstra (Reactive)', f_idx_to_id, pos_frac=0.58)
+            react_arrow = build_3d_arrowheads(react_dict, f_react, '#ff9100', 'Local Oracle', f_idx_to_id, pos_frac=0.58)
             if react_arrow:
                 react_arrow.visible = is_cur
                 react_arrow.showlegend = False
@@ -2289,10 +2289,10 @@ def export_route_html(
             showlegend_mask[base_idx + 1] = bool(f['failed_idx_pairs'])  # Failed Links
             showlegend_mask[base_idx + 2] = False  # Satellites Mesh (handled by static marker trace 3)
             showlegend_mask[base_idx + 3] = False  # Model Satellites Mesh (handled by static marker trace 4)
-            showlegend_mask[base_idx + 4] = bool(f['opt_indices'] and len(f['opt_indices']) > 1)  # Global Dijkstra (Oracle) Path
+            showlegend_mask[base_idx + 4] = bool(f['opt_indices'] and len(f['opt_indices']) > 1)  # Global Oracle Path
             showlegend_mask[base_idx + 5] = False  # Optimal Arrows
-            showlegend_mask[base_idx + 6] = bool(f.get('reactive_indices') and len(f.get('reactive_indices')) > 1)  # Local Dijkstra (Reactive) Path
-            showlegend_mask[base_idx + 7] = False  # Reactive Arrows
+            showlegend_mask[base_idx + 6] = bool(f.get('reactive_indices') and len(f.get('reactive_indices')) > 1)  # Local Oracle Path
+            showlegend_mask[base_idx + 7] = False  # Local Oracle Arrows
             showlegend_mask[base_idx + 8] = bool(f['visited_indices'] and len(f['visited_indices']) > 1)  # Active Route
             showlegend_mask[base_idx + 9] = False  # Active Arrows
             showlegend_mask[base_idx + 10] = bool(f.get('loop_info'))  # Routing Loop
