@@ -295,7 +295,7 @@ The \texttt{generate\_dataset.py} script simulates a Walker Delta constellation 
     \hline
     \texttt{---gsl-strategy} & Stragegy for GSL connections: \texttt{closest}, \texttt{closest\_k} or \texttt{all\_visible} & \texttt{closest\_k}\\
     \hline
-    \texttt{---max-gsl-links} & Maximum GSL links per GS for \texttt{closet\_k} strategy & 8\\
+    \texttt{---max-gsl-links} & Maximum GSL links per GS for \texttt{closest\_k} strategy & 8\\
     \hhline{|=|=|=|}
     \texttt{---max-failures} & Maximum number $K$ of simultaneous link failures & 200\\
     \hline
@@ -530,9 +530,6 @@ In LEO satellite networks, packet routing cannot rely on heavy, high-latency dee
 
 The student model is a lightweight Multi-Layer Perceptron (MLP) that is distilled from the teacher model. It only takes local telemetry available at the current satellite and outputs routing decisions in microseconds without \todo{elaborate}flooding the graph state over the constellation. It is defined in \texttt{ml\_model/src/student\_model.py}.
 
-\todo[inline]{Description and reasoning behind the 3 layers}
-\todo[inline]{Insert table of layers in \texttt{model\_structure.md}}
-
 The architecture is a 3-layer fully connected network $\texttt{fc1}\to\texttt{fc2}\to\texttt{fc3}$ (figure \ref{fig:student_diagram}). A single hidden layer is not enough as the model would struggle to resolve complex multi-link combinations (e.g., when the primary and secondary port are both simultaneously down, requiring a non-intuitive detour). On the flip side, adding too many layers would increase memory bandwidth and inference latency.
 
 \begin{figure}[htbp]
@@ -694,9 +691,9 @@ $$
 This is a \todo{check chord and geodesic}chord distance in normalized coordinates, not a geodesic surface distance. It gives the model a sense of how far the destination still is.
 
 \subsection{Directional Port Cosines}
-For each port $p$, with neighbour position $n_p$:\todo{check formula}
+For each port $p$, with neighbour position $n_p$:
 $$
-\cos_p = unit(n_p - curr) \cdot unit(dst - curr)
+\cos_p = \text{unit}(n_p - \text{curr}) \cdot \text{unit}(dst - \text{curr})
 $$
 Range is $[-1, 1]$:
 \begin{itemize}
@@ -725,7 +722,7 @@ This adds information that the cosine lacks: two ports can have similar directio
 
 \subsection{Relative Orbital Plane Distance}
 $$
-|\texttt{plane\_dst} - \texttt{plane\_curr}| / \texttt{max\_plane}
+\frac{|\texttt{plane\_dst} - \texttt{plane\_curr}|}{\texttt{max\_plane}}
 $$
 This is $0$ when both nodes are in the same plane, and grows as the destination moves to another orbital plane. It is also $0$ when either endpoint is a ground station. It helps the model choose between intra-plane and inter-plane neighbours.
 
@@ -811,38 +808,38 @@ The \texttt{verify\_routing.py} script is the comprehensive evaluation and valid
 
 Table \ref{tab:metrics}\todo{Update table metrics and values} summarizes the metrics that are evaluated.
 {\renewcommand{\arraystretch}{1.3}
-\begin{xltabular}{\textwidth}{|l|X|c|}
+\begin{xltabular}{\textwidth}{|X|X|}
         \hline
-        \textbf{Metric}             & \textbf{Description}                                                            & \textbf{Target}  \\
-        \hhline{|=|=|=|}
+        \textbf{Metric}             & \textbf{Description} \\
+        \hhline{|=|=|}
         \endhead
-        Per-Hop accuracy            & Accuracy of individual next-hop port predictions against Dijkstra labels        & $\sim$100\% \\
+        Per-Hop accuracy            & Accuracy of individual next-hop port predictions against Dijkstra labels\\
         \hline
-        Delivery Rate               & Percentage of end-to-end packets reaching destination & $\sim$100\%     \\
+        Delivery Rate               & Percentage of end-to-end packets reaching destination\\
         \hline
-        Reachable Delivery Rate     & Percentage of end-to-end packets reaching destination, evaluated only on physically reachable destinations     & $\sim$100\%   \\
+        Reachable Delivery Rate     & Percentage of end-to-end packets reaching destination, evaluated only on physically reachable destinations\\
         \hline
-        Isolated Inference Latency (median / p95) & Median and 95th percentile of a single batch-1 forward pass on a pre-built feature vector, measured on CPU with one thread after warm-up. It is the model's compute cost, isolated from the evaluator.         & $<$ 1 ms            \\
+        Isolated Inference Latency (median / p95) & Median and 95th percentile of a single batch-1 forward pass on a pre-built feature vector, measured on CPU with one thread after warm-up. It is the model's compute cost, isolated from the evaluator\\
         \hline
-        Call Time (in-situ, diagnostic) & Wall-clock time of the model call as observed inside the packet-walk evaluator. It includes runtime, wrapper and cache effects around the call and depends on evaluator state, so it is not a property of the model.         & -            \\
+        Call Time (in-situ, diagnostic) & Wall-clock time of the model call as observed inside the packet-walk evaluator. It includes runtime, wrapper and cache effects around the call and depends on evaluator state, so it is not a property of the model\\
         \hline
-        Model Invocations & Number of times the model was used to predict an output port.         & -            \\
+        Model Invocations & Number of times the model was used to predict an output port\\
         \hline
-        Average Model Invocations & Average number of hops per route in which the model was used to predict an output port      & -            \\
+        Average Model Invocations & Average number of hops per route in which the model was used to predict an output port \\
         \hline
-        Average Path Stretch (Global Oracle) & Ratio of actual path length vs. optimal shortest path length, evaluated agains the global Dijkstra algorithm                    & 1.0$\times$            \\
+        Average Path Stretch (Global Oracle) & Ratio of actual path length vs. optimal shortest path length, evaluated agains the global Dijkstra algorithm \\
         \hline
-        Average Path Stretch (Local Oracle) & Ratio of actual path length vs. optimal shortest path length, evaluated agains the local Dijkstra algorithm & 1.0$\times$            \\
+        Average Path Stretch (Local Oracle) & Ratio of actual path length vs. optimal shortest path length, evaluated agains the local Dijkstra algorithm \\
         \hline
-        Path Match (Global Oracle) & Fraction of physically reachable routes whose full node sequence exactly equals the global Dijkstra path                  & -            \\
+        Path Match (Global Oracle) & Fraction of physically reachable routes whose full node sequence exactly equals the global Dijkstra path\\
         \hline
-        Path Match (Local Oracle) & Fraction of physically reachable routes whose full node sequence exactly equals the local Dijkstra path                     & -            \\
+        Path Match (Local Oracle) & Fraction of physically reachable routes whose full node sequence exactly equals the local Dijkstra path\\
         \hline
-        Physical Drop Rate  & Packets dropped due to no usable egress port found or selection of a failed link                           & $\sim$0\%                    \\
+        Physical Drop Rate  & Packets dropped due to no usable egress port found or selection of a failed link \\
         \hline
-        Routing Loop Rate           & Percentage of routes resulting in loops (flagged by the loop detector)                           & $\sim$0\%                    \\
+        Routing Loop Rate           & Percentage of routes resulting in loops (flagged by the loop detector)\\
         \hline
-        TTL Exceeded Rate           & Packets exceeding max TTL without reaching destination                & $\sim$0\%                    \\
+        TTL Exceeded Rate           & Packets exceeding max TTL without reaching destination \\
         \hline
     \caption{Key Metrics Calculated}
     \label{tab:metrics}
