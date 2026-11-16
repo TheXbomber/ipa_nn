@@ -38,7 +38,7 @@ In this theses we use Machine Learning as an alternative solution to the problem
 \section{LEO Satellite Constellation Routing}
 
 \todo[inline]{Orbital Mechanics and Topologies (Walker Delta constellations, Intra-plane / Inter-plane ISLs)}
-Low Earth Orbit (LEO) satellite constellations are becoming increasingly popular due to their ability to provide global coverage with high bandwidth and low latency. These satellites fly close to the Earth, quickly orbiting the planet. While this close proximity offers significant advantages in terms of signal strength and reduced transmission delay, it also presents unique challenges related to coverage continuity and inter-satellite link establishment.
+Low Earth Orbit (LEO) satellite constellations are becoming increasingly popular due to their ability to provide global coverage with high bandwidth and low latency. These satellites fly close to the Earth, quickly orbiting the planet. While this close proximity offers significant advantages in terms of signal strength and reduced transmission delay, it also presents unique challenges related to coverage continuity and inter-satellite link establishment. It is thus necessary to devise specialized dynamic routing strategies for this case \cite{cao2022dynamic}.
 
 A Walker Delta constellation is an organized grid of circular satellite orbits that are spread evenly and are placed at the same height and inclination.
 
@@ -102,31 +102,62 @@ where $S=N/P$ is the number of satellites per plane.
     The routing algorithm assumes propagation latency is the primary metric:
     \begin{itemize}
         \item Edge weights are assigned as the Euclidean distance (in meters) between nodes.
-        \item \texttt{RoutingSolver} uses Dijkstra's algorithm to compute shortest paths.
+        \item \texttt{RoutingSolver} uses Dijkstra's algorithm \cite{dijkstra1959note} to compute shortest paths.
         \item Propagation delays are calculated by dividing the path distance by the speed of light: $$
                 \text{Latency (ms)} = \frac{\text{Distance (m)}}{c} \times 1000$$
         \item Local routing tables (next-hop mapping tables) are computed for every node in the graph using a single-source Dijkstra tree.
     \end{itemize}
 }
 
-\todo[inline]{Traditional Routing Paradigms: Shortest Path First (Dijkstra), Contact Graph Routing (CGR), Segment Routing.}
+
+\subsection{Traditional Routing Paradigms}
+Traditional routing provides three reference points for this work, although they
+are not mutually exclusive: they address path computation, time-varying topology,
+and forwarding state, respectively.
+
+\emph{Shortest-path-first (SPF)} routing computes a least-cost path over the current graph
+with Dijkstra's algorithm \cite{dijkstra1959note}. In a LEO constellation it is
+usually applied to a sequence of topology snapshots, and the route is recomputed
+when the snapshot changes or when a link fails. This is the baseline used here:
+the Global Oracle is Dijkstra's algorithm on the complete snapshot, and the Local Oracle
+repairs the path after each discovered failure.
+
+\emph{Contact Graph Routing (CGR)} targets delay-tolerant space networks, where links are
+intermittent and their availability is known in advance. It searches a time-expanded
+contact graph so that a route can exploit contacts that are not yet active and can
+store the packet until the next contact \cite{araniti2015contact}. This thesis does
+not use a contact plan: each snapshot is treated as a static graph and the packet
+must be forwarded continuously.
+
+\emph{Segment Routing (SR)} is a forwarding mechanism rather than a path-computation
+algorithm. The ingress node encodes the path as an ordered list of segments in the
+packet header, and core nodes forward on the active segment without per-flow state
+\cite{rfc8402}. It shows that header-carried routing
+information can be deployed at line rate, which is the same deployment assumption
+behind Intelligent Packets. The difference is what the header carries: SR carries
+a path encoding, whereas IPA carries a model that computes the next hop from local
+state.
 
 \section{Deep Learning for Network Routing}
 
 \todo[inline]{Neural Algorithmic Reasoning and Data-Driven Routing.}
 
-\todo[inline]{Graph Neural Networks (GNNs) and Graph Convolutional Networks (GCNs) in communication networks.}
+\todo[inline]{Decide what to keepand what to remove}
+
+Graph Neural Networks (GNNs) generalise deep learning to graph-structured data by repeatedly aggregating messages along the edges \cite{wu2021comprehensive}. GraphSAGE learns inductive node representations from sampled fixed-size neighbourhoods \cite{hamilton2017inductive}, and Graph Attention Networks weight each neighbour with a learned attention coefficient \cite{velickovic2018graph}.
+
+The Graph Convolutional Network (GCN) used by the teacher is the first-order spectral simplification of this message-passing scheme \cite{kipf2017semi}. In communication networks, GNNs have been used to model and optimise routing in software-defined networks \cite{rusek2020routenet}, and several works target LEO mega-constellations specifically: GRLR combines a GNN with reinforcement learning \cite{zhang2025grlr}, Shi et al.\ couple a GNN with a deep Q-network \cite{shi2024lowearth}, and recent surveys discuss the open challenges of GNN-based routing optimisation \cite{jiang2024graph}. Deep reinforcement learning has also been applied to service-function-constrained routing in LEO mega-constellations \cite{chen2025deep}.
 
 \section{Intelligent Packet Architecture (IPA)}
 
 \todo[inline]{IPA architecture}
-Rather than relying on global routing tables or centralized controllers to recompute paths when links fail, Intelligent Packets (IPA) carry compact Machine Learning models directly inside their packet headers. At each hop, the router extracts the packet's carried weights, feeds them the local runtime state, and performs a forward inference. The model autonomously selects the next best egress port or drops the packet.
+Rather than relying on global routing tables or centralized controllers to recompute paths when links fail, Intelligent Packets (IPA) carry compact Machine Learning models directly inside their packet headers \cite{polverini2026intelligentPacketsEmbeddingMachineLearningModelsIntoNetworkPackets}. At each hop, the router extracts the packet's carried weights, feeds them the local runtime state, and performs a forward inference. The model autonomously selects the next best egress port or drops the packet. This requires programmable data planes that can parse custom headers and execute the carried model at forwarding time, an execution model enabled by languages such as P4 \cite{bosshart2014p4}.
 
 \section{Knowledge Distillation (KD)}
 
 \todo[inline]{Teacher-Student Paradigm (Hinton et al.).}
 
-We use Knowledge Distillation to solve a fundamental trade-off between high-capacity graph routing intelligence and the severe hardware, MTU, and microsecond latency constraints of satellite on-board routers. Satellite switches operate on space-grade, low-power processing hardware with strict operational requirements: per-hop forwarding lookup decisions must execute in under 1 millisecond.
+We use Knowledge Distillation \cite{hinton2015distillingknowledgeneuralnetwork,gou2021knowledge} to solve a fundamental trade-off between high-capacity graph routing intelligence and the severe hardware, MTU, and microsecond latency constraints of satellite on-board routers. Satellite switches operate on space-grade, low-power processing hardware with strict operational requirements: per-hop forwarding lookup decisions must execute in under 1 millisecond.
 
 If we train a small Student MLP directly on standard supervised shortest-path labels (e.g., one-hot target $[0, 1, 0, 0, 0, 0, 0, 0]$ for Port 1) we encounter several issues:
 \begin{itemize}
@@ -165,7 +196,7 @@ We generate a dataset consisting of a satellite constellation and feed it to a M
 
 We use a teacher-student Knowledge Distillation \cite{hinton2015distillingknowledgeneuralnetwork} framework. Figure \ref{fig:pipeline_schema} shows the entire pipeline.
 
-The resulting student model is converted and quantized, making it ready for deployment.
+The resulting student model is converted and quantized \cite{jacob2018quantization,gholami2021survey}, making it ready for deployment.
 \begin{figure}[htbp]
     \centering
     \begin{tikzpicture}[
@@ -526,7 +557,7 @@ $$
 The teacher therefore treats next-hop selection as an 8-class classification problem by using a softmax over the 8 canonical ports.
 
 \section{Student Model: Lightweight Multilayer Perceptron (MLP)}
-In LEO satellite networks, packet routing cannot rely on heavy, high-latency deep learning models. Routing decisions must be executed in microseconds to avoid buffer bloadt and queueing latency in space as satellite run processors with strictly limited cache. As such, the model must never require global link-state flood packets and must decide using only what the current satellite can sense locally.
+In LEO satellite networks, packet routing cannot rely on heavy, high-latency deep learning models. Routing decisions must be executed in microseconds to avoid buffer bloat and queueing latency in space as satellite run processors with strictly limited cache \cite{cao2022dynamic}. As such, the model must never require global link-state flood packets and must decide using only what the current satellite can sense locally.
 
 The student model is a lightweight Multi-Layer Perceptron (MLP) that is distilled from the teacher model. It only takes local telemetry available at the current satellite and outputs routing decisions in microseconds without \todo{elaborate}flooding the graph state over the constellation. It is defined in \texttt{ml\_model/src/student\_model.py}.
 
@@ -791,10 +822,15 @@ With $\alpha=0.4$, the student loss is:
 \chapter{Implementation and Simulation Platform}
 
 \section{Software and Hardware Environment}
+The models, datasets and routing utilities are implemented in Python.
 
-\todo[inline]{PyTorch, PyTorch Geometric (PyG), NetworkX, ONNX Runtime.}
+The teacher and student models, the distillation loop and the latency benchmarks use PyTorch \cite{paszke2019pytorch}; graph conversion, snapshot batching and message passing use PyTorch Geometric (PyG) \cite{fey2019fastgraphrepresentationlearning}.
 
-\todo[inline]{Hardware configuration (NVIDIA GPU / CPU benchmarking setup).}
+Model training was executed locally with an NVIDIA GPU implementing NVIDIA CUDA \cite{nvidia2007cuda}.
+
+Topology construction, Dijkstra's algorithm and path analysis use the NetworkX library \cite{hagberg2008networkx}. 
+
+Deployment uses ONNX Runtime as the inference engine \cite{onnxruntime}, with models exported from PyTorch and quantized as described later in this chapter.
 
 \section{Automated Evaluation Pipeline}
 
