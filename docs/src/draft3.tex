@@ -2,113 +2,124 @@
 
 \section{Motivation and Context}
 
-\todo[inline]{Rise of LEO Megaconstellations (Starlink, Kuiper, OneWeb) for global broadband communications.}
-\todo[inline]{Challenges of LEO dynamics: high orbital speeds, frequent link disconnections, physical topology changes, and radiation/hardware failures.}
-In recent times the need for satellites has increased due to the rising usage of the Low Earth Orbit (LEO). Due to its lower altitude, constellations launched in this orbit require a larger number of satellites, since each satellite would cover a smaller area compared to a satellite in a higher orbit and an orbit is completed in less time.
+Low Earth Orbit (LEO) satellite constellations are becoming an increasingly attractive way to provide global broadband connectivity. A LEO satellite flies a few hundred kilometres above the Earth, so its signal travels a much shorter distance than that of a geostationary satellite. This reduces propagation delay and improves the link budget. The trade-off is coverage: each satellite observes only a small area of the Earth at any instant and completes an orbit in roughly 90 to 110 minutes. A global service therefore requires a large constellation, with satellites organised into multiple orbital planes. Commercial deployments such as Starlink \cite{ali2026starlink}, Kuiper and OneWeb have made such constellations a reality and have renewed interest in the networking problems that come with them.
 
-The large amount of satellites alongside their rapid movement constitute a challenge for routing. The links between satellites are constantly and rapidly changing throughout an orbit and the number of hops taken may be increased. Because of this there is a need for specialized routing algorithms that can function efficiently and accurately.
+The large number of satellites, together with their rapid movement, constitutes a challenge for routing. The links between satellites change continuously throughout an orbit, and the number of hops needed to reach a destination may increase or decrease as the topology evolves. Dedicated routing algorithms are therefore needed to operate efficiently and accurately in this environment \cite{cao2022dynamic}.
 
-On top of frequent link disconnections and pyshical topology changes, hardware failures may also constitue a big issue due to their unpredicatble appeareance which can negatively affect a constellation.
+On top of frequent link disconnections and physical topology changes, hardware failures may also constitute a serious issue. Their unpredictable appearance can degrade connectivity and negatively affect the performance of the constellation.
 
-Lately we have also observed the rise of Artificial Intelligence and its itroduction in our everyday lives. It constitues a very powerful tool that can help us automate processes that would otherwise be quite complex and/or time consuming for humans or, even, machines. One could thus think to leverage the power of such a tool to devise more effective solutions to existing problems.
+In recent years we have also witnessed the rise of Artificial Intelligence and its introduction into everyday life. It is a powerful tool that can automate processes that would otherwise be complex or time-consuming. It is therefore natural to ask whether such tools can be leveraged to devise more effective solutions to existing problems.
 
-In this theses we use Machine Learning as an alternative solution to the problem of routing in LEO satellite constellations.
+This thesis uses Machine Learning as an alternative approach to the problem of routing in LEO satellite constellations.
 
 \section{Problem Statement}
 
-\todo[inline]{Limitations of traditional routing protocols (OSPF/IS-IS overhead, slow convergence under link failure).}
+Traditional routing protocols were designed for networks whose topology changes slowly. Link-state protocols such as OSPF and IS-IS flood topology updates to every router, and each router rebuilds a forwarding table from the resulting view of the network. In a LEO constellation, links appear and disappear on a timescale of seconds, and a single link failure can invalidate many paths at once. The resulting flood of updates consumes bandwidth and processing time, and the network may still be converging while the topology has already changed again \cite{cao2022dynamic,stock2022distributedOnDemandRoutingForLEOMegaConstellations}. A forwarding decision must instead be produced locally, within the per-hop budget, from the state available at the router.
 
-\todo[inline]{The compute and MTU payload constraints of satellite switch ASICs vs. the high computational cost of Graph Neural Networks (GNNs).}
+A second constraint is the forwarding hardware. Satellite switches operate on space-grade processors with limited compute, memory and energy, and a per-hop decision must complete well below one millisecond to avoid queueing delay. A Graph Neural Network (GNN) can exploit the full constellation graph and produce near-optimal next hops, but a full-graph forward pass requires the complete topology and message passing over all nodes, which is too expensive to repeat at every hop. A small local model is cheap enough, but it observes only the current node and its neighbours, so it does not automatically inherit the global view that makes the GNN accurate.
+
+A third constraint is the packet header. In the Intelligent Packet architecture that motivates this work, the routing model travels with the packet, and its input features must also be carried or reconstructed at each hop \cite{polverini2026intelligentPacketsEmbeddingMachineLearningModelsIntoNetworkPackets}. The Maximum Transmission Unit (MTU) therefore limits how much state and how many features can be used.
+
+The central problem of this thesis is therefore to obtain the routing quality of a global, graph-based policy while making each forwarding decision locally, in microseconds, from a compact feature vector that fits in a packet header.
 
 \section{Research Objectives and Scope}
 
-\todo[inline]{Design an end-to-end Machine Learning routing architecture for LEO satellite networks.}
+The goal of this thesis is to design and evaluate an end-to-end Machine Learning routing architecture for LEO satellite networks. The work has four objectives:
+\begin{itemize}
+    \item design a pipeline that generates constellation snapshots, computes optimal next-hop labels with Dijkstra's algorithm, and trains routing models on the result;
+    \item distill the global topology awareness of a GCN teacher into a lightweight MLP student that decides from local per-hop features;
+    \item reduce the per-hop feature vector through feature tiering and quantization, in order to favor the model's execution on satellite chips and so that the information carried in the packet header stays within the MTU while routing quality is preserved, if we decide embed the model within the packet header;
+    \item evaluate the approach on per-hop decision accuracy, end-to-end packet delivery, path stretch against the Dijkstra oracles, and inference latency.
+\end{itemize}
 
-\todo[inline]{Distill global topology awareness from a GCN Teacher to an MLP Student.}
-
-\todo[inline]{Optimize per-hop feature vectors (Feature Tiering) to minimize MTU header payload overhead.}
-
-\todo[inline]{Evaluate performance across per-hop decision accuracy, end-to-end packet delivery, path stretch, and inference latency.}
+The scope of the work is simulation-based. The evaluation uses a synthetic Walker Delta constellation with a fixed eight-port switch model, ground stations and injected link failures. Hardware deployment, real orbital trajectories and traffic congestion are outside the scope of this thesis. The latency figures are host-side measurements and conservative projections, not measurements on a flight processor.
 
 \section{Thesis Organization}
-\todo[inline]{Summary of chapters}
+
+The remainder of this thesis is organised as follows.
+\begin{itemize}
+    \item \emph{Chapter 2} reviews the background on LEO constellations, traditional and learning-based routing, the Intelligent Packet architecture, and Knowledge Distillation.
+    \item \emph{Chapter 3} describes the system architecture and methodology: dataset generation, the GCN teacher, the MLP student, its per-hop features, and the distillation objective.
+    \item \emph{Chapter 4} presents the implementation and the simulation platform, including the evaluation pipeline and the interactive simulator.
+    \item \emph{Chapter 5} reports the experimental results on routing quality and inference latency.
+    \item \emph{Chapter 6} discusses some key aspects of the work and outlines the limitations of the study.
+    \item \emph{Chapter 7} concludes the thesis and describes future work.
+\end{itemize}
+   
 
 \chapter{Background and Related Work}
 
 \section{LEO Satellite Constellation Routing}
 
-\todo[inline]{Orbital Mechanics and Topologies (Walker Delta constellations, Intra-plane / Inter-plane ISLs)}
-\todo[inline]{Add some figures}
-Low Earth Orbit (LEO) satellite constellations are becoming increasingly popular due to their ability to provide global coverage with high bandwidth and low latency. These satellites fly close to the Earth, quickly orbiting the planet. While this close proximity offers significant advantages in terms of signal strength and reduced transmission delay, it also presents unique challenges related to coverage continuity and inter-satellite link establishment. It is thus necessary to devise specialized dynamic routing strategies for this case \cite{cao2022dynamic}.
+\emph{Low Earth Orbit (LEO)} satellite constellations are becoming increasingly popular due to their ability to provide global coverage with high bandwidth and low latency. These satellites fly close to the Earth, quickly orbiting the planet. While this close proximity offers significant advantages in terms of signal strength and reduced transmission delay, it also presents unique challenges related to coverage continuity and inter-satellite link establishment. It is thus necessary to devise specialized dynamic routing strategies for this case \cite{cao2022dynamic,stock2022distributedOnDemandRoutingForLEOMegaConstellations}.
 
-A Walker Delta constellation is an organized grid of circular satellite orbits that are spread evenly and are placed at the same height and inclination.
+\subsection{Reference Frames}
+\todo[inline]{Add pictures}
+A \emph{Walker Delta constellation} is an organized grid of circular satellite orbits that are spread evenly and are placed at the same height and inclination. With respect to the Earth, we can define three separate reference frames: \emph{Earth-Centered Inertial (ECI)}, \emph{Earth-Centered, Earth-Fixed (ECEF)}, and \emph{Topocentric-Horizon}  \cite{weber_reference_frames}. We are interested in the first two.
 
-With respect to the Earth, we can define three separate reference frames \cite{weber_reference_frames}: "Earth-Centered Inertial (ECI)", "Earth-Centered, Earth-Fixed (ECEF)", and "Topocentric-Horizon". We are interested in the first two.
+The \emph{ECI frame} is an inertial frame centered at the Earth's center. The $Z$ axis points towards the North Pole and the plane described by the $X$ and $Y$ axes is the equatorial plane. Since the frame is inertial, it is fixed in place.
 
-The Earth-Centered Inertial (ECI) frame is an inertial frame centered at the Earth's center. The Z axis points towards the North Pole and the plane described by the X and Y axes is in the same plane as the equator. Since the frame is inertial, it is fixed in place.
+The \emph{ECEF frame} is a non-inertial frame. The origin is still fixed at the Earth's center, but the axes rotate at the same rate as the surface of the Earth. The $z$ axis points toward the North Pole and the $x$ axis intersects the equator and the prime meridian. The ECEF frame is used throughout this work because it gives a common reference for satellites and ground stations.
 
-The Earth-Centered, Earth Fixed (ECEF) frame is a non-inertial frame. The origin still fixed at the Earth's center but the axes rotate at the same rate as the surface of the Earth. The z axis points toward the North Pole and the x axis intersects the equator and the prime meridian
-
-A walker pattern constellation is described \cite{guan2020optimalWalkerConstellationForGlobalNavigation,walker1984satellite} by three integers:
+\subsection{Walker Pattern Constellations}
+A Walker pattern constellation is described by three integers \cite{guan2020optimalWalkerConstellationForGlobalNavigation,walker1984satellite}:
 \begin{itemize}
     \item $N$, the total number of satellites in the constellation;
     \item $P$, the number of orbital planes;
-    \item $F$ the phasing parameter, which represents the relative spacing between satellites in adjacent planes.
+    \item $F$, the phasing parameter, which represents the relative spacing between satellites in adjacent planes.
 \end{itemize}
-Additionally, we can also include the inclination $i$ of the planes and altitude $h$ of the satellites.
+Additionally, we can also include the inclination $i$ of the planes and the altitude $h$ of the satellites.
 
-Satellites are uniformly distributed in space. Given a satellite $j$ on plane $i$, the right ascension of the ascening nodes (RAAN) and the mean anomaly are described by the following formulas:
+Satellites are uniformly distributed in space. Given a satellite $j$ on plane $i$, the \emph{right ascension of the ascending node (RAAN)} and the \emph{mean anomaly} are described by the following formulas:
 $$\Omega_{ij}=\frac{2\pi}{P}(i-1)$$
 $$M_{ij}=\frac{2\pi}{S}(j-1)+\frac{2\pi}{N}F(i-1)$$
 where $S=N/P$ is the number of satellites per plane.
 
-\todo[inline]{Need to decided how to include the parts in tboxes as they were just copied directly from old draft.}
+\subsection{Satellite Links}
+The constellation is connected by three kinds of links:
+\begin{itemize}
+    \item \emph{intra-plane ISLs} join consecutive satellites in the same orbital plane;
+    \item \emph{inter-plane ISLs} join satellites in adjacent planes;
+    \item \emph{ground-to-satellite links (GSLs)} join satellites to Earth stations.
+\end{itemize}
+Intra-plane links are the most stable, because the relative geometry within a plane changes slowly. Inter-plane links are more dynamic: their length varies with latitude and each single link may be active for short amounts of time. GSLs are available only while the satellite is above the station's minimum elevation. Figure \ref{fig:link_types} shows the two inter-satellite types.
 
-\tbox{}{
-    \cite{stock2022distributedOnDemandRoutingForLEOMegaConstellations}
-    The current position of a satellite is typically represented
-    using the six Keplerian elements, also known as classical orbital
-    elements. Most important are the longitude of the ascending
-    node $\Omega$ and the true anomaly $v$. Since the orbits are circular, the true anomaly is undefined, as the periapsis cannot be uniquely determined.
-    The semi-major axis $a$ and inclination $alpha$, are equal for all satellites.
-    We define a satellite's altitude $h$ relative to the surface of the Earth, i.e., the orbit radius is equal to the sum of $h$ and the Earth's semi-major axis $r_a=6378.137$ km as specified in the WGS84 reference system.
+\clfig{satellite_link_types.png}{.5}{Intra-plane and inter-plane inter-satellite links around one reference satellite in a LEO constellation. GSLs are not shown.}{fig:link_types}
+
+\todo[inline]{Decide how to add these}
+
+\tbox{Orbital position}{
+    The current position of a satellite is typically represented using the six Keplerian elements \cite{stock2022distributedOnDemandRoutingForLEOMegaConstellations}, also known as classical orbital elements. Most important are the longitude of the ascending node $\Omega$ and the true anomaly $v$. Since the orbits are circular, the true anomaly is undefined, as the periapsis cannot be uniquely determined. The semi-major axis $a$ and inclination $\alpha$ are equal for all satellites. We define a satellite's altitude $h$ relative to the surface of the Earth, i.e., the orbit radius is equal to the sum of $h$ and the Earth's semi-major axis $r_a=6378.137$ km as specified in the WGS84 reference system.
 }
 
-\tbox{}{
-    To verify if two satellites or a satellite and a ground station can communicate without Earth blocking the signal, the function
-    \texttt{line\_of\_sight\_exists}
-    computes the closest distance from the center of Earth (origin $[0,0,0]$) to the line segment connecting them.
+\tbox{Line-of-sight check}{
+    To verify if two satellites, or a satellite and a ground station, can communicate without the Earth blocking the signal, the function \texttt{line\_of\_sight\_exists} computes the closest distance from the center of the Earth (origin $[0,0,0]$) to the line segment connecting them.
 
     Let the positions be $\mathbf{p}_1$ and $\mathbf{p}_2$, with direction vector $\mathbf{d} = \mathbf{p}_2 - \mathbf{p}_1$:
     \begin{itemize}
-        \item The projection parameter of the closest point is: $$\lambda = -\frac{\mathbf{p}_1 \cdot \mathbf{d}}{|\mathbf{d}|^2}$$
-        \item Clamping $\lambda \in [0, 1]$ finds the closest point $\mathbf{p}_{\text{closest}} = \mathbf{p}_1 + \lambda_{\text{clamped}}\mathbf{d}$ on the line segment.
-        \item If $|\mathbf{p}_{\text{closest}}|^2 < R_{\text{blockage}}^2$, the Earth blocks the link.
-        \item The parameter \texttt{earth\_radius\_margin} defaults to Earth's radius + $80\text{ km}$ to model atmospheric signal attenuation/blockage.
+        \item the projection parameter of the closest point is $\lambda = -\frac{\mathbf{p}_1 \cdot \mathbf{d}}{|\mathbf{d}|^2}$;
+        \item clamping $\lambda \in [0, 1]$ gives the closest point $\mathbf{p}_{\text{closest}} = \mathbf{p}_1 + \lambda_{\text{clamped}}\mathbf{d}$ on the segment;
+        \item if $|\mathbf{p}_{\text{closest}}|^2 < R_{\text{blockage}}^2$, the Earth blocks the link;
+        \item the parameter \texttt{earth\_radius\_margin} defaults to the Earth's radius plus $80$ km, to model atmospheric attenuation.
     \end{itemize}
 }
 
-\tbox{}{
-    The Network topology incorporates three types of communication links:
+\tbox{Communication links}{
+    The network topology incorporates three types of communication links:
     \begin{itemize}
-        \item Intra-plane ISLs: Fixed loops connecting each satellite to its forward and backward neighbors in the same plane.
-        \item Inter-plane ISLs: Cross-plane connections. The strategy can be:
-            \begin{itemize}
-                \item grid: Connecting satellite $s$ in plane $p$ to satellite $s$ in plane $p+1$.
-                \item closest: Dynamically searching for the closest line-of-sight satellite in the adjacent plane.
-            \end{itemize}
-        \item Ground-to-Satellite Links (GSLs): Links between ground terminals and satellites. A link is only valid if the satellite's elevation angle is above the minimum threshold (e.g., $10^\circ$). The strategy can connect to all visible satellites (\texttt{all\_visible}) or only the single closest one (\texttt{closest}).
+        \item intra-plane ISLs: fixed loops connecting each satellite to its forward and backward neighbours in the same plane;
+        \item inter-plane ISLs: cross-plane connections, built either on a \emph{grid} (satellite $s$ in plane $p$ connects to satellite $s$ in plane $p+1$) or on the \emph{closest} line-of-sight satellite in the adjacent plane;
+        \item ground-to-satellite links (GSLs): links between ground terminals and satellites, valid only if the satellite's elevation angle is above the minimum threshold ($25^\circ$ in this work); they connect either all visible satellites (\texttt{all\_visible}) or only the closest one (\texttt{closest}).
     \end{itemize}
 }
 
-\tbox{}{
+\tbox{Propagation latency and routing tables}{
     The routing algorithm assumes propagation latency is the primary metric:
     \begin{itemize}
-        \item Edge weights are assigned as the Euclidean distance (in meters) between nodes.
-        \item \texttt{RoutingSolver} uses Dijkstra's algorithm \cite{dijkstra1959note} to compute shortest paths.
-        \item Propagation delays are calculated by dividing the path distance by the speed of light: $$
-                \text{Latency (ms)} = \frac{\text{Distance (m)}}{c} \times 1000$$
-        \item Local routing tables (next-hop mapping tables) are computed for every node in the graph using a single-source Dijkstra tree.
+        \item edge weights are the Euclidean distance, in metres, between nodes;
+        \item \texttt{RoutingSolver} uses Dijkstra's algorithm \cite{dijkstra1959note} to compute shortest paths;
+        \item propagation delay is obtained by dividing the path distance by the speed of light, $\text{Latency (ms)} = \frac{\text{Distance (m)}}{c} \times 1000$;
+        \item local next-hop tables are computed for every node from a single-source Dijkstra tree.
     \end{itemize}
 }
 
@@ -122,7 +133,7 @@ and forwarding state, respectively.
 with Dijkstra's algorithm \cite{dijkstra1959note}. In a LEO constellation it is
 usually applied to a sequence of topology snapshots, and the route is recomputed
 when the snapshot changes or when a link fails. This is the baseline used here:
-the Global Oracle is Dijkstra's algorithm on the complete snapshot, and the Local Oracle
+the \emph{Global Oracle} is Dijkstra's algorithm on the complete snapshot, and the \emph{Local Oracle}
 repairs the path after each discovered failure.
 
 \emph{Contact Graph Routing (CGR)} targets delay-tolerant space networks, where links are
@@ -143,54 +154,46 @@ state.
 
 \section{Deep Learning for Network Routing}
 
-\todo[inline]{Neural Algorithmic Reasoning and Data-Driven Routing.}
+Classical routing algorithms compute a path by searching the graph. A data-driven alternative is to learn the decision from examples: Dijkstra's algorithm provides exact next-hop labels for each snapshot, and a model is trained to reproduce them. At inference time the model replaces the search with a fixed number of arithmetic operations. This is a form of neural algorithmic reasoning in which a network learns to imitate an algorithm rather than being programmed with it. The main risk is generalisation: a model trained on a limited set of topologies may behave poorly on unseen ones, so the training distribution and the input representation matter as much as the architecture.
 
-\todo[inline]{Decide what to keepand what to remove}
+\todo[inline]{Might want to remove some of these}
+\emph{Graph Neural Networks (GNNs)} generalise deep learning to graph-structured data by repeatedly aggregating messages along the edges \cite{wu2021comprehensive}. \emph{GraphSAGE} learns inductive node representations from sampled fixed-size neighbourhoods \cite{hamilton2017inductive}, and \emph{Graph Attention Networks} weight each neighbour with a learned attention coefficient \cite{velickovic2018graph}.
 
-Graph Neural Networks (GNNs) generalise deep learning to graph-structured data by repeatedly aggregating messages along the edges \cite{wu2021comprehensive}. GraphSAGE learns inductive node representations from sampled fixed-size neighbourhoods \cite{hamilton2017inductive}, and Graph Attention Networks weight each neighbour with a learned attention coefficient \cite{velickovic2018graph}.
-
-The Graph Convolutional Network (GCN) used by the teacher is the first-order spectral simplification of this message-passing scheme \cite{kipf2017semi}. In communication networks, GNNs have been used to model and optimise routing in software-defined networks \cite{rusek2020routenet}, and several works target LEO mega-constellations specifically: GRLR combines a GNN with reinforcement learning \cite{zhang2025grlr}, Shi et al.\ couple a GNN with a deep Q-network \cite{shi2024lowearth}, and recent surveys discuss the open challenges of GNN-based routing optimisation \cite{jiang2024graph}. Deep reinforcement learning has also been applied to service-function-constrained routing in LEO mega-constellations \cite{chen2025deep}.
+\todo[inline]{Might also want to remove some of these works}
+The \emph{Graph Convolutional Network (GCN)} used by the teacher is the first-order spectral simplification of this message-passing scheme \cite{kipf2017semi}. In communication networks, GNNs have been used to model and optimise routing in software-defined networks \cite{rusek2020routenet}, and several works target LEO mega-constellations specifically: GRLR combines a GNN with reinforcement learning \cite{zhang2025grlr}, Shi et al.\ couple a GNN with a deep Q-network \cite{shi2024lowearth}, and recent surveys discuss the open challenges of GNN-based routing optimisation \cite{jiang2024graph}. Deep reinforcement learning has also been applied to service-function-constrained routing in LEO mega-constellations \cite{chen2025deep}.
 
 \section{Intelligent Packet Architecture (IPA)}
 
-\todo[inline]{IPA architecture}
 Rather than relying on global routing tables or centralized controllers to recompute paths when links fail, Intelligent Packets (IPA) carry compact Machine Learning models directly inside their packet headers \cite{polverini2026intelligentPacketsEmbeddingMachineLearningModelsIntoNetworkPackets}. At each hop, the router extracts the packet's carried weights, feeds them the local runtime state, and performs a forward inference. The model autonomously selects the next best egress port or drops the packet. This requires programmable data planes that can parse custom headers and execute the carried model at forwarding time, an execution model enabled by languages such as P4 \cite{bosshart2014p4}.
+
+The architecture separates what must be global from what can stay local. The policy is trained offline and travels with the packet, while the per-hop decision uses the state observable at the router. An updated policy can therefore be introduced without reconfiguring the control plane of every satellite. The practical limits are the header size, which bounds the model and its features, and the per-hop compute budget, which bounds the model's arithmetic cost. These two limits motivate the small student model and the feature tiering studied in this thesis. Further developments of the IPA architecture have reconsidered the idea of embedding the model withing the packet header, as such this work does not place focus on ensuring the size of the model can fit within the MTU.
 
 \section{Knowledge Distillation (KD)}
 
-\todo[inline]{Teacher-Student Paradigm (Hinton et al.).}
+Knowledge Distillation trains a compact student model to reproduce the behaviour of a larger teacher \cite{hinton2015distillingknowledgeneuralnetwork,gou2021knowledge}. The teacher is first trained on the complete task, here with access to the full topology graph. The student is then trained on the teacher's softened output distribution rather than only on the hard label. This addresses the trade-off between high-capacity graph routing intelligence and the hardware, MTU and latency constraints of satellite on-board routers, whose per-hop decisions must execute in under one millisecond.
 
-We use Knowledge Distillation \cite{hinton2015distillingknowledgeneuralnetwork,gou2021knowledge} to solve a fundamental trade-off between high-capacity graph routing intelligence and the severe hardware, MTU, and microsecond latency constraints of satellite on-board routers. Satellite switches operate on space-grade, low-power processing hardware with strict operational requirements: per-hop forwarding lookup decisions must execute in under 1 millisecond.
+A hard one-hot target, such as $[0,1,0,0,0,0,0,0]$ for port 1, only states which port was optimal at that timestep. It says nothing about the second-best port, about a port that leads to a slightly longer detour, or about a port that would create a loop. When a link fails, a student trained only on hard labels has no calibrated ranking for the remaining ports, so its fallback choice can be poor.
 
-If we train a small Student MLP directly on standard supervised shortest-path labels (e.g., one-hot target $[0, 1, 0, 0, 0, 0, 0, 0]$ for Port 1) we encounter several issues:
-\begin{itemize}
-    \item the hard target only tells the network which single port was optimal at that exact timestep;
-    \item it provides zero information about secondary or tertiary backup paths (e.g., whether Port 2 is a 95\% optimal alternative vs. a 0\% dead-end/looping port);
-    \item when a link fails in a dynamic network, a model trained on hard labels has uncalibrated logits for the remaining ports, causing it to pick random fallbacks that create loops or packet drops.
-\end{itemize}
-
-The Teacher Model (a Graph Convolutional Network trained with full topology graph visibility) outputs temperature-scaled soft probability distributions over all 8 ports:
-$$p_i^T = \frac{\exp(z^{\text{teacher}}_i / T)}{\sum_j \exp(z^{\text{teacher}}_j / T)}$$
-\todo[inline]{check and explain formula}
-where $T > 1.0$ is the distillation temperature.
+The teacher, a GCN trained with full graph visibility, instead outputs a temperature-scaled distribution over the eight ports:
+$$p_i^{(T)} = \frac{\exp(z_i^{\text{teacher}}/T)}{\sum_{j=0}^{7}\exp(z_j^{\text{teacher}}/T)},$$
+where $z_i^{\text{teacher}}$ is the teacher logit for port $i$ and $T>1$ is the distillation temperature. Raising $T$ flattens the distribution: the target port remains the most likely, but the other ports keep a visible probability, so their relative ordering can be learned. At $T=1$ the expression is the ordinary softmax. In this work, a default temperature of $T=4$ is used.
 
 \tbox{Example Probability Distribution Output from Teacher}{
     \begin{align*}
         \text{Port 1 (Primary Shortest Path): } 70.0\%  &\Rightarrow \text{Best primary route}\\
         \text{Port 2 (Optimal Reroute Backup): } 22.0\%  &\Rightarrow \text{Best fallback if Port 1 fails}\\
-        \text{Port 0 (Suboptimal Detour): }  7.0\%  &\Rightarrow \text{Acceptable long detour}\\
-        \text{Port 3 (Dangerous Loop / Drop): }  0.1\%  &\Rightarrow\text{Poor choice}\\
+        \text{Port 0 (Suboptimal Detour): }  7.5\%  &\Rightarrow \text{Acceptable long detour}\\
+        \text{Port 3 (Dangerous Loop / Drop): }  0.5\%  &\Rightarrow \text{Poor choice}\\
     \end{align*}
 }
 
-These soft probabilities encode "Dark Knowledge", the relative quality and ranking hierarchy across all available outgoing ports.
+These soft probabilities encode \emph{dark knowledge}: the relative quality and ranking of all outgoing ports, not only the identity of the best one.
+\todo[inline]{Explain the formula better}
+During distillation training (\texttt{ml\_model/training/distill\_student.py}), the student is optimised with a combined loss:
+$$\mathcal{L} = \alpha\, T^2\, D_{\mathrm{KL}}(p^{(T)} \,\|\, q^{(T)}) + (1-\alpha)\,\mathcal{L}_{\mathrm{CE}}(\mathbf{z}_S, y),$$
+where $p^{(T)}$ and $q^{(T)}$ are the temperature-scaled teacher and student distributions, $y$ is the Dijkstra label, and $\alpha$ balances the two terms. The KL term transfers the teacher's ranking, while the cross-entropy term keeps the student anchored to the correct port. The $T^2$ factor compensates for the gradient scaling caused by dividing the logits by $T$. In this work $T=4$ and $\alpha=0.4$ by default.
 
-During distillation training (\texttt{ml\_model/training/distill\_student.py}), the Student MLP is optimized using a combined loss function:
-$$\mathcal{L}_{\text{total}} = \alpha \cdot T^2 \cdot D_{\text{KL}}\left(\text{Softmax}\left(\frac{\mathbf{z}_T}{T}\right), \text{Softmax}\left(\frac{\mathbf{z}_S}{T}\right)\right) + (1 - \alpha) \cdot \mathcal{L}_{\text{CrossEntropy}}(\mathbf{z}_S, y)$$
-\todo[inline]{explain the formula}
-Thanks to this the student learns not just top-1 accuracy, but the relative ranking of all 8 ports. Furthermore, when a link breaks in the data plane and port 1 is down, the router masks that port and selects the highest-ranked port that is still available.
-
-\todo[inline]{Dark Knowledge, Temperature Scaling ($\tau$), and KL-Divergence Loss.}
+Because the KL term trains the full distribution, the student learns not only top-1 accuracy but the relative ranking of all eight ports. When a link fails in the data plane, the router masks the unavailable port and selects the highest-ranked remaining port, which is the behaviour that a hard-label model does not learn.
 
 \chapter{System Architecture and Methodology}
 
