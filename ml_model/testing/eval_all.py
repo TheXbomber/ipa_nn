@@ -50,8 +50,8 @@ def main():
     routing_group.add_argument("--routing-mode", "--mode", type=str, default="loose_pif", choices=["loose_pif", "strict_pif", "full_ipa"], help="Routing mode: 'loose_pif' (table-first, return to table after failure), 'strict_pif' (table-first, stick to model after failure), 'full_ipa' (always use model).")
     routing_group.add_argument("--max-hops", "--ttl", type=int, default=100, help="Maximum TTL/hops for packet walk simulation (default: 100).")
     routing_group.add_argument("--target-destination", "--target-dst", type=str, default=None, help="Target a specific destination node ID (e.g. 'Sydney', 'Tokyo'). If set or auto-detected, end-to-end evaluation will target this destination.")
-    routing_group.add_argument("--loop-mode", type=str, default="off", choices=["off", "observe", "avoid", "terminate"], help="Loop handling: 'off' = stateless (no path history, no loop metric; default), 'observe' = stateless routing with loop metrics, 'avoid' = visited-node logit penalty, 'terminate' = penalty plus route termination (legacy --detect-loops).")
-    routing_group.add_argument("--detect-loops", action="store_true", default=False, help="Deprecated alias for --loop-mode terminate.")
+    routing_group.add_argument("--loop-mode", type=str, default="off", choices=["off", "observe", "avoid", "terminate"], help="Loop handling: 'off' = stateless (no path history, no loop metric; default), 'observe' = stateless routing with loop metrics, 'avoid' = visited-node logit penalty, 'terminate' = penalty plus route termination.")
+    routing_group.add_argument("--detect-loops", action="store_true", default=False, help=argparse.SUPPRESS)
 
     eval_group.add_argument("--seed", type=int, default=None, help="Optional random seed for validation dataset split (default: None for random unseeded split).")
     eval_group.add_argument("--max-routes", type=int, default=100, help="Maximum routes per snapshot to simulate (default: 100, set 0 for all routes)")

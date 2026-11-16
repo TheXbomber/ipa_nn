@@ -255,8 +255,7 @@ python satellite_simulator/interactive_simulator.py \
 
 Useful flags: `--auto` (auto-play), `--delay`, `--loop-mode {off,observe,avoid,terminate}`,
 `--allow-gs-relays`, `--visualization/--viz [file]`, `--no-visualization`, `--multi-snap`,
-`--num-snaps`. `--detect-loops` is a deprecated alias for `--loop-mode terminate`. Both `.pt` and
-`.onnx` models are accepted; the checkpoint type is auto-detected.
+`--num-snaps`. Both `.pt` and `.onnx` models are accepted; the checkpoint type is auto-detected.
 
 At startup the simulator measures the model's **isolated latency** (batch 1, CPU, one thread,
 warm-up excluded) and shows it in the HUD and final summary. The per-hop **call time** is the
@@ -388,7 +387,6 @@ end-to-end routes simulated per snapshot.
 
 The default is `off`. `off` and `observe` keep routing stateless; `observe` additionally reports loop
 events, and is the mode to use when evaluating a deployment that carries no visited-node state.
-`--detect-loops` is a deprecated alias for `--loop-mode terminate`.
 
 `--latency-device` selects the device used for model inference during the walk. `auto` (default) keeps
 PyTorch on GPU when available; `cpu` forces single-threaded host inference. Per-hop call time is

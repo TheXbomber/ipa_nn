@@ -38,6 +38,7 @@ In this theses we use Machine Learning as an alternative solution to the problem
 \section{LEO Satellite Constellation Routing}
 
 \todo[inline]{Orbital Mechanics and Topologies (Walker Delta constellations, Intra-plane / Inter-plane ISLs)}
+\todo[inline]{Add some figures}
 Low Earth Orbit (LEO) satellite constellations are becoming increasingly popular due to their ability to provide global coverage with high bandwidth and low latency. These satellites fly close to the Earth, quickly orbiting the planet. While this close proximity offers significant advantages in terms of signal strength and reduced transmission delay, it also presents unique challenges related to coverage continuity and inter-satellite link establishment. It is thus necessary to devise specialized dynamic routing strategies for this case \cite{cao2022dynamic}.
 
 A Walker Delta constellation is an organized grid of circular satellite orbits that are spread evenly and are placed at the same height and inclination.
@@ -60,6 +61,8 @@ Satellites are uniformly distributed in space. Given a satellite $j$ on plane $i
 $$\Omega_{ij}=\frac{2\pi}{P}(i-1)$$
 $$M_{ij}=\frac{2\pi}{S}(j-1)+\frac{2\pi}{N}F(i-1)$$
 where $S=N/P$ is the number of satellites per plane.
+
+\todo[inline]{Need to decided how to include the parts in tboxes as they were just copied directly from old draft.}
 
 \tbox{}{
     \cite{stock2022distributedOnDemandRoutingForLEOMegaConstellations}
@@ -192,11 +195,10 @@ Thanks to this the student learns not just top-1 accuracy, but the relative rank
 \chapter{System Architecture and Methodology}
 
 \section{Overall System Overview}
+The general pipeline of the work is described in \ref{fig:pipeline_schema}.
 We generate a dataset consisting of a satellite constellation and feed it to a ML model.
-
-We use a teacher-student Knowledge Distillation \cite{hinton2015distillingknowledgeneuralnetwork} framework. Figure \ref{fig:pipeline_schema} shows the entire pipeline.
-
-The resulting student model is converted and quantized \cite{jacob2018quantization,gholami2021survey}, making it ready for deployment.
+We then train two ML models through a Teacher-Student Knowledge Distillation \cite{hinton2015distillingknowledgeneuralnetwork} framework. 
+The resulting Student model is converted and quantized \cite{jacob2018quantization,gholami2021survey}, making it ready for deployment.
 \begin{figure}[htbp]
     \centering
     \begin{tikzpicture}[
@@ -334,20 +336,20 @@ The \texttt{generate\_dataset.py} script simulates a Walker Delta constellation 
     \hline
     \texttt{---hybrid-ratio, ---hybrid-split} & Fraction of failures that are targeted in \textsl{hybrid} failure strategy & 0.5\\
     \hline
-    \caption{\texttt{generate\_dataset.py} - Command Line Arguments}
+    \caption{Command Line Arguments of the \texttt{generate\_dataset.py}. Obtained by running the script with the \texttt{---help} argument.}
     \label{tab:sat_generator_parameters}
 \end{xltabular}}
 
 \tbox{Example usages of \texttt{generate\_dataset.py}}{
     Default run, fixed 960/40/1 Walker constellation, 6 random GS, 200 hybrid 50\% link failures:\\
-    \texttt{python3 generate\_dataset.py --dir data}\\
+    \texttt{python3 generate\_dataset.py ---dir data}\\
 
-    Random Walker constellation per run (seed 42):\\
-    \texttt{python3 generate\_dataset.py --dir data --runs 5 --random-constellation --seed 42}
+    Random Walker constellation per run (seed 42) with fixed GS from JSON file:\\
+    \texttt{python3 generate\_dataset.py ---dir data ---runs 5 ---random-constellation ---seed 42 ---stations stations.json}
 }\todo{check}
 
 \subsection{Constellation}
-The Generator can create a Walker constellation and allows the tweaking of the following parameters:
+The Generator creates a Walker constellation, allowing the tweaking of the following parameters:
 \begin{itemize}
     \item number of satellites;
     \item number of orbital planes;
@@ -356,7 +358,9 @@ The Generator can create a Walker constellation and allows the tweaking of the f
     \item altitude.
 \end{itemize}
 
-By default, it generates a reference Walker Delta constellation with the following parameters: 960 satellites in 24 orbital planes, phasing 1, 53° inclination and 550 km altitude, mimicking the \todo{Check}Starlink Shell 1 constellation \cite{ali2026starlink}.
+By default, it generates a reference Walker Delta constellation with the following parameters: 960 satellites in 40 orbital planes, phasing 1, 53° inclination and 550 km altitude, mimicking the Starlink Shell 1 constellation at a reduced scale \cite{ali2026starlink}.
+
+\todo[inline]{Also need to decide how to include this part}
 
 \tbox{}{
     For global navigation
@@ -367,7 +371,7 @@ By default, it generates a reference Walker Delta constellation with the followi
     six visible satellites for an elevation angle above 7 degrees with one Walker constellation.
 }
 
-Alternatively, it can generate a Walker constellation with randomized parameters for every run when the \texttt{---random-constellation} argument is passed in the command line .
+Alternatively, it can generate a Walker constellation with randomized parameters for every run when the \texttt{---random-constellation} argument is passed in the command line.
 
 \subsection{Network Topology}
 In regards to network topology, these are the configurable parameters:
@@ -378,14 +382,18 @@ In regards to network topology, these are the configurable parameters:
     \item GSL connection strategy.
 \end{itemize}
 
-The default maximum ISL distance is 4500 km and the minimum GSL elevation threshold is 25°.\todo{add reference}
+The simulator defaults to a maximum ISL distance of 4500 km and a minimum
+GSL elevation of 25°. The elevation mask follows the 25° minimum elevation
+used by Starlink user terminals \cite{ali2026starlink}. The ISL cap is a
+design choice below the approximately 5016 km geometric visibility limit of
+the 550 km shell, which excludes near-horizon links with a poor link budget.
 
 We can choose from 5 strategies for how a satellite forms an inter-plane link.
 \begin{itemize}
     \item \textbf{Grid}: satellite $s$ in plane $p$ connects to satellite $s$ in plane $p+1 \mod P$; regular grid-like wiring.
     \item \textbf{Closest}: each satellite connects to up to 2 nearest line-of-sight satellites in any other plane, using multi-pass matching (default).
     \item \textbf{Closest on Adjacent Planes}: each satellite connects to its closest line-of-sight satellite in the adjacent plane $p+1$.
-    \item \textbf{Furthest}: Same as closest, but selects the farthest eligible satellites instead of the nearest.
+    \item \textbf{Furthest}: same as closest, but selects the farthest eligible satellites instead of the nearest.
     \item \textbf{None}: no inter-plane ISLs are created; only intra-plane rings and GSLs remain.
 \end{itemize}
 
@@ -449,7 +457,7 @@ The dataset can be visualized in an HTML file via the \texttt{demo.py} script. B
 
 The teacher model is based on a Graph Convolutional Network (GCN) \cite{kipf2017semi}, an architecture that is capable of processing graph-structured data and learning routing policies from the connectivity of the network.
 
-The model is trained on full graph snapshots and observes the entire constellation's topology and multi-hop structure in a single forward pass. Its supervision comes from Dijkstra's algorithm run globally on the same snapshot, so the teacher is referred to as the \emph{Global Oracle}: it sees the whole graph and is taught the globally optimal next hop, not a locally repaired one.
+The model is trained on full graph snapshots and observes the entire constellation's topology and multi-hop structure in a single forward pass. Its supervision comes from Dijkstra's algorithm run globally on the same snapshot, referred to as the \emph{Global Oracle}: it sees the whole graph and is taught the globally optimal next hop, not a locally repaired one.
 
 The network takes as input the full constellation topology graph obtained from the orbital simulator and calculates the optimal next hop for each packet query. Concretely, the input is:
 \begin{itemize}
@@ -459,7 +467,7 @@ The network takes as input the full constellation topology graph obtained from t
 \end{itemize}
 With $|V| \approx 985$ nodes the full snapshot has a graph diameter of about 14 hops.
 
-The teacher model is defined in \texttt{ml\_model/src/model.py}. It is \todo{insert size comparison table}much larger than the student model and operates on the full graph. It comprises 9 layers mapped over 3 stages, as shown in figure \ref{fig:teacher_diagram}. After projecting the 6 node features to 256 dimensions, six GCN layers propagate information along the edges. Each layer therefore extends the receptive field by one hop, so a single forward pass aggregates information from at most a 6-hop neighbourhood; this is not an unbounded global receptive field, and nodes farther than 6 hops contribute only indirectly through the stacked layers. \todo{Review this next part}The final decision is produced from a 517-dimensional pair representation,
+The teacher model is defined in \texttt{ml\_model/src/model.py}. It is \todo{insert size comparison table} larger than the student model and operates on the full graph. It comprises 9 layers mapped over 3 stages, as shown in figure \ref{fig:teacher_diagram}. After projecting the 6 node features to 256 dimensions, six GCN layers propagate information along the edges. Each layer therefore extends the receptive field by one hop, so a single forward pass aggregates information from at most a 6-hop neighbourhood; this is not an unbounded global receptive field, and nodes farther than 6 hops contribute only indirectly through the stacked layers. \todo{Review this next part}The final decision is produced from a 517-dimensional pair representation,
 $$
 \bigl[\mathbf{h}_{\text{src}},\ \mathbf{h}_{\text{dst}},\ \Delta\mathbf{p},\ \lVert\Delta\mathbf{p}\rVert,\ \Delta\text{plane}\bigr],
 $$
@@ -524,7 +532,7 @@ probability for each possible output port.
         \path [line] (step2) -- (step3);
 
     \end{tikzpicture}
-    \caption{Teacher Model Diagram}
+    \caption{Teacher Model Diagram. The teacher comprises 9 layers divided in 3 stages and produces 8 logits corresponding to the 8 satellite ports.}
     \label{fig:teacher_diagram}
 \end{figure}
 
@@ -544,22 +552,36 @@ probability for each possible output port.
 \end{xltabular}}
 
 \subsection{Loss Function}
-The Teacher model uses unweighted cross-entropy as loss function.
-For one hop with logits $z$ and target port $y$:
-\todo[inline]{explain both formulas better}
+The teacher treats next-hop selection as an 8-class classification problem. For each query it outputs one raw score (logit) $z_j$ per output port, and the port chosen by the Global Oracle is the target class $y \in \{0,\dots,7\}$.
+
+The softmax converts the scores into a probability distribution over the eight ports:
 $$
-\mathcal{L}_{\text{CE}} = -\log \left(\frac{e^{z_y}}{\sum_{j=0}^{7} e^{z_j}}\right)
+p_j = \frac{e^{z_j}}{\sum_{k=0}^{7} e^{z_k}}.
 $$
-With PyTorch's default \texttt{reduction="mean"}, the batch loss is the mean over all queries:
+The cross-entropy loss is the negative log-probability assigned to the correct port:
 $$
-\mathcal{L} = \frac{1}{N}\sum_{i=1}^{N}\left(-\log p_{i,y_i}\right)
+\mathcal{L}_{\text{CE}} = -\log p_y.
 $$
-The teacher therefore treats next-hop selection as an 8-class classification problem by using a softmax over the 8 canonical ports.
+Minimising it pushes $p_y$ towards 1, i.e.\ it makes the oracle's port the most likely output.
+
+A snapshot contains $Q$ hop queries. PyTorch's \texttt{CrossEntropyLoss} with its default \texttt{reduction="mean"} averages the per-query loss:
+$$
+\mathcal{L} = \frac{1}{Q}\sum_{i=1}^{Q} -\log p_{i,y_i}.
+$$
+No class weights or label smoothing are used, so every query contributes equally. The implementation combines the softmax and logarithm for numerical stability. Cross-entropy is used because the output is a categorical choice, and the resulting probabilities are what the distillation stage later softens. Records whose oracle action is \texttt{DROP} are excluded, since the model has eight port outputs and no DROP class.
 
 \section{Student Model: Lightweight Multilayer Perceptron (MLP)}
-In LEO satellite networks, packet routing cannot rely on heavy, high-latency deep learning models. Routing decisions must be executed in microseconds to avoid buffer bloat and queueing latency in space as satellite run processors with strictly limited cache \cite{cao2022dynamic}. As such, the model must never require global link-state flood packets and must decide using only what the current satellite can sense locally.
+In LEO satellite networks, routing decisions must be made in microseconds on
+space-grade processors with limited cache \cite{cao2022dynamic}. The model must
+therefore avoid depending on a global link-state database, which traditional
+link-state routing maintains by flooding topology updates to every node.
 
-The student model is a lightweight Multi-Layer Perceptron (MLP) that is distilled from the teacher model. It only takes local telemetry available at the current satellite and outputs routing decisions in microseconds without \todo{elaborate}flooding the graph state over the constellation. It is defined in \texttt{ml\_model/src/student\_model.py}.
+The Student model is a lightweight MLP distilled from the teacher. Unlike the
+teacher, which consumes a full graph snapshot, it uses only the state
+available at the current satellite: interface status, its own position, the
+destination position and the geometry of its immediate neighbours. It therefore
+does not require the constellation-wide topology to be flooded to every satellite,
+and it returns a next-hop decision in microseconds. The model is defined in \texttt{ml\_model/src/student\_model.py}.
 
 The architecture is a 3-layer fully connected network $\texttt{fc1}\to\texttt{fc2}\to\texttt{fc3}$ (figure \ref{fig:student_diagram}). A single hidden layer is not enough as the model would struggle to resolve complex multi-link combinations (e.g., when the primary and secondary port are both simultaneously down, requiring a non-intuitive detour). On the flip side, adding too many layers would increase memory bandwidth and inference latency.
 
@@ -614,7 +636,7 @@ The architecture is a 3-layer fully connected network $\texttt{fc1}\to\texttt{fc
         \path [line] (step2) -- (step3);
 
     \end{tikzpicture}
-    \caption{Student Model Diagram}
+    \caption{Student Model Diagram. The Student is a simple 3-layer MLP that takes a feature vector in input and returns 8 port logits.}
     \label{fig:student_diagram}
 \end{figure}
 
@@ -632,7 +654,7 @@ The architecture is a 3-layer fully connected network $\texttt{fc1}\to\texttt{fc
     \label{tab:student_model_parameters}
 \end{xltabular}}
 
-For activation we use the \todo{add reference}ReLU function. This choice is made for hardware efficiency as, unlike GELU or Sigmoid, ReLU requires only a single comparision instruction, $\max(0,x)$.
+For activation we use the ReLU function. This choice is made for hardware efficiency as, unlike GELU or Sigmoid, ReLU requires only a single comparision instruction, $\max(0,x)$ \cite{krizhevsky2012imagenet}.
 
 A very mild droput rate ($p = 0.05$) was introduced during training. High dropout ($p\ge0.2$) degraded routing precision on deterministic grid paths, while zero dropout caused the student to overfit to specific satellite IDs in the training set rather than learning generalized geometric navigation.
 
@@ -664,7 +686,7 @@ At inference the student receives only this vector. It has no graph, no adjacenc
         \hline
         Relative Orbital Plane Distance & 1 & Normalized difference between current plane and destination plane.\\
         \hline
-    \caption{Feature Set Description}
+    \caption{Feature Set Description. The input vector for the Student model is formed by a subset of these features.}
     \label{tab:features}
 \end{xltabular}}
 
@@ -680,14 +702,15 @@ One slot per physical port. The order is canonical: neighbours are sorted lexico
 Failed links still occupy their port slot. That keeps every other port-indexed feature aligned. The model can see that the port exists geometrically but is currently unusable.
 
 \subsection{Ingress Port}
+\todo[inline]{Might have to reword}
 Tells the model where the packet came from, which is important for avoiding immediate backtracks. It is encoded as:
 $$
-(\texttt{ingress\_port} + 1) / (\texttt{max\_degree} + 1) = (\texttt{port} + 1) / 9
+\frac{\texttt{ingress\_port} + 1}{\texttt{max\_degree} + 1} = \frac{\texttt{ingress\_port} + 1}{9}
 $$
-The $+1$ distinguishes "no ingress" at the source ($-1 \to 0$) from port $0$ ($0 \to 1/9$). A valid port $p$ maps to $(p+1)/9$.
+The $+1$ distinguishes ``no ingress'' at the source ($-1 \to 0$) from port $0$ ($0 \to 1/9$). A valid port $p$ maps to $(p+1)/9$. The denominator is $9$ because the encoding has nine possible values: the eight ports and the no-ingress sentinel. The states are therefore spaced uniformly at $0, 1/9, \dots, 8/9$.
 
 \subsection{Current Node Features}
-Six values:\todo{check effective radius}
+Six values:
 \begin{itemize}
     \item $x/\texttt{effective\_radius}$
     \item $y/\texttt{effective\_radius}$
@@ -697,16 +720,18 @@ Six values:\todo{check effective radius}
     \item $\texttt{sat\_idx}/\texttt{max\_sat\_idx}$
 \end{itemize}
 
+The effective radius in the position terms is the scale used to normalize ECEF coordinates. By default it is 7,000 km, close to the 6,921 km orbital radius of the 550 km-altitude constellation, so coordinates lie roughly in $[-1,1]$. \todo{Check if scale normalization is mentioned}With \texttt{---normalize-scale} it is computed per snapshot as the largest node radius, making the representation scale-invariant.
+
 To let the model distinguish a satellite hop from a ground-station hop and understand where it sits in the constellation, some choices were made:
 \begin{itemize}
-    \item positions are ECEF coordinates normalized to roughly $[-1, 1]$;
+    \item positions are ECEF coordinates normalized to roughly $[-1, 1]$, as explained above;
     \item \texttt{is\_satellite} is $1$ for a satellite and $0$ for a ground station;
     \item plane and satellite index describe the node's role in the Walker constellation;
     \item ground stations have no plane/satellite index, so those two features use the sentinel $-0.1$.
 \end{itemize}
 
 \subsection{Destination Node Features}
-Exactly the same six values, but for the destination. This is needed because the destination may be \todo{check}a ground station or a satellite, and because the model needs its absolute position as well as the relative direction.
+Exactly the same six values, but for the destination. In the generated dataset the destination is sampled from all nodes, so it may be a ground station or a satellite; the end-to-end evaluation, however, uses ground-station-to-ground-station routes. The destination features are needed because the model requires its absolute position, node type and orbital indices, not only the relative direction.
 
 \subsection{Relative Displacement}
 $$
@@ -719,7 +744,7 @@ The Euclidean length of that displacement:
 $$
 ||\texttt{dst\_xyz} - \texttt{curr\_xyz}||
 $$
-This is a \todo{check chord and geodesic}chord distance in normalized coordinates, not a geodesic surface distance. It gives the model a sense of how far the destination still is.
+This is the chord distance between the two nodes in normalized ECEF coordinates: the length of the straight segment joining their 3D positions. It is not the geodesic surface distance, i.e. the length of the shortest arc along the Earth's surface. For satellite links the chord is the line-of-sight propagation path, whereas the geodesic ignores altitude and follows the surface. For two ground stations the chord passes through the Earth and is only a relative-distance cue. The value is divided by the effective radius and is therefore dimensionless.
 
 \subsection{Directional Port Cosines}
 For each port $p$, with neighbour position $n_p$:
@@ -739,7 +764,7 @@ Unused ports are set to $-1.0$. This is the main feature deciding which neighbor
 \subsection{Port Distance Progress}
 For each port:
 $$
-\texttt{progress\_p} = (\texttt{d\_curr} - \texttt{d\_nbr\_p}) / \texttt{d\_curr}
+\texttt{progress\_p} = \frac{\texttt{d\_curr} - \texttt{d\_nbr\_p}}{\texttt{d\_curr}}
 $$
 where \texttt{d\_curr} is the current-node-to-destination distance and \texttt{d\_nbr\_p} is the neighbour-to-destination distance.
 
@@ -781,43 +806,36 @@ The \texttt{distill\_student.py} script allows the user to choose between 4 feat
         + Neighbor Port Distances to Dest (8)\newline
         + Relative Orbital Plane Distance (1) & 
         Adds explicit 3D euclidean distance gradients from each neighbor port and plane alignment for maximum routing resiliency and backup port ordering. \\ \hline
-    \caption{Feature Tier Options}
+    \caption{Feature Tier Options. These are the possible feature sets for the input feature vector of the Student model. Each tier includes all the features of the previous tiers, adding its own on top.}
     \label{tab:feature_tiers}
 \end{xltabular}}
 
 \section{Knowledge Distillation Loss Function}
-
-\todo[inline]{Formulation of combined loss: $$\mathcal{L}_{\text{total}} = \alpha \cdot \tau^2 \cdot \mathcal{L}_{\text{KL}}\left(\sigma(\mathbf{z}_t/\tau), \sigma(\mathbf{z}_s/\tau)\right) + (1-\alpha) \cdot \mathcal{L}_{\text{CE}}(y, \hat{y}_s)$$}
-
-The teacher and student distributions are softened with temperature $T$
+The teacher is frozen during distillation; only the student is updated. For each hop query, the teacher produces eight logits from the full graph snapshot and the student produces eight logits from its per-hop feature vector. A temperature $T>1$ flattens both distributions, so the non-target ports keep a non-negligible probability and the student can learn their relative ranking:
 $$
-p_j^T = \operatorname{softmax}(z^{\text{teacher}}_j / T), \qquad
-q_j^T = \operatorname{softmax}(z^{\text{student}}_j / T)
+p_j^{(T)} = \frac{\exp(z_j^{\text{teacher}}/T)}{\sum_{k=0}^{7}\exp(z_k^{\text{teacher}}/T)}, \qquad
+q_j^{(T)} = \frac{\exp(z_j^{\text{student}}/T)}{\sum_{k=0}^{7}\exp(z_k^{\text{student}}/T)}.
 $$
+Here $p_j^{(T)}$ is the teacher's probability for port $j$ and $q_j^{(T)}$ is the student's.
+
 \subsection{Soft Loss}
-The soft loss is the KL divergence from the teacher distribution to the student distribution:
+The soft loss is the KL divergence from the teacher distribution to the student distribution, $D_{\mathrm{KL}}(p^{(T)} \,\|\, q^{(T)})$:
 $$
-\mathcal{L}_{\text{soft}} = T^2 \sum_{j=0}^{7} p_j^T \log \left(\frac{p_j^T}{q_j^T}\right)
+\mathcal{L}_{\text{soft}} = T^2 \sum_{j=0}^{7} p_j^{(T)} \log\left(\frac{p_j^{(T)}}{q_j^{(T)}}\right).
 $$
-With PyTorch's \texttt{reduction="batchmean"}, training uses this per-query KL averaged over the queries in the batch.
-It teaches the student not just the correct port, but also the teacher's relative preference among the other ports. That matters for backup-port and detour decisions: the teacher may assign meaningful probability to a second-best port even when it is not the hard label.
-The $T^2$ factor compensates for the gradient scaling introduced by dividing logits by $T$, keeping the soft-loss gradient magnitude roughly comparable when $T$ changes.
+It is zero when the two distributions match and grows when the student assigns low probability to a port that the teacher considers likely. This transfers the teacher's relative preference among ports, including backup ports that are not the hard label. The $T^2$ factor compensates for the gradient scaling introduced by dividing the logits by $T$, so the soft term keeps a comparable gradient magnitude when $T$ changes. The implementation uses $T=4$ by default and averages the per-query KL over the $Q$ hop queries in the snapshot (PyTorch's \texttt{reduction="batchmean"}).
 
 \subsection{Hard Loss}
 $$
-\mathcal{L}_{\text{hard}} = -\log q_y
+\mathcal{L}_{\text{hard}} = -\log q_y,
 $$
-where $q$ is the ordinary student softmax at temperature 1 and $y$ is the Dijkstra-derived next-hop port. This keeps the student anchored to the ground-truth labels.
+where $q_j = \operatorname{softmax}(z_j^{\text{student}})$ is the student distribution at temperature $1$ and $y$ is the Dijkstra-derived next-hop port. This term keeps the student anchored to the ground-truth label. It is averaged over the same $Q$ queries.
 
 \subsection{Combined Loss}
 $$
-\mathcal{L} = \alpha \mathcal{L}_{\text{soft}} + (1-\alpha)\mathcal{L}_{\text{hard}}
+\mathcal{L} = \alpha \mathcal{L}_{\text{soft}} + (1-\alpha)\mathcal{L}_{\text{hard}}.
 $$
-With $\alpha=0.4$, the student loss is:
-\begin{itemize}
-    \item 40\% teacher-distillation loss;
-    \item 60\% hard-label cross-entropy.
-\end{itemize}
+With default $\alpha=0.4$, the objective is $40\%$ teacher distillation and $60\%$ hard-label cross-entropy.
 
 \chapter{Implementation and Simulation Platform}
 
@@ -877,15 +895,77 @@ Table \ref{tab:metrics}\todo{Update table metrics and values} summarizes the met
         \hline
         TTL Exceeded Rate           & Packets exceeding max TTL without reaching destination \\
         \hline
-    \caption{Key Metrics Calculated}
+    \caption{Key Metrics Calculated Key Metrics Calculated by the \texttt{eval\_all.py} and \texttt{verify\_routing.py} scripts.}
     \label{tab:metrics}
 \end{xltabular}}
 
-It is possible to evaluate multiple model checkpoints at once by using the\\\texttt{eval\_all.py} script. This script produces a table comparing the selected metrics, which can be exported to a markdown file.
+It is possible to evaluate multiple model checkpoints at once by using the\\\texttt{eval\_all.py} script. This script produces a table comparing the selected metrics, which can be exported to a markdown file. Table \ref{tab:eval_all_parameters} summarizes the command line arguments of the script. The \texttt{verify\_routing.py} script uses almost the same arguments.
+
+{\renewcommand{\arraystretch}{1.3}
+\begin{xltabular}{\textwidth}{|X|X|c|}
+    \hline
+    \textbf{Parameter} & \textbf{Description} & \textbf{Default} \\
+    \hhline{|=|=|=|}
+    \endhead
+    \texttt{---help, -h} & Show the help message and exit & - \\
+    \hhline{|=|=|=|}
+    \texttt{---dir, ---data, ---dataset, -d} & Space-separated dataset directories or files to evaluate & - \\
+    \hline
+    \texttt{---num-snaps} & Maximum number of snapshots to evaluate & All \\
+    \hline
+    \texttt{---eval-all, ---no-split} & Evaluate every snapshot instead of a random 80/20 validation subset & False \\
+    \hline
+    \texttt{---no-cache} & Disable the PyG disk cache and re-parse the raw JSONL files & False \\
+    \hhline{|=|=|=|}
+    \texttt{---models, -m} & Space-separated checkpoint paths or directories containing checkpoints & - \\
+    \hline
+    \texttt{---filter-models, ---filter} & Only evaluate models whose names contain all of these keywords & None (all) \\
+    \hline
+    \texttt{---filter-any, ---filter-or} & Match any of the filter keywords instead of all & False \\
+    \hhline{|=|=|=|}
+    \texttt{---routing-mode, ---mode} & Routing mode: \texttt{loose\_pif}, \texttt{strict\_pif} or \texttt{full\_ipa} & \texttt{loose\_pif} \\
+    \hline
+    \texttt{---max-hops, ---ttl} & Maximum TTL/hops for the packet walk & 100 \\
+    \hline
+    \texttt{---target-destination, ---target-dst} & Evaluate all routes towards one specific destination node & None \\
+    \hline
+    \texttt{---loop-mode} & Loop handling: \texttt{off}, \texttt{observe}, \texttt{avoid} or \texttt{terminate} & \texttt{off} \\
+    \hhline{|=|=|=|}
+    \texttt{---seed} & Seed for the random 80/20 validation split & None \\
+    \hline
+    \texttt{---max-routes} & Maximum routes per snapshot to simulate (0 = all) & 100 \\
+    \hline
+    \texttt{---only-model-routes, ---eval-model-only} & Only evaluate routes where the model decision was used at least once & False \\
+    \hline
+    \texttt{---eval-path-match, ---path-match} & Compute exact path match against the Global and Local Oracles (path stretch is always computed) & False \\
+    \hline
+    \texttt{---normalize-scale} & Use scale-invariant normalized features & False \\
+    \hline
+    \texttt{---latency-device} & Device for inference: \texttt{auto} (GPU if available) or \texttt{cpu} & \texttt{auto} \\
+    \hline
+    \texttt{---report-call-time} & Add the in-situ per-hop call time (diagnostic only) & False \\
+    \hline
+    \texttt{---latency-benchmark} & Add isolated forward-pass latency columns (batch 1, CPU, one thread) & False \\
+    \hline
+    \texttt{---latency-iterations} & Timed forward passes per model for \texttt{---latency-benchmark} & 2000 \\
+    \hline
+    \texttt{---latency-warmup} & Warm-up forward passes per model for \texttt{---latency-benchmark} & 200 \\
+    \hline
+    \texttt{---latency-inputs} & Number of real feature vectors used for \texttt{---latency-benchmark} & 256 \\
+    \hhline{|=|=|=|}
+    \texttt{---model-names, ---names, ---labels} & Custom display names, positional or as \texttt{key=value} pairs & None \\
+    \hline
+    \texttt{---rename} & Rename models using \texttt{key=value} mappings & None \\
+    \hline
+    \texttt{---save, ---save-md, ---save-output, ---output-md, -o} & Save the results as a markdown table, optionally to a given filepath & None \\
+    \hline
+    \caption{Command Line Arguments of the \texttt{eval\_all.py}. Obtained by running the script with the \texttt{---help} argument.}
+    \label{tab:eval_all_parameters}
+\end{xltabular}}
 
 \subsection{Isolated Inference Latency}
 \label{sec:latency_protocol}
-
+\todo[inline]{Check this section}
 The per-hop wall-clock time measured inside the packet-walk evaluator is not a portable property of the model. Around every call the evaluator builds the feature vector, converts tensors, applies port masking and advances the route. Those operations evict the model weights from cache and add runtime overhead, so the same checkpoint can appear several times slower in situ than in isolation.
 
 The isolated inference latency removes this environment. The model is given a pre-built input vector and only the forward pass is timed:
@@ -903,8 +983,6 @@ The protocol is implemented in \texttt{eval\_all.py} (\texttt{---latency-benchma
 The in-situ call time remains available through \texttt{---report-call-time}, but it is reported separately and treated as a diagnostic. Graph models (the GCN teacher) report no isolated latency: a full-snapshot forward computes embeddings for all nodes at once and is not comparable to a single MLP hop decision. Their backbone cost is amortised over every query made on that snapshot, so it belongs in a graph-specific measurement rather than in the per-hop column.
 
 \section{3D Interactive Routing Simulator}
-
-\todo[inline]{Real-time step-by-step packet walk visualization, port probability distribution dashboard, and HTML 3D trajectory exporter (\texttt{interactive\_simulator.py}).}
 The Interactive Simulator defined in\\\texttt{satellite\_simulator/interactive\_simulator.py} provides a real-time step-by-step packet walk visualization featuring the model's computed port probabilities, the chosen path, the isolated model latency, the in-situ per-hop call time and other metrics. It runs on a given dataset and model and computes a single source-to-destination path.
 
 The Simulator can also produce a HTML file featuring a 3D visualization of the computed path and the optimal path. The exported visualization can also include multiple timesteps that the user can switch between through the use of a slider.
@@ -947,7 +1025,7 @@ The Simulator can also produce a HTML file featuring a 3D visualization of the c
         \hline
         \texttt{---num-snaps} & Number of snapshost to simulate for multi-snapshot slider & All\\
         \hline
-    \caption{\texttt{interactive\_simulator.py} - Command Line Arguments}
+    \caption{- Command Line Arguments of the \texttt{interactive\_simulator.py} scripts. Obtained from running it with the \texttt{---help} flag.}
     \label{tab:interactive_sim_parameters}
 \end{xltabular}}
 
@@ -961,8 +1039,10 @@ The Simulator can also produce a HTML file featuring a 3D visualization of the c
     \texttt{python interactive\_simulator.py -m checkpoints/student.pt -d data ---src 12 ---dst 987 ---auto ---delay 0.1 ---no-viz}
 }
 
+\todo[inline]{Add some examples of 3D visualization with explanation}
+
 \section{Data Plane Masking and Safety Rules}
-To further improve results, the simulator applies some additional rules and strategies.
+To improve results, the simulator applies some additional rules and strategies.
 \subsection{Dynamic Port Fallback}
 If the model's top predicted interface is down, the packet is sent out through the next highest probability healthy interface to avoid a packet drop under a link failure.
 
@@ -989,13 +1069,11 @@ The \texttt{off} and \texttt{observe} modes are therefore strictly stateless, wh
 
 \section{Teacher vs. Student Performance Comparison}
 
-\todo[inline]{Table comparing GCN Teacher (128, 256) vs. Student MLP (32, 64).}
-
-\todo[inline]{Key Metrics: Per-hop accuracy, delivery rate, exact path match, path stretch, loop rate, and per-hop inference speed.}
+\todo[inline]{Table comparing GCN Teacher vs. Student MLP}
 
 \section{Inference Latency}
 \label{sec:latency_results}
-
+\todo[inline]{Check this section}
 Table \ref{tab:latency} reports the isolated latency of the three student artifacts measured on the same machine, together with the in-situ call time from a packet-walk evaluation with one snapshot and 100 routes on CPU. The student is the 42-feature, 256-hidden-unit MLP, with 45,020 parameters; the teacher used as the accuracy reference has 534,280 parameters.
 
 {\renewcommand{\arraystretch}{1.3}

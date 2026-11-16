@@ -239,7 +239,7 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
     #   off       - stateless: no path history is used and no loop metric is reported (default).
     #   observe   - stateless routing, but the walker records loop events for reporting.
     #   avoid     - visited-node logit penalty, no route termination.
-    #   terminate - visited-node penalty and route termination on loop (legacy --detect-loops).
+    #   terminate - visited-node penalty and route termination on loop.
     if loop_mode not in {"off", "observe", "avoid", "terminate"}:
         raise ValueError(f"Unknown loop_mode: {loop_mode!r}")
     if detect_loops is not None:  # Backwards compatibility with the old boolean flag.
@@ -717,8 +717,8 @@ if __name__ == "__main__":
     routing_group.add_argument("--routing-mode", "--mode", type=str, default="loose_pif", choices=["loose_pif", "strict_pif", "full_ipa"], help="Routing mode: 'loose_pif' (table-first, return to table after failure), 'strict_pif' (table-first, stick to model after failure), 'full_ipa' (always use model).")
     routing_group.add_argument("--max-hops", "--ttl", type=int, default=100, help="Maximum TTL/hops for packet walk simulation (default: 100).")
     routing_group.add_argument("--target-destination", "--target-dst", type=str, default=None, help="Target a specific destination node ID (e.g. 'Sydney', 'Tokyo'). If set or auto-detected, end-to-end evaluation will target this destination.")
-    routing_group.add_argument("--loop-mode", type=str, default="off", choices=["off", "observe", "avoid", "terminate"], help="Loop handling: 'off' = stateless (no path history, no loop metric; default), 'observe' = stateless routing with loop metrics, 'avoid' = visited-node logit penalty, 'terminate' = penalty plus route termination (legacy --detect-loops).")
-    routing_group.add_argument("--detect-loops", action="store_true", default=False, help="Deprecated alias for --loop-mode terminate.")
+    routing_group.add_argument("--loop-mode", type=str, default="off", choices=["off", "observe", "avoid", "terminate"], help="Loop handling: 'off' = stateless (no path history, no loop metric; default), 'observe' = stateless routing with loop metrics, 'avoid' = visited-node logit penalty, 'terminate' = penalty plus route termination.")
+    routing_group.add_argument("--detect-loops", action="store_true", default=False, help=argparse.SUPPRESS)
     routing_group.add_argument("--mask-dead-ports", dest="mask_dead_ports", action="store_true", default=True, help="Enable switch interface masking for dead links (default: True).")
     routing_group.add_argument("--no-mask-dead-ports", dest="mask_dead_ports", action="store_false", help="Disable switch interface masking.")
 

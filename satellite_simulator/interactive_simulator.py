@@ -34,7 +34,7 @@ class InteractiveRoutingSimulator:
         #   off       - stateless: no path history is used and no loop metric is reported (default).
         #   observe   - stateless routing, but the walker records loop events for reporting.
         #   avoid     - visited-node logit penalty, no route termination.
-        #   terminate - visited-node penalty and route termination on loop (legacy --detect-loops).
+        #   terminate - visited-node penalty and route termination on loop.
         if detect_loops is not None:  # Backwards compatibility with the old boolean flag.
             loop_mode = "terminate" if detect_loops else loop_mode
         if loop_mode not in {"off", "observe", "avoid", "terminate"}:
@@ -1699,8 +1699,8 @@ if __name__ == "__main__":
     route_group.add_argument("--routing-mode", "--mode", type=str, choices=["loose_pif", "strict_pif", "full_ipa"], default="loose_pif", help="Routing mode: 'loose_pif' (default, Proactive to IPA Fallback), 'strict_pif' (sticky fallback to NN model), or 'full_ipa' (always use NN model).")
     route_group.add_argument("--max-hops", "--ttl", type=int, default=100, help="Maximum TTL/hops for packet walk (default: 100).")
     route_group.add_argument("--allow-gs-relays", action=argparse.BooleanOptionalAction, default=False, help="Allow ground stations to act as intermediate relay hops (default: False).")
-    route_group.add_argument("--loop-mode", type=str, default="off", choices=["off", "observe", "avoid", "terminate"], help="Loop handling: 'off' = stateless (no path history, no loop metric; default), 'observe' = stateless routing with loop metrics, 'avoid' = visited-node logit penalty, 'terminate' = penalty plus route termination (legacy --detect-loops).")
-    route_group.add_argument("--detect-loops", action="store_true", default=False, help="Deprecated alias for --loop-mode terminate.")
+    route_group.add_argument("--loop-mode", type=str, default="off", choices=["off", "observe", "avoid", "terminate"], help="Loop handling: 'off' = stateless (no path history, no loop metric; default), 'observe' = stateless routing with loop metrics, 'avoid' = visited-node logit penalty, 'terminate' = penalty plus route termination.")
+    route_group.add_argument("--detect-loops", action="store_true", default=False, help=argparse.SUPPRESS)
 
     play_group.add_argument("--auto", action="store_true", help="Auto-play route walk to completion (default: False).")
     play_group.add_argument("--delay", type=float, default=0.5, help="Delay in seconds between steps during auto-play (default: 0.5).")
