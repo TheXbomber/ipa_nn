@@ -18,9 +18,9 @@ Traditional routing protocols were designed for networks whose topology changes 
 
 A second constraint is the forwarding hardware. Satellite switches operate on space-grade processors with limited compute, memory and energy, and a per-hop decision must complete well below one millisecond to avoid queueing delay. A Graph Neural Network (GNN) can exploit the full constellation graph and produce near-optimal next hops, but a full-graph forward pass requires the complete topology and message passing over all nodes, which is too expensive to repeat at every hop. A small local model is cheap enough, but it observes only the current node and its neighbours, so it does not automatically inherit the global view that makes the GNN accurate.
 
-A third constraint is the packet header. In the Intelligent Packet architecture that motivates this work, the routing model travels with the packet, and its input features must also be carried or reconstructed at each hop \cite{polverini2026intelligentPacketsEmbeddingMachineLearningModelsIntoNetworkPackets}. The Maximum Transmission Unit (MTU) therefore limits how much state and how many features can be used.
+A third constraint is the packet overhead. In the original Intelligent Packet architecture the routing model travels inside the packet header \cite{polverini2026intelligentPacketsEmbeddingMachineLearningModelsIntoNetworkPackets}; later variants relax this assumption and allow the model to be hosted by the router, so the model itself does not need to fit in the header. The per-hop features that the router cannot observe locally must still be carried, however, and the Maximum Transmission Unit (MTU) limits that payload. A compact model and a compact feature vector therefore remain desirable: they keep the per-packet overhead low and preserve the option of embedding the model in the header.
 
-The central problem of this thesis is therefore to obtain the routing quality of a global, graph-based policy while making each forwarding decision locally, in microseconds, from a compact feature vector that fits in a packet header.
+The central problem of this thesis is therefore to obtain the routing quality of a global, graph-based policy while making each forwarding decision locally, in microseconds, from a compact feature vector that keeps the per-packet payload within the MTU.
 
 \section{Research Objectives and Scope}
 
@@ -28,7 +28,7 @@ The goal of this thesis is to design and evaluate an end-to-end Machine Learning
 \begin{itemize}
     \item design a pipeline that generates constellation snapshots, computes optimal next-hop labels with Dijkstra's algorithm, and trains routing models on the result;
     \item distill the global topology awareness of a GCN teacher into a lightweight MLP student that decides from local per-hop features;
-    \item reduce the per-hop feature vector through feature tiering and quantization, in order to favor the model's execution on satellite chips and so that the information carried in the packet header stays within the MTU while routing quality is preserved, if we decide embed the model within the packet header;
+    \item reduce the per-hop feature vector through feature tiering and the model size through quantization, so that the student fits the satellite compute budget and, if the model is embedded in the header, the model and its features stay within the MTU;
     \item evaluate the approach on per-hop decision accuracy, end-to-end packet delivery, path stretch against the Dijkstra oracles, and inference latency.
 \end{itemize}
 
@@ -53,18 +53,20 @@ The remainder of this thesis is organised as follows.
 
 \emph{Low Earth Orbit (LEO)} satellite constellations are becoming increasingly popular due to their ability to provide global coverage with high bandwidth and low latency. These satellites fly close to the Earth, quickly orbiting the planet. While this close proximity offers significant advantages in terms of signal strength and reduced transmission delay, it also presents unique challenges related to coverage continuity and inter-satellite link establishment. It is thus necessary to devise specialized dynamic routing strategies for this case \cite{cao2022dynamic,stock2022distributedOnDemandRoutingForLEOMegaConstellations}.
 
+\clfig{leo_vs_meo.png}{.5}{Footprints of LEO (Low Earth Orbit) satellite versus MEO (Medium Earth Orbit) satellite.}{fig:leo_vs_meo}
+
 \subsection{Reference Frames}
 A \emph{Walker Delta constellation} is an organized grid of circular satellite orbits that are spread evenly and are placed at the same height and inclination. With respect to the Earth, we can define three separate reference frames: \emph{Earth-Centered Inertial (ECI)}, \emph{Earth-Centered, Earth-Fixed (ECEF)}, and \emph{Topocentric-Horizon}  \cite{weber_reference_frames}. We are mainly interested in the first two.
 
 The \emph{ECI frame} (figure \ref{fig:eci_frame}) is an inertial frame centered at the Earth's center. The $Z$ axis points towards the North Pole and the plane described by the $X$ and $Y$ axes is the equatorial plane. Since the frame is inertial, it is fixed in place.
 
-The \emph{ECEF frame} (figure \ref{fig:ecef_frame}) is a non-inertial frame. The origin is still fixed at the Earth's center, but the axes rotate at the same rate as the surface of the Earth. The $z$ axis points toward the North Pole and the $x$ axis intersects the equator and the prime meridian.
-
-Every 24 hours, the ECEF and ECI are aligned. The ECEF frame is used throughout this work because it gives a common reference for satellites and ground stations.
-
 \clfig{Earth_Centered_Inertial_Coordinate_System.png}{.5}{The Earth Centered Inertial coordinate system has its origin at the center of the Earth and is fixed with respect to the celestial sphere}{fig:eci_frame}
 
+The \emph{ECEF frame} (figure \ref{fig:ecef_frame}) is a non-inertial frame. The origin is still fixed at the Earth's center, but the axes rotate at the same rate as the surface of the Earth. The $z$ axis points toward the North Pole and the $x$ axis intersects the equator and the prime meridian.
+
 \clfig{ecef-to-eci.png}{.1}{The Earth-Centered, Earth-Fixed coordinate system is centered at the center of the Earth and rotates with the same angular velocity, such that the $x'$ axis always points through the intersection of the prime meridian and the equator. The angle betweem the $X$ axis in the ECI and the $x'$ axis in the ECEF is $\theta_G$.}{fig:ecef_frame}
+
+Every 24 hours, the ECEF and ECI are aligned. The ECEF frame is used throughout this work because it gives a common reference for satellites and ground stations.
 
 \subsection{Walker Pattern Constellations}
 A Walker pattern constellation is described by three integers \cite{guan2020optimalWalkerConstellationForGlobalNavigation,walker1984satellite}:
@@ -82,6 +84,8 @@ where $S=N/P$ is the number of satellites per plane.
 
 Each satellite follows a circular orbit, so its position is described by a reduced set of the six Keplerian elements \cite{stock2022distributedOnDemandRoutingForLEOMegaConstellations}: the semi-major axis $a$ (and therefore the altitude $h$) and the inclination $i$ are common to all satellites, while the RAAN $\Omega$ identifies the orbital plane and the mean anomaly $M$ identifies the satellite within that plane. For a circular orbit the argument of periapsis and the true anomaly are not uniquely defined, so the phase is expressed by the mean anomaly, as in the formulas above. The orbital radius is $a = R_E + h$, where $h$ is the altitude and $R_E = 6378.137$ km is the Earth's equatorial radius in the WGS84 reference system \cite{nima2000wgs84}.
 
+\clfig{sat_infrastructure.png}{.4}{The reference model: a constellation of satellites organized in circular obital planes. Each orbit has altitude $h_p$ and the $i$-th satellite's coordinates at time $t$ are denoted by $\mathbf{r}_i(t)$. The Euclidean distance between two satellites $i$ and $j$, at time $t$ is denoted by $d(i,j,t)=||\mathbf{r}_i(t)-\mathbf{r}_j(t)||$. In a similar fashion, the coordinates of a ground station at time $t$ are denoted by $\mathbf{r}_{GS}(t)$. $R_E$ represents the Earth's radius \cite{valente2025optimization}.}{fig:sat_infrastructure}
+
 \subsection{Satellite Links}
 The constellation is connected by three kinds of links:
 \begin{itemize}
@@ -97,9 +101,11 @@ Not every geometric neighbour is usable: a link is valid only if the straight se
 $$
 \lambda = \min\!\left(1, \max\!\left(0, -\frac{\mathbf{p}_1 \cdot (\mathbf{p}_2-\mathbf{p}_1)}{|\mathbf{p}_2-\mathbf{p}_1|^2}\right)\right).
 $$
-If the distance of this point from the Earth's centre is smaller than the Earth's radius plus an $80$ km atmospheric margin, the link is blocked. Together with the elevation mask for GSLs, this check makes the set of active neighbours change as the satellites move.
+If the distance of this point from the Earth's center is smaller than the Earth's radius plus an $80$ km atmospheric margin, the link is blocked. Together with the elevation mask for GSLs, this check makes the set of active neighbours change as the satellites move. Figure \ref{fig:line_of_sight} illustrates the two cases.
 
 Links are weighted by their Euclidean length. Since the signal travels at the speed of light $c$, this weight is proportional to the propagation delay $d/c$, so a shortest path is also a minimum-delay path.
+
+\clfig{line_of_sight.pdf}{1.1}{Line-of-sight check, not to scale. The solid circle is the Earth of radius $R_E$ and the dashed circle the blocking radius $R_{\text{blockage}}=R_E+80$ km; the squares are the endpoints of a candidate link. (a) The segment stays outside $R_{\text{blockage}}$, so the link is usable: $\mathbf{p}^*$ is the point of the segment closest to the Earth's center, at fraction $\lambda$ of the displacement $\mathbf{d}$, and its distance from the center decides the check. (b) The segment passes closer to the center than $R_{\text{blockage}}$, so the link is blocked. Clamping $\lambda$ to $[0,1]$ keeps $\mathbf{p}^*$ on the segment when the perpendicular foot would fall outside it.}{fig:line_of_sight}
 
 
 \subsection{Traditional Routing Paradigms}
@@ -127,28 +133,26 @@ packet header, and core nodes forward on the active segment without per-flow sta
 \cite{rfc8402}. It shows that header-carried routing
 information can be deployed at line rate, which is the same deployment assumption
 behind Intelligent Packets. The difference is what the header carries: SR carries
-a path encoding, whereas IPA carries a model that computes the next hop from local
-state.
+a path encoding, whereas IPA delegates the decision to a model that computes the
+next hop from local state.
 
 \section{Deep Learning for Network Routing}
 
 Classical routing algorithms compute a path by searching the graph. A data-driven alternative is to learn the decision from examples: Dijkstra's algorithm provides exact next-hop labels for each snapshot, and a model is trained to reproduce them. At inference time the model replaces the search with a fixed number of arithmetic operations. This is a form of neural algorithmic reasoning in which a network learns to imitate an algorithm rather than being programmed with it. The main risk is generalisation: a model trained on a limited set of topologies may behave poorly on unseen ones, so the training distribution and the input representation matter as much as the architecture.
 
-\todo[inline]{Might want to remove some of these}
-\emph{Graph Neural Networks (GNNs)} generalise deep learning to graph-structured data by repeatedly aggregating messages along the edges \cite{wu2021comprehensive}. \emph{GraphSAGE} learns inductive node representations from sampled fixed-size neighbourhoods \cite{hamilton2017inductive}, and \emph{Graph Attention Networks} weight each neighbour with a learned attention coefficient \cite{velickovic2018graph}.
+\emph{Graph Neural Networks (GNNs)} generalise deep learning to graph-structured data by repeatedly aggregating messages along the edges \cite{wu2021comprehensive}. Three variants are relevant here: \emph{Graph Convolutional Networks (GCNs)} apply a first-order spectral approximation of this aggregation \cite{kipf2017semi}; \emph{GraphSAGE} learns inductive node representations from sampled fixed-size neighbourhoods \cite{hamilton2017inductive}; and \emph{Graph Attention Networks (GATs)} weight each neighbour with a learned attention coefficient \cite{velickovic2018graph}. The teacher used in this work is a GCN.
 
-\todo[inline]{Might also want to remove some of these works}
-The \emph{Graph Convolutional Network (GCN)} used by the teacher is the first-order spectral simplification of this message-passing scheme \cite{kipf2017semi}. In communication networks, GNNs have been used to model and optimise routing in software-defined networks \cite{rusek2020routenet}, and several works target LEO mega-constellations specifically: GRLR combines a GNN with reinforcement learning \cite{zhang2025grlr}, Shi et al.\ couple a GNN with a deep Q-network \cite{shi2024lowearth}, and recent surveys discuss the open challenges of GNN-based routing optimisation \cite{jiang2024graph}. Deep reinforcement learning has also been applied to service-function-constrained routing in LEO mega-constellations \cite{chen2025deep}.
+GNNs have also been applied to routing in LEO mega-constellations. GRLR combines a GNN with reinforcement learning \cite{zhang2025grlr}, and Shi et al.\ couple a GNN with a deep Q-network \cite{shi2024lowearth}.
 
 \section{Intelligent Packet Architecture (IPA)}
 
-Rather than relying on global routing tables or centralized controllers to recompute paths when links fail, Intelligent Packets (IPA) carry compact Machine Learning models directly inside their packet headers \cite{polverini2026intelligentPacketsEmbeddingMachineLearningModelsIntoNetworkPackets}. At each hop, the router extracts the packet's carried weights, feeds them the local runtime state, and performs a forward inference. The model autonomously selects the next best egress port or drops the packet. This requires programmable data planes that can parse custom headers and execute the carried model at forwarding time, an execution model enabled by languages such as P4 \cite{bosshart2014p4}.
+Rather than relying on global routing tables or centralized controllers to recompute paths when links fail, the original Intelligent Packets (IPA) design carries a compact Machine Learning model directly inside the packet header \cite{polverini2026intelligentPacketsEmbeddingMachineLearningModelsIntoNetworkPackets}. At each hop, the router would extract the carried weights, combine them with the local runtime state, and perform a forward inference to select the next egress port or drop the packet. This requires programmable data planes that can parse custom headers and execute a model at forwarding time, an execution model enabled by languages such as P4 \cite{bosshart2014p4}.
 
-The architecture separates what must be global from what can stay local. The policy is trained offline and travels with the packet, while the per-hop decision uses the state observable at the router. An updated policy can therefore be introduced without reconfiguring the control plane of every satellite. The practical limits are the header size, which bounds the model and its features, and the per-hop compute budget, which bounds the model's arithmetic cost. These two limits motivate the small student model and the feature tiering studied in this thesis. Further developments of the IPA architecture have reconsidered the idea of embedding the model withing the packet header, as such this work does not place focus on ensuring the size of the model can fit within the MTU.
+The architecture separates what must be global from what can stay local. The policy is trained offline, while the per-hop decision uses the state observable at the router. Later variants of IPA relax the assumption that the model must travel with the packet: the model can instead be hosted and executed by the router. This work adopts that relaxed design, so the MTU does not bound the size of the student network. The MTU remains relevant because the per-hop features that the router cannot observe locally must still be carried, and because a small, quantizable student preserves the option of embedding the model in the header. Feature tiering therefore targets the carried features, while the student is sized for the per-hop compute budget rather than for the header.
 
 \section{Knowledge Distillation (KD)}
 
-Knowledge Distillation trains a compact student model to reproduce the behaviour of a larger teacher \cite{hinton2015distillingknowledgeneuralnetwork,gou2021knowledge}. The teacher is first trained on the complete task, here with access to the full topology graph. The student is then trained on the teacher's softened output distribution rather than only on the hard label. This addresses the trade-off between high-capacity graph routing intelligence and the hardware, MTU and latency constraints of satellite on-board routers, whose per-hop decisions must execute in under one millisecond.
+\emph{Knowledge Distillation} trains a compact student model to reproduce the behaviour of a larger teacher \cite{hinton2015distillingknowledgeneuralnetwork,gou2021knowledge}. The teacher is first trained on the complete task, here with access to the full topology graph. The student is then trained on the teacher's softened output distribution rather than only on the hard label. This addresses the trade-off between high-capacity graph routing intelligence and the hardware, packet-size and latency constraints of satellite on-board routers, whose per-hop decisions must execute in under one millisecond.
 
 A hard one-hot target, such as $[0,1,0,0,0,0,0,0]$ for port 1, only states which port was optimal at that timestep. It says nothing about the second-best port, about a port that leads to a slightly longer detour, or about a port that would create a loop. When a link fails, a student trained only on hard labels has no calibrated ranking for the remaining ports, so its fallback choice can be poor.
 

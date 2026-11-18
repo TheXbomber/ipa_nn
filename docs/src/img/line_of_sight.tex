@@ -1,0 +1,105 @@
+\documentclass[border=8pt,10pt]{standalone}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,calc}
+
+\definecolor{accent}{HTML}{C2410C}
+\definecolor{earth}{HTML}{DCE6EF}
+
+\begin{document}
+\begin{tikzpicture}[
+    >={Triangle[length=1.4mm,width=1.0mm]},
+    earth/.style={circle, fill=earth, draw=gray!60, line width=0.6pt},
+    margin/.style={circle, draw=gray!55, dashed, line width=0.5pt},
+    seg/.style={black!80, line width=1.1pt},
+    drop/.style={accent, dashed, line width=0.6pt},
+    nodept/.style={rectangle, draw=black!80, fill=white, line width=0.7pt,
+                   inner sep=0pt, minimum size=4.2pt},
+    lbl/.style={font=\small, inner sep=1.5pt},
+    sub/.style={font=\footnotesize, text=black!65, inner sep=1.5pt},
+]
+
+\def\RB{1.12}   % Earth radius + atmospheric margin (exaggerated)
+
+% =======================================================================
+% (a) usable link
+% =======================================================================
+\begin{scope}
+    \draw[earth] (0,0) circle (1);
+    \draw[margin] (0,0) circle (\RB);
+
+    \coordinate (p1) at (142:2.30);
+    \coordinate (p2) at (38:2.30);
+    \coordinate (ps) at (0,{2.30*sin(38)});
+
+    \draw[seg] (p1) -- (p2);
+    \node[nodept] at (p1) {};
+    \node[nodept] at (p2) {};
+
+    \draw[drop] (0,0) -- (ps);
+    \filldraw[fill=white, draw=accent, line width=0.8pt] (ps) circle (1.9pt);
+    % right-angle mark between the segment and the perpendicular
+    \draw[gray!60, line width=0.4pt] (ps) -- ++(0.10,0) -- ++(0,-0.10) -- ++(-0.10,0);
+
+    \filldraw[fill=black!80, draw=black!80] (0,0) circle (1.5pt);
+
+    \node[lbl, anchor=east] at ($(p1)+(-0.07,0)$) {$\mathbf{p}_1$};
+    \node[lbl, anchor=west] at ($(p2)+(0.07,0)$) {$\mathbf{p}_2$};
+    \node[lbl, anchor=north east] at (-0.07,-0.07) {$O$};
+
+    % segment labels
+    \node[lbl, anchor=south] at ({-1.25},{2.30*sin(38)+0.04}) {$\mathbf{d}=\mathbf{p}_2-\mathbf{p}_1$};
+    \node[sub, anchor=north] at ({-0.90},{2.30*sin(38)-0.06}) {$\lambda\lVert\mathbf{d}\rVert$};
+    \node[sub, anchor=north] at ({0.95},{2.30*sin(38)-0.06}) {$(1-\lambda)\lVert\mathbf{d}\rVert$};
+
+    % closest point and its distance
+    \node[lbl, anchor=south west] at (0.06,{2.30*sin(38)+0.04}) {$\mathbf{p}^*$};
+    \node[sub, text=accent!85!black, anchor=west] at (0.14,0.60) {$\lVert\mathbf{p}^*\rVert$};
+
+    % margin ring label
+    \node[lbl, anchor=west] at ({1.12*cos(-45)},{1.12*sin(-45)}) {$R_{\text{blockage}}$};
+
+    \node[lbl, anchor=north] at (0,-1.80) {(a) usable link};
+\end{scope}
+
+% =======================================================================
+% (b) blocked link
+% =======================================================================
+\begin{scope}[xshift=6.30cm]
+    \draw[earth] (0,0) circle (1);
+    \draw[margin] (0,0) circle (\RB);
+
+    \coordinate (q1) at (160:2.30);
+    \coordinate (q2) at (20:2.30);
+    \coordinate (qs) at (0,{2.30*sin(20)});
+
+    \draw[seg] (q1) -- (q2);
+    \node[nodept] at (q1) {};
+    \node[nodept] at (q2) {};
+
+    \draw[drop] (0,0) -- (qs);
+    \filldraw[fill=accent, draw=accent, line width=0.7pt] (qs) circle (1.9pt);
+
+    \filldraw[fill=black!80, draw=black!80] (0,0) circle (1.5pt);
+
+    \node[lbl, anchor=east] at ($(q1)+(-0.07,0)$) {$\mathbf{p}_1$};
+    \node[lbl, anchor=west] at ($(q2)+(0.07,0)$) {$\mathbf{p}_2$};
+    \node[lbl, anchor=north east] at (-0.07,-0.07) {$O$};
+    \node[sub, text=accent!85!black, anchor=west] at (0.20,0.42) {$\lVert\mathbf{p}^*\rVert$};
+    \node[lbl, anchor=north east] at (-0.09,{2.30*sin(20)-0.03}) {$\mathbf{p}^*$};
+
+    \node[lbl, anchor=north] at (0,-1.80) {(b) blocked link};
+\end{scope}
+
+% =======================================================================
+% formula
+% =======================================================================
+\node[align=center, inner sep=0pt] at (3.15,-3.18) {%
+    $\displaystyle
+     \lambda=\min\!\left(1,\max\!\left(0,-\frac{\mathbf{p}_1\cdot\mathbf{d}}{\lVert\mathbf{d}\rVert^2}\right)\right),
+     \qquad \mathbf{p}^*=\mathbf{p}_1+\lambda\mathbf{d}$\\[4pt]
+    link exists $\iff \lVert\mathbf{p}^*\rVert\geq R_{\text{blockage}}=R_E+80\ \text{km}$};
+\end{tikzpicture}
+\end{document}
