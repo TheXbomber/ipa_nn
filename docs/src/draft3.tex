@@ -80,53 +80,26 @@ $$\Omega_{ij}=\frac{2\pi}{P}(i-1)$$
 $$M_{ij}=\frac{2\pi}{S}(j-1)+\frac{2\pi}{N}F(i-1)$$
 where $S=N/P$ is the number of satellites per plane.
 
+Each satellite follows a circular orbit, so its position is described by a reduced set of the six Keplerian elements \cite{stock2022distributedOnDemandRoutingForLEOMegaConstellations}: the semi-major axis $a$ (and therefore the altitude $h$) and the inclination $i$ are common to all satellites, while the RAAN $\Omega$ identifies the orbital plane and the mean anomaly $M$ identifies the satellite within that plane. For a circular orbit the argument of periapsis and the true anomaly are not uniquely defined, so the phase is expressed by the mean anomaly, as in the formulas above. The orbital radius is $a = R_E + h$, where $h$ is the altitude and $R_E = 6378.137$ km is the Earth's equatorial radius in the WGS84 reference system \cite{nima2000wgs84}.
+
 \subsection{Satellite Links}
 The constellation is connected by three kinds of links:
 \begin{itemize}
-    \item \emph{intra-plane ISLs} join consecutive satellites in the same orbital plane;
+    \item \emph{intra-plane ISLs} join each satellite to its forward and backward neighbour in the same orbital plane;
     \item \emph{inter-plane ISLs} join satellites in adjacent planes;
     \item \emph{ground-to-satellite links (GSLs)} join satellites to Earth stations.
 \end{itemize}
-Intra-plane links are the most stable, because the relative geometry within a plane changes slowly. Inter-plane links are more dynamic: their length varies with latitude and each single link may be active for short amounts of time. GSLs are available only while the satellite is above the station's minimum elevation. Figure \ref{fig:link_types} shows the two inter-satellite types.
+Intra-plane links are the most stable, because the relative geometry within a plane changes slowly. Inter-plane links are more dynamic: their length varies with latitude and each single link may be active for short amounts of time. GSLs are available only while the satellite is above the station's minimum elevation. Figure \ref{fig:link_types} shows the two inter-satellite types. The exact rules for forming inter-plane links and GSLs are configurable and are described in Chapter 3.
 
 \clfig{satellite_link_types.png}{.5}{Intra-plane and inter-plane inter-satellite links around one reference satellite in a LEO constellation. GSLs are not shown.}{fig:link_types}
 
-\todo[inline]{Decide how to add these}
+Not every geometric neighbour is usable: a link is valid only if the straight segment between the two nodes clears the Earth. The simulator computes the point of the segment closest to the Earth's center. For positions $\mathbf{p}_1$ and $\mathbf{p}_2$, this point is $\mathbf{p}_1 + \lambda(\mathbf{p}_2-\mathbf{p}_1)$ with
+$$
+\lambda = \min\!\left(1, \max\!\left(0, -\frac{\mathbf{p}_1 \cdot (\mathbf{p}_2-\mathbf{p}_1)}{|\mathbf{p}_2-\mathbf{p}_1|^2}\right)\right).
+$$
+If the distance of this point from the Earth's centre is smaller than the Earth's radius plus an $80$ km atmospheric margin, the link is blocked. Together with the elevation mask for GSLs, this check makes the set of active neighbours change as the satellites move.
 
-\tbox{Orbital position}{
-    The current position of a satellite is typically represented using the six Keplerian elements \cite{stock2022distributedOnDemandRoutingForLEOMegaConstellations}, also known as classical orbital elements. Most important are the longitude of the ascending node $\Omega$ and the true anomaly $v$. Since the orbits are circular, the true anomaly is undefined, as the periapsis cannot be uniquely determined. The semi-major axis $a$ and inclination $\alpha$ are equal for all satellites. We define a satellite's altitude $h$ relative to the surface of the Earth, i.e., the orbit radius is equal to the sum of $h$ and the Earth's semi-major axis $r_a=6378.137$ km as specified in the WGS84 reference system.
-}
-
-\tbox{Line-of-sight check}{
-    To verify if two satellites, or a satellite and a ground station, can communicate without the Earth blocking the signal, the function \texttt{line\_of\_sight\_exists} computes the closest distance from the center of the Earth (origin $[0,0,0]$) to the line segment connecting them.
-
-    Let the positions be $\mathbf{p}_1$ and $\mathbf{p}_2$, with direction vector $\mathbf{d} = \mathbf{p}_2 - \mathbf{p}_1$:
-    \begin{itemize}
-        \item the projection parameter of the closest point is $\lambda = -\frac{\mathbf{p}_1 \cdot \mathbf{d}}{|\mathbf{d}|^2}$;
-        \item clamping $\lambda \in [0, 1]$ gives the closest point $\mathbf{p}_{\text{closest}} = \mathbf{p}_1 + \lambda_{\text{clamped}}\mathbf{d}$ on the segment;
-        \item if $|\mathbf{p}_{\text{closest}}|^2 < R_{\text{blockage}}^2$, the Earth blocks the link;
-        \item the parameter \texttt{earth\_radius\_margin} defaults to the Earth's radius plus $80$ km, to model atmospheric attenuation.
-    \end{itemize}
-}
-
-\tbox{Communication links}{
-    The network topology incorporates three types of communication links:
-    \begin{itemize}
-        \item intra-plane ISLs: fixed loops connecting each satellite to its forward and backward neighbours in the same plane;
-        \item inter-plane ISLs: cross-plane connections, built either on a \emph{grid} (satellite $s$ in plane $p$ connects to satellite $s$ in plane $p+1$) or on the \emph{closest} line-of-sight satellite in the adjacent plane;
-        \item ground-to-satellite links (GSLs): links between ground terminals and satellites, valid only if the satellite's elevation angle is above the minimum threshold ($25^\circ$ in this work); they connect either all visible satellites (\texttt{all\_visible}) or only the closest one (\texttt{closest}).
-    \end{itemize}
-}
-
-\tbox{Propagation latency and routing tables}{
-    The routing algorithm assumes propagation latency is the primary metric:
-    \begin{itemize}
-        \item edge weights are the Euclidean distance, in metres, between nodes;
-        \item \texttt{RoutingSolver} uses Dijkstra's algorithm \cite{dijkstra1959note} to compute shortest paths;
-        \item propagation delay is obtained by dividing the path distance by the speed of light, $\text{Latency (ms)} = \frac{\text{Distance (m)}}{c} \times 1000$;
-        \item local next-hop tables are computed for every node from a single-source Dijkstra tree.
-    \end{itemize}
-}
+Links are weighted by their Euclidean length. Since the signal travels at the speed of light $c$, this weight is proportional to the propagation delay $d/c$, so a shortest path is also a minimum-delay path.
 
 
 \subsection{Traditional Routing Paradigms}
