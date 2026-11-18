@@ -90,6 +90,30 @@
 	\end{figure}
 	\noindent
 }
+\newcommand{\figx}[3]{
+	\begin{figure}[#3]
+		\centering
+		\includegraphics[scale=#2]{img/#1}
+	\end{figure}
+	\noindent
+}
+\newcommand{\cfigx}[4]{
+	\begin{figure}[#4]
+		\centering
+		\includegraphics[scale=#2]{img/#1}
+		\caption{#3}
+	\end{figure}
+	\noindent
+}
+\newcommand{\clfigx}[5]{
+	\begin{figure}[#5]
+		\centering
+		\includegraphics[scale=#2]{img/#1}
+		\caption{#3}
+		\label{#4}
+	\end{figure}
+	\noindent
+}
 \newcommand{\boxfig}[2]{
 	\begin{center}
 		\tcbox[

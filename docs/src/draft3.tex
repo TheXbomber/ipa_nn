@@ -54,12 +54,17 @@ The remainder of this thesis is organised as follows.
 \emph{Low Earth Orbit (LEO)} satellite constellations are becoming increasingly popular due to their ability to provide global coverage with high bandwidth and low latency. These satellites fly close to the Earth, quickly orbiting the planet. While this close proximity offers significant advantages in terms of signal strength and reduced transmission delay, it also presents unique challenges related to coverage continuity and inter-satellite link establishment. It is thus necessary to devise specialized dynamic routing strategies for this case \cite{cao2022dynamic,stock2022distributedOnDemandRoutingForLEOMegaConstellations}.
 
 \subsection{Reference Frames}
-\todo[inline]{Add pictures}
-A \emph{Walker Delta constellation} is an organized grid of circular satellite orbits that are spread evenly and are placed at the same height and inclination. With respect to the Earth, we can define three separate reference frames: \emph{Earth-Centered Inertial (ECI)}, \emph{Earth-Centered, Earth-Fixed (ECEF)}, and \emph{Topocentric-Horizon}  \cite{weber_reference_frames}. We are interested in the first two.
+A \emph{Walker Delta constellation} is an organized grid of circular satellite orbits that are spread evenly and are placed at the same height and inclination. With respect to the Earth, we can define three separate reference frames: \emph{Earth-Centered Inertial (ECI)}, \emph{Earth-Centered, Earth-Fixed (ECEF)}, and \emph{Topocentric-Horizon}  \cite{weber_reference_frames}. We are mainly interested in the first two.
 
-The \emph{ECI frame} is an inertial frame centered at the Earth's center. The $Z$ axis points towards the North Pole and the plane described by the $X$ and $Y$ axes is the equatorial plane. Since the frame is inertial, it is fixed in place.
+The \emph{ECI frame} (figure \ref{fig:eci_frame}) is an inertial frame centered at the Earth's center. The $Z$ axis points towards the North Pole and the plane described by the $X$ and $Y$ axes is the equatorial plane. Since the frame is inertial, it is fixed in place.
 
-The \emph{ECEF frame} is a non-inertial frame. The origin is still fixed at the Earth's center, but the axes rotate at the same rate as the surface of the Earth. The $z$ axis points toward the North Pole and the $x$ axis intersects the equator and the prime meridian. The ECEF frame is used throughout this work because it gives a common reference for satellites and ground stations.
+The \emph{ECEF frame} (figure \ref{fig:ecef_frame}) is a non-inertial frame. The origin is still fixed at the Earth's center, but the axes rotate at the same rate as the surface of the Earth. The $z$ axis points toward the North Pole and the $x$ axis intersects the equator and the prime meridian.
+
+Every 24 hours, the ECEF and ECI are aligned. The ECEF frame is used throughout this work because it gives a common reference for satellites and ground stations.
+
+\clfig{Earth_Centered_Inertial_Coordinate_System.png}{.5}{The Earth Centered Inertial coordinate system has its origin at the center of the Earth and is fixed with respect to the celestial sphere}{fig:eci_frame}
+
+\clfig{ecef-to-eci.png}{.1}{The Earth-Centered, Earth-Fixed coordinate system is centered at the center of the Earth and rotates with the same angular velocity, such that the $x'$ axis always points through the intersection of the prime meridian and the equator. The angle betweem the $X$ axis in the ECI and the $x'$ axis in the ECEF is $\theta_G$.}{fig:ecef_frame}
 
 \subsection{Walker Pattern Constellations}
 A Walker pattern constellation is described by three integers \cite{guan2020optimalWalkerConstellationForGlobalNavigation,walker1984satellite}:
