@@ -150,15 +150,15 @@ Rather than relying on global routing tables or centralized controllers to recom
 
 The architecture separates what must be global from what can stay local. The policy is trained offline, while the per-hop decision uses the state observable at the router. Later variants of IPA relax the assumption that the model must travel with the packet: the model can instead be hosted and executed by the router. This work adopts that relaxed design, so the MTU does not bound the size of the student network. The MTU remains relevant because the per-hop features that the router cannot observe locally must still be carried, and because a small, quantizable student preserves the option of embedding the model in the header. Feature tiering therefore targets the carried features, while the student is sized for the per-hop compute budget rather than for the header.
 
-\section{Knowledge Distillation (KD)}
+\section{Knowledge Distillation (KD)}\label{sec:kd_background}
 
 \emph{Knowledge Distillation} trains a compact student model to reproduce the behaviour of a larger teacher \cite{hinton2015distillingknowledgeneuralnetwork,gou2021knowledge}. The teacher is first trained on the complete task, here with access to the full topology graph. The student is then trained on the teacher's softened output distribution rather than only on the hard label. This addresses the trade-off between high-capacity graph routing intelligence and the hardware, packet-size and latency constraints of satellite on-board routers, whose per-hop decisions must execute in under one millisecond.
 
 A hard one-hot target, such as $[0,1,0,0,0,0,0,0]$ for port 1, only states which port was optimal at that timestep. It says nothing about the second-best port, about a port that leads to a slightly longer detour, or about a port that would create a loop. When a link fails, a student trained only on hard labels has no calibrated ranking for the remaining ports, so its fallback choice can be poor.
 
 The teacher, a GCN trained with full graph visibility, instead outputs a temperature-scaled distribution over the eight ports:
-$$p_i^{(T)} = \frac{\exp(z_i^{\text{teacher}}/T)}{\sum_{j=0}^{7}\exp(z_j^{\text{teacher}}/T)},$$
-where $z_i^{\text{teacher}}$ is the teacher logit for port $i$ and $T>1$ is the distillation temperature. Raising $T$ flattens the distribution: the target port remains the most likely, but the other ports keep a visible probability, so their relative ordering can be learned. At $T=1$ the expression is the ordinary softmax. In this work, a default temperature of $T=4$ is used.
+$$p_j^{(T)} = \frac{\exp(z_j^{\text{teacher}}/T)}{\sum_{k=0}^{7}\exp(z_k^{\text{teacher}}/T)},$$
+where $z_j^{\text{teacher}}$ is the teacher logit for port $j$ and $T>1$ is the distillation temperature. Raising $T$ flattens the distribution: the target port remains the most likely, but the other ports keep a visible probability, so their relative ordering can be learned. At $T=1$ the expression is the ordinary softmax. In this work, a default temperature of $T=4$ is used.
 
 \tbox{Example Probability Distribution Output from Teacher}{
     \begin{align*}
@@ -170,10 +170,19 @@ where $z_i^{\text{teacher}}$ is the teacher logit for port $i$ and $T>1$ is the 
 }
 
 These soft probabilities encode \emph{dark knowledge}: the relative quality and ranking of all outgoing ports, not only the identity of the best one.
-\todo[inline]{Explain the formula better}
+
 During distillation training (\texttt{ml\_model/training/distill\_student.py}), the student is optimised with a combined loss:
-$$\mathcal{L} = \alpha\, T^2\, D_{\mathrm{KL}}(p^{(T)} \,\|\, q^{(T)}) + (1-\alpha)\,\mathcal{L}_{\mathrm{CE}}(\mathbf{z}_S, y),$$
-where $p^{(T)}$ and $q^{(T)}$ are the temperature-scaled teacher and student distributions, $y$ is the Dijkstra label, and $\alpha$ balances the two terms. The KL term transfers the teacher's ranking, while the cross-entropy term keeps the student anchored to the correct port. The $T^2$ factor compensates for the gradient scaling caused by dividing the logits by $T$. In this work $T=4$ and $\alpha=0.4$ by default.
+$$\mathcal{L} = \alpha\, T^2\, D_{\mathrm{KL}}(p^{(T)} \,\|\, q^{(T)}) + (1-\alpha)\,\mathcal{L}_{\mathrm{CE}}(\mathbf{z}_S, y).$$
+\begin{itemize}
+    \item $p^{(T)}$ and $q^{(T)}$ are the teacher and student distributions over the eight ports at temperature $T$. The teacher distribution is the expression above; the student distribution has the same form, with the student's logits in place of $z_j^{\text{teacher}}$.
+    \item $D_{\mathrm{KL}}(p^{(T)}\|q^{(T)}) = \sum_{j=0}^{7} p_j^{(T)}\log\bigl(p_j^{(T)}/q_j^{(T)}\bigr)$ is the Kullback--Leibler divergence between the two distributions \cite{hinton2015distillingknowledgeneuralnetwork,gou2021knowledge}. It is zero when they coincide and grows as the student moves probability away from the ports that the teacher considers likely, so it supervises the whole ranking and not only the best port.
+    \item $\mathbf{z}_S$ are the student's raw logits and $y \in \{0,\dots,7\}$ is the port chosen by Dijkstra at the current node. $\mathcal{L}_{\mathrm{CE}}(\mathbf{z}_S, y) = -\log q_y$ is the cross-entropy, the negative log-probability that the student assigns to the oracle port at temperature $1$. It anchors the student to the correct answer.
+    \item $T$ is the distillation temperature. The $T^2$ factor restores the gradient magnitude that dividing the logits by $T$ removes, so a change of $T$ does not silently change the relative weight of the two terms.
+    \item $\alpha\in[0,1]$ is a mixing coefficient between the soft and hard terms: it decides how much of the gradient comes from the teacher rather than from the oracle label.
+\end{itemize}
+With $\alpha=0$ the teacher is ignored and the student is trained as a supervised classifier on the oracle labels alone. With $\alpha=1$ the oracle port never appears in the loss and the student only imitates the teacher. Neither extreme is used: the KL term transfers the teacher's ranking, including the backup ports, while the cross-entropy term keeps the objective tied to the ground truth and limits how much of the teacher's error the student can inherit.
+
+The default mixing weight is $\alpha=0.4$, so the two terms contribute $40\%$ and $60\%$ of the objective, respectively.
 
 Because the KL term trains the full distribution, the student learns not only top-1 accuracy but the relative ranking of all eight ports. When a link fails in the data plane, the router masks the unavailable port and selects the highest-ranked remaining port, which is the behaviour that a hard-label model does not learn.
 
@@ -311,7 +320,7 @@ The \texttt{generate\_dataset.py} script simulates a Walker Delta constellation 
     \hline
     \texttt{---inter-plane-strategy} & Strategy for inter-plane ISL: \texttt{closest}, \texttt{closest\_adj\_plane}, \texttt{furthest}, \texttt{grid} or \texttt{none} & \texttt{closest}\\
     \hline
-    \texttt{---gsl-strategy} & Stragegy for GSL connections: \texttt{closest}, \texttt{closest\_k} or \texttt{all\_visible} & \texttt{closest\_k}\\
+    \texttt{---gsl-strategy} & Strategy for GSL connections: \texttt{closest}, \texttt{closest\_k} or \texttt{all\_visible} & \texttt{closest\_k}\\
     \hline
     \texttt{---max-gsl-links} & Maximum GSL links per GS for \texttt{closest\_k} strategy & 8\\
     \hhline{|=|=|=|}
@@ -429,20 +438,87 @@ The training dataset is created by concatenating the routing decisions from mult
 
 \todo[inline]{3D ECEF Coordinate representation of satellite positions $(x, y, z)$ and Ground Stations.}
 
-\section{Orbital Simulator}
+\section{Orbital Simulator}\label{sec:oracles}
 The routing is carried out by applying the Dijkstra algorithm to the final graph, comprehensive of failures. The algorithm has a nominal view of the entire topology, meaning it knows the position of all the satellites and ground stations, alongside their connecting links, at each timestep but it is not aware of failures in advance.
 
 When encountering a failure, the algorithm recomputes the shortest path on the residual graph obtained by removing the broken link. We can thus say that this is a local Dijkstra algorithm, since it needs to encounter a failure in order to discover it. In the remainder of this work, the shortest path computed on the complete snapshot with all failed links already removed is called the \emph{Global Oracle}, while this failure-by-failure repair is called the \emph{Local Oracle}.
 
 The dataset can be visualized in an HTML file via the \texttt{demo.py} script. By inputing a source and a destination, we can also visualize the shortest path connecting the two positions obtained by running the Dijkstra algorithm on the dataset.
 
-\todo[inline]{Insert table detailing the arguments of the script}
+\todo[inline]{Add max ISL, max failures, failure strategy, hybrid ratio parameters to script}
+
+\renewcommand{\arraystretch}{1.3}
+\begin{xltabular}{\textwidth}{|X|X|c|}
+    \hline
+    \textbf{Parameter} & \textbf{Description} & \textbf{Default} \\
+    \hhline{|=|=|=|}
+    \endhead
+    \texttt{---help, -h} & Show the help message and exit & - \\
+    \hhline{|=|=|=|}
+    \texttt{--T, ---satellites} & Total number of satellites & 100 \\
+    \hline
+    \texttt{--P, ---planes} & Number of orbital planes & 5 \\
+    \hline
+    \texttt{--F, --phasing} & Phasing parameter & 1\\
+    \hline
+    \texttt{-i, ---inclination} & Inclination in degrees & 53\\
+    \hline
+    \texttt{--a, ---altitude} & Altitude in km & 550\\
+    \hhline{|=|=|=|}
+    \texttt{--gs1, ---src} & Source ground station ID & None\\
+    \hline
+    \texttt{--gs2, ---dst} & Destination ground station ID & None\\
+    \hline
+    \texttt{---stations, ---stations-file} & Path to JSON file specifying custom ground stations & None \\
+    \hhline{|=|=|=|}
+    \texttt{--d, ---duration} & Simulation duration in seconds & 1800 \\
+    \hline
+    \texttt{--s, ---step} & Simulation time step duration in seconds & 60 \\
+    \hline
+    \texttt{---max-isl} & \underline{Maximum ISL distance in meters} & 4500000 \\
+    \hline
+    \texttt{---min-elevation} & Minimum GSL elevation threshold in degrees & 25\\
+    \hline
+    \texttt{---inter-plane-strategy} & Strategy for inter-plane ISL: \texttt{closest}, \texttt{closest\_adj\_plane}, \texttt{furthest}, \texttt{grid} or \texttt{none} & \texttt{closest}\\
+    \hline
+    \texttt{---gsl-strategy} & Strategy for GSL connections: \texttt{closest}, \texttt{closest\_k} or \texttt{all\_visible} & \texttt{closest\_k}\\
+    \hline
+    \texttt{---max-gsl-links} & Maximum GSL links per GS for \texttt{closest\_k} strategy & 8\\
+    \hhline{|=|=|=|}
+    \texttt{---max-failures} & Maximum number $K$ of simultaneous link failures & 200\\
+    \hline
+    \texttt{---failure-strategy} & Strategy for link failure generation: \texttt{random}, \texttt{targeted} or \texttt{hybrid} & \texttt{hybrid}\\
+    \hline
+    \texttt{---hybrid-ratio, ---hybrid-split} & Fraction of failures that are targeted in \textsl{hybrid} failure strategy & 0.5\\
+    \hhline{|=|=|=|}
+    \texttt{---load-dataset, ---load-dir} & Path to an existing dataset directory or topology file to load instead of generating a new simulation & None \\
+    \hline
+    \texttt{---run-idx, ---run} & Run index to load from multi-run dataset directory & 0 \\
+    \hline
+    \texttt{---export-dataset} & Export topology and routing dataset JSONL files. Use \texttt{---no-export-dataset} to skip & True \\
+    \hhline{|=|=|=|}
+    \texttt{---visualization, ---viz} & Generate interactive 3D HTML visualization with optional file name. Use \texttt{---no-visualization} or \texttt{---no-viz} to skip & \texttt{demo\_viz.html} \\
+    \hline
+    \caption{Command Line Arguments of the \texttt{demo.py} script. Obtained from running it with the \texttt{---help} flag.}
+    \label{tab:demo_parameters}
+\end{xltabular}
+
+\tbox{Example usages of \texttt{demo.py}}{
+    Default demo (100 sats, 5 planes) with HTML visualization:\\
+    \texttt{python3 demo.py}\\
+
+    Larger constellation, custom endpoints, no dataset export:\\
+    \texttt{python3 demo.py --T 960 --P 40 --F 1 --gs1 'New York' --gs2 Tokyo ---no-export-dataset}\\
+
+    Visualize an existing dataset instead of simulating a new one:\\
+    \texttt{python3 demo.py ---load-dataset demo\_data ---run-idx 0}
+}
 
 \section{Teacher Model: Graph Convolutional Network (GCN)}
 
 The teacher model is based on a Graph Convolutional Network (GCN) \cite{kipf2017semi}, an architecture that is capable of processing graph-structured data and learning routing policies from the connectivity of the network.
 
-The model is trained on full graph snapshots and observes the entire constellation's topology and multi-hop structure in a single forward pass. Its supervision comes from Dijkstra's algorithm run globally on the same snapshot, referred to as the \emph{Global Oracle}: it sees the whole graph and is taught the globally optimal next hop, not a locally repaired one.
+The model is trained on full graph snapshots and observes the entire constellation's topology and multi-hop structure in a single forward pass. Its supervision comes from the \emph{Local Oracle}: at each node the teacher is taught the next hop that the failure-by-failure repair selects, i.e.\ the behaviour of the reference algorithm as a router would experience it. The shortest path on the graph with all failed links already removed, the \emph{Global Oracle}, is used only as an evaluation reference and not as a training target.
 
 The network takes as input the full constellation topology graph obtained from the orbital simulator and calculates the optimal next hop for each packet query. Concretely, the input is:
 \begin{itemize}
@@ -537,7 +613,7 @@ probability for each possible output port.
 \end{xltabular}}
 
 \subsection{Loss Function}
-The teacher treats next-hop selection as an 8-class classification problem. For each query it outputs one raw score (logit) $z_j$ per output port, and the port chosen by the Global Oracle is the target class $y \in \{0,\dots,7\}$.
+The teacher treats next-hop selection as an 8-class classification problem. For each query it outputs one raw score (logit) $z_j$ per output port, and the port chosen by the Local Oracle is the target class $y \in \{0,\dots,7\}$.
 
 The softmax converts the scores into a probability distribution over the eight ports:
 $$
@@ -796,31 +872,34 @@ The \texttt{distill\_student.py} script allows the user to choose between 4 feat
 \end{xltabular}}
 
 \section{Knowledge Distillation Loss Function}
-The teacher is frozen during distillation; only the student is updated. For each hop query, the teacher produces eight logits from the full graph snapshot and the student produces eight logits from its per-hop feature vector. A temperature $T>1$ flattens both distributions, so the non-target ports keep a non-negligible probability and the student can learn their relative ranking:
+The teacher is frozen during distillation; only the student is updated. The teacher computes the node embeddings of the full snapshot once and then produces eight logits for every hop query in that snapshot, while the student produces eight logits from its per-hop feature vector. A temperature $T>1$ flattens both distributions, so the non-target ports keep a non-negligible probability and the student can learn their relative ranking:
 $$
 p_j^{(T)} = \frac{\exp(z_j^{\text{teacher}}/T)}{\sum_{k=0}^{7}\exp(z_k^{\text{teacher}}/T)}, \qquad
 q_j^{(T)} = \frac{\exp(z_j^{\text{student}}/T)}{\sum_{k=0}^{7}\exp(z_k^{\text{student}}/T)}.
 $$
 Here $p_j^{(T)}$ is the teacher's probability for port $j$ and $q_j^{(T)}$ is the student's.
 
-\subsection{Soft Loss}
-The soft loss is the KL divergence from the teacher distribution to the student distribution, $D_{\mathrm{KL}}(p^{(T)} \,\|\, q^{(T)})$:
+\subsection{Soft Loss}\label{sec:soft_loss}
+The soft loss is the KL divergence from the teacher distribution to the student distribution:
 $$
-\mathcal{L}_{\text{soft}} = T^2 \sum_{j=0}^{7} p_j^{(T)} \log\left(\frac{p_j^{(T)}}{q_j^{(T)}}\right).
+\mathcal{L}_{\text{soft}} = T^2 \sum_{j=0}^{7} p_j^{(T)} \log\left(\frac{p_j^{(T)}}{q_j^{(T)}}\right) = T^2 D_{\mathrm{KL}}(p^{(T)} \,\|\, q^{(T)}).
 $$
-It is zero when the two distributions match and grows when the student assigns low probability to a port that the teacher considers likely. This transfers the teacher's relative preference among ports, including backup ports that are not the hard label. The $T^2$ factor compensates for the gradient scaling introduced by dividing the logits by $T$, so the soft term keeps a comparable gradient magnitude when $T$ changes. The implementation uses $T=4$ by default and averages the per-query KL over the $Q$ hop queries in the snapshot (PyTorch's \texttt{reduction="batchmean"}).
+Section~\ref{sec:kd_background} explains what the divergence measures and why the $T^2$ factor is present. The implementation uses $T=4$ by default and averages the per-query KL over the $Q$ hop queries in the snapshot (PyTorch's \texttt{reduction="batchmean"}).
 
-\subsection{Hard Loss}
+\subsection{Hard Loss}\label{sec:hard_loss}
 $$
 \mathcal{L}_{\text{hard}} = -\log q_y,
 $$
-where $q_j = \operatorname{softmax}(z_j^{\text{student}})$ is the student distribution at temperature $1$ and $y$ is the Dijkstra-derived next-hop port. This term keeps the student anchored to the ground-truth label. It is averaged over the same $Q$ queries.
+where $q_j = [\operatorname{softmax}(\mathbf{z}^{\text{student}})]_j$ is the student distribution at temperature $1$ and $y$ is the Dijkstra-derived next-hop port. It is averaged over the same $Q$ queries.
 
 \subsection{Combined Loss}
+The two losses are combined into a single objective:
 $$
-\mathcal{L} = \alpha \mathcal{L}_{\text{soft}} + (1-\alpha)\mathcal{L}_{\text{hard}}.
+\mathcal{L} = \alpha \mathcal{L}_{\text{soft}} + (1-\alpha) \mathcal{L}_{\text{hard}},
 $$
-With default $\alpha=0.4$, the objective is $40\%$ teacher distillation and $60\%$ hard-label cross-entropy.
+where $\mathcal{L}_{\text{soft}} = T^2 D_{\mathrm{KL}}(p^{(T)}\|q^{(T)})$ is the KL term of Section~\ref{sec:soft_loss} and $\mathcal{L}_{\text{hard}} = \mathcal{L}_{\mathrm{CE}}(\mathbf{z}_S,y)$ the cross-entropy of Section~\ref{sec:hard_loss}. The meaning of the mixing coefficient $\alpha$ and the contribution of each term are discussed in Section~\ref{sec:kd_background}.
+
+The default is $\alpha=0.4$, set through the \texttt{---alpha} flag, i.e. $40\%$ of the weight on the teacher distribution and $60\%$ on the hard label.
 
 \chapter{Implementation and Simulation Platform}
 
@@ -951,7 +1030,7 @@ It is possible to evaluate multiple model checkpoints at once by using the\\\tex
 \subsection{Isolated Inference Latency}
 \label{sec:latency_protocol}
 \todo[inline]{Check this section}
-The per-hop wall-clock time measured inside the packet-walk evaluator is not a portable property of the model. Around every call the evaluator builds the feature vector, converts tensors, applies port masking and advances the route. Those operations evict the model weights from cache and add runtime overhead, so the same checkpoint can appear several times slower in situ than in isolation.
+The per-hop clock time measured inside the packet-walk evaluator is not a portable property of the model. Around every call the evaluator builds the feature vector, converts tensors, applies port masking and advances the route. Those operations add runtime overhead, so the same checkpoint can appear several times slower in situ than in isolation.
 
 The isolated inference latency removes this environment. The model is given a pre-built input vector and only the forward pass is timed:
 \begin{itemize}
@@ -963,7 +1042,7 @@ The isolated inference latency removes this environment. The model is given a pr
 \end{itemize}
 Feature construction, port masking, loop handling, Dijkstra and model loading stay outside the timer. For ONNX the raw \texttt{session.run()} call is timed, without the torch-to-numpy wrapper.
 
-The protocol is implemented in \texttt{eval\_all.py} (\texttt{---latency-benchmark}) and in the standalone \texttt{benchmark\_inference.py}. When several backends are compared, each runs a contiguous block of calls after a short reheat, and the blocks alternate between backends. Timing the backends call-by-call in a round-robin instead lets one model's weights be evicted by the next model's footprint; on this machine that inflated the ONNX latency by roughly a factor of two. The contiguous-block protocol keeps each backend's weights resident while still spreading slow clock drift across backends.
+The protocol is implemented in \texttt{eval\_all.py} (\texttt{---latency-benchmark}) and in the standalone \texttt{benchmark\_inference.py}. When several backends are compared, each runs a contiguous block of calls after a short reheat, and the blocks alternate between backends. Timing the backends call-by-call in a round-robin instead lets one model's weights be evicted by the next model's footprint; on the machine used for this work that inflated the ONNX latency by roughly a factor of two. The contiguous-block protocol keeps each backend's weights resident while still spreading slow clock drift across backends.
 
 The in-situ call time remains available through \texttt{---report-call-time}, but it is reported separately and treated as a diagnostic. Graph models (the GCN teacher) report no isolated latency: a full-snapshot forward computes embeddings for all nodes at once and is not comparable to a single MLP hop decision. Their backbone cost is amortised over every query made on that snapshot, so it belongs in a graph-specific measurement rather than in the per-hop column.
 

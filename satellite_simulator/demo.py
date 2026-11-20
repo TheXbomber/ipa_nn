@@ -124,7 +124,7 @@ def main(
     duration=1800.0, step=60.0,
     min_elevation=25.0, inter_plane_strategy='closest', gsl_strategy='all_visible',
     max_gsl_links=8,
-    export_dataset=True, visualization="satellite_network_simulation.html", load_dataset=None, run_idx=0
+    export_dataset=True, visualization="demo_viz.html", load_dataset=None, run_idx=0
 ):
     import pandas as pd
     from src import (
@@ -216,7 +216,7 @@ def main(
         if isinstance(visualization, str) and visualization.lower() not in ("true", "1", "yes"):
             viz_path = visualization
         else:
-            viz_path = "satellite_network_simulation.html"
+            viz_path = "demo_viz.html"
         if not viz_path.endswith('.html'):
             viz_path = f"{viz_path}.html"
         if gs_1 and gs_2:
@@ -267,7 +267,7 @@ if __name__ == "__main__":
 
     constellation_group.add_argument("-T", "--satellites", type=int, default=100, help="Total number of satellites (default: 100)")
     constellation_group.add_argument("-P", "--planes", type=int, default=5, help="Number of orbital planes (default: 5)")
-    constellation_group.add_argument("-F", "--phasing", type=int, default=2, help="Phasing parameter (default: 2)")
+    constellation_group.add_argument("-F", "--phasing", type=int, default=1, help="Phasing parameter (default: 1)")
     constellation_group.add_argument("-i", "--inclination", type=float, default=53.0, help="Inclination in degrees (default: 53.0)")
     constellation_group.add_argument("-a", "--altitude", type=float, default=550.0, help="Altitude in km (default: 550.0)")
 
@@ -287,7 +287,7 @@ if __name__ == "__main__":
     data_group.add_argument("--run-idx", "--run", type=int, default=0, help="Run index to load from multi-run dataset directory (default: 0)")
     data_group.add_argument("--export-dataset", action=argparse.BooleanOptionalAction, default=True, help="Export topology and routing dataset JSONL files (default: True). Use --no-export-dataset to skip.")
 
-    viz_group.add_argument("--visualization", "--viz", dest="visualization", nargs="?", const="satellite_network_simulation.html", default="satellite_network_simulation.html", help="Generate interactive 3D HTML visualization with optional file name (e.g. --visualization [file-name] or --viz [file-name], default: 'satellite_network_simulation.html').")
+    viz_group.add_argument("--visualization", "--viz", dest="visualization", nargs="?", const="demo_viz.html", default="demo_viz.html", help="Generate interactive 3D HTML visualization with optional file name (e.g. --visualization [file-name] or --viz [file-name], default: 'demo_viz.html').")
     viz_group.add_argument("--no-visualization", "--no-viz", dest="visualization", action="store_false", help="Skip 3D HTML visualization generation.")
 
     args = parser.parse_args()
