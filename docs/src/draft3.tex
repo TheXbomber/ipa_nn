@@ -176,7 +176,7 @@ $$\mathcal{L} = \alpha\, T^2\, D_{\mathrm{KL}}(p^{(T)} \,\|\, q^{(T)}) + (1-\alp
 \begin{itemize}
     \item $p^{(T)}$ and $q^{(T)}$ are the teacher and student distributions over the eight ports at temperature $T$. The teacher distribution is the expression above; the student distribution has the same form, with the student's logits in place of $z_j^{\text{teacher}}$.
     \item $D_{\mathrm{KL}}(p^{(T)}\|q^{(T)}) = \sum_{j=0}^{7} p_j^{(T)}\log\bigl(p_j^{(T)}/q_j^{(T)}\bigr)$ is the Kullback--Leibler divergence between the two distributions \cite{hinton2015distillingknowledgeneuralnetwork,gou2021knowledge}. It is zero when they coincide and grows as the student moves probability away from the ports that the teacher considers likely, so it supervises the whole ranking and not only the best port.
-    \item $\mathbf{z}_S$ are the student's raw logits and $y \in \{0,\dots,7\}$ is the port chosen by Dijkstra at the current node. $\mathcal{L}_{\mathrm{CE}}(\mathbf{z}_S, y) = -\log q_y$ is the cross-entropy, the negative log-probability that the student assigns to the oracle port at temperature $1$. It anchors the student to the correct answer.
+    \item $\mathbf{z}_S$ are the student's raw logits and $y \in \{0,\dots,7\}$ is the next hop of the Local Oracle path at the current node. $\mathcal{L}_{\mathrm{CE}}(\mathbf{z}_S, y) = -\log q_y$ is the cross-entropy, the negative log-probability that the student assigns to the oracle port at temperature $1$. It anchors the student to the correct answer.
     \item $T$ is the distillation temperature. The $T^2$ factor restores the gradient magnitude that dividing the logits by $T$ removes, so a change of $T$ does not silently change the relative weight of the two terms.
     \item $\alpha\in[0,1]$ is a mixing coefficient between the soft and hard terms: it decides how much of the gradient comes from the teacher rather than from the oracle label.
 \end{itemize}
@@ -890,7 +890,7 @@ Section~\ref{sec:kd_background} explains what the divergence measures and why th
 $$
 \mathcal{L}_{\text{hard}} = -\log q_y,
 $$
-where $q_j = [\operatorname{softmax}(\mathbf{z}^{\text{student}})]_j$ is the student distribution at temperature $1$ and $y$ is the Dijkstra-derived next-hop port. It is averaged over the same $Q$ queries.
+where $q_j = [\operatorname{softmax}(\mathbf{z}^{\text{student}})]_j$ is the student distribution at temperature $1$ and $y$ is the next hop of the Local Oracle path. It is averaged over the same $Q$ queries.
 
 \subsection{Combined Loss}
 The two losses are combined into a single objective:
@@ -1111,7 +1111,7 @@ To improve results, the simulator applies some additional rules and strategies.
 If the model's top predicted interface is down, the packet is sent out through the next highest probability healthy interface to avoid a packet drop under a link failure.
 
 \subsection{Port Masking}
-While the satellite router architecture allocates up to 8 physical interface ports (4 ISLs + 4 GSLs) to handle peak gateway density, average active link utilization per hop is \todo{not always}$\sim 5$ ports (4 ISLs + 1 GSL). The remaining unused ports are dynamically masked via data-plane state vectors.
+While the satellite router architecture allocates up to 8 physical interface ports (4 ISLs + 4 GSLs) to handle peak gateway density, average active link utilization per hop is lower. The unused ports are dynamically masked via data-plane state vectors.
 
 Furthermore, the logit corresponding to the ingress port is always set to $-\infty$ to guarantee that the packet never immediately bounces back out the port it arrived from. We call this Split-Horizon Rule.
 
@@ -1132,8 +1132,18 @@ The \texttt{off} and \texttt{observe} modes are therefore strictly stateless, wh
 \chapter{Experimental Evaluation and Results}
 
 \section{Teacher vs. Student Performance Comparison}
+\todo[inline]{Insert details on test constellation}
+We launched a test comparing a teacher and student model on the smae 15-snapshot validation split and the same 1500 routes using full IPA routing mode.
 
-\todo[inline]{Table comparing GCN Teacher vs. Student MLP}
+The student outperforms the teacher on every routing metric. It reaches those results with ~11.7x fewer paramters (179.7 KB vs 2,098.3 KB) and 11.41 vs 13.49 hops per route, so routes are also shorter.
+
+The results are consistent with the supervision used: the teacher is trained on the Local Oracle, which is a per-hop objective. The larger graph model's global context does not translate into better per-hop decisions than the distilled student.
+
+\clfig{plot_teach_vs_stud_acc.png}{.3}{Teacher vs Student per-hop accuracy}{fig:plot_teach_vs_stud_acc}
+\clfig{plot_teach_vs_stud_deliv.png}{.3}{Teacher vs Student per-hop reachable delivery rate}{fig:plot_teach_vs_stud_deliv}
+\clfig{plot_teach_vs_stud_stretch.png}{.3}{Teacher vs Student average path stretch}{fig:plot_teach_vs_stud_stretch}
+\clfig{plot_teach_vs_stud_drop_ttl.png}{.3}{Teacher vs Student physical packet drop rate and TTL expiration rate}{fig:plot_teach_vs_stud_drop_ttl}
+\clfig{plot_teach_vs_stud_invoc.png}{.3}{Teacher vs Student average model invocations per hop and total model invocations}{fig:plot_teach_vs_stud_invoc}
 
 \section{Inference Latency}
 \label{sec:latency_results}
@@ -1156,15 +1166,21 @@ Table \ref{tab:latency} reports the isolated latency of the three student artifa
 
 Exporting the trained network to ONNX reduces the median latency from 26.41 $\mu$s to 7.94 $\mu$s, a factor of about 3.3 in this run. The dedicated 3000-call benchmark, which measures each backend in contiguous blocks, gives 28.6 $\mu$s and 8.1 $\mu$s, i.e.\ a factor of about 3.5. Quantization to INT8 does not lower the batch-1 latency further (8.23 $\mu$s against 7.94 $\mu$s): at this size the forward pass is dominated by runtime and memory overhead rather than by arithmetic throughput. Its benefit is the artifact size, 49.2 KB against 176.8 KB for FP32 ONNX (27.8\%), while per-hop accuracy moves from 83.52\% to 83.28\%, a degradation of 0.24 percentage points.
 
+\todo[inline]{Add graphs}
+
 The in-situ values are 2.9, 5.0 and 5.2 times the isolated medians for PyTorch, ONNX FP32 and ONNX INT8. The gap is not additional arithmetic inside the timer: both measurements time the same model call. It comes from cold caches (the evaluator rebuilds the feature vector between hops, evicting the weights), from tensor conversions in the ONNX wrapper, and from scheduler and allocator noise. On the GPU path the effect is much larger: with PyTorch on the GPU, the in-situ call time is 392.23 $\mu$s against 27.70 $\mu$s isolated, a factor of 14.2. For a network this small, that call is dominated by kernel launch and synchronisation rather than by compute. The in-situ number is therefore reported only as a diagnostic of a particular evaluation run.
 
 Graph teachers are not entered in table \ref{tab:latency}. A full-snapshot GCN forward produces embeddings for all nodes at once and is not comparable to a single MLP hop decision; its cost is amortised over every query made on that snapshot and would need a separate graph-specific protocol.
 
 Finally, these are desktop x86 measurements, not flight-processor measurements. The arithmetic cost of one hop can be projected from the roughly 44,600 multiply-accumulate operations of the student: at one MAC per cycle this corresponds to about 44.6k cycles, or 223 $\mu$s at 200 MHz, 111 $\mu$s at 400 MHz and 45 $\mu$s at 1 GHz. The projection is an upper bound, since it assumes one MAC per cycle and ignores memory stalls, vectorisation and quantized kernels. A deployment figure must be measured on the target core, but even this conservative estimate remains within the 1 ms per-hop budget.
 
-\section{Impact of Feature Tiering (MTU Overhead Tradeoff)}
+\section{Impact of Feature Tiering}
+\clfig{plot_features_acc_lat.png}{.3}{Feature tiers comparison - per-hop accuracy and in-situ latency}{fig:plot_features_acc_lat}
+\clfig{plot_features_deliv.png}{.3}{Feature tiers comparison - reachable delivery rate}{fig:plot_features_deliv}
+\clfig{plot_features_invoc.png}{.3}{Feature tiers comparison - average model invocations per hop and total model invocations}{fig:plot_features_invoc}
+\clfig{plot_features_str.png}{.3}{Feature tiers comparison - average path stretch}{fig:plot_features_str}
+\clfig{plot_features_drop_ttl.png}{.3}{Feature tiers comparison - physical packet drop rate and TTL expirtion rate}{fig:plot_features_drop_ttl}
 
-\todo[inline]{Performance comparison across 42-feature, 33-feature, 25-feature, and 21-feature Student models.}
 To reduce the size of the model, we can make several choices:
 \begin{itemize}
     \item changing the number of input features;
@@ -1184,11 +1200,25 @@ ONNX Runtime (ORT) is a lightweight execution engine optimized for low latency a
 Insert \texttt{model\_parametes\_sizes.md} here.
 
 \section{Impact of Number of Neurons}
-\todo[inline]{Evaluation with different hidden dimensions.}
+\clfig{plot_hidden_dim_acc_lat.png}{.3}{Hidden dimension comparison - per-hop accuracy and in-situ latency}{fig:plot_hidden_dim_acc_lat}
+\clfig{plot_hidden_dim_deliv.png}{.3}{Hidden dimension comparison - reachable delivery rate}{fig:plot_hidden_dim_deliv}
+\clfig{plot_hidden_dim_invoc.png}{.3}{Hidden dimension comparison - average model invocations per hop and total model invocations}{fig:plot_hidden_dim_invoc}
+\clfig{plot_hidden_dim_str.png}{.3}{Hidden dimension comparison - average path stretch}{fig:plot_hidden_dim_str}
+\clfig{plot_hidden_dim_drop_ttl.png}{.3}{Hidden dimension comparison - physical packet drop rate and TTL expirtion rate}{fig:plot_hidden_dim_drop_ttl}
 
 \section{Robustness Under Severe Link Failures}
 
 \todo[inline]{Evaluation under different link failure conditions.}
+\cfig{plot_failures_comparison}{.3}{Needs to be rerun on new model and split}
+
+\section{Loop handling}
+\todo[inline]{Tests}
+
+\section{Failure strategy}
+\todo[inline]{Tests}
+
+\section{ISL strategy}
+\todo[inline]{Tests}
 
 \chapter{Discussion}
 
