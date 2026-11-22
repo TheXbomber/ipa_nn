@@ -1049,8 +1049,6 @@ The in-situ call time remains available through \texttt{---report-call-time}, bu
 \section{3D Interactive Routing Simulator}
 The Interactive Simulator defined in\\\texttt{satellite\_simulator/interactive\_simulator.py} provides a real-time step-by-step packet walk visualization featuring the model's computed port probabilities, the chosen path, the isolated model latency, the in-situ per-hop call time and other metrics. It runs on a given dataset and model and computes a single source-to-destination path.
 
-The Simulator can also produce a HTML file featuring a 3D visualization of the computed path and the optimal path. The exported visualization can also include multiple timesteps that the user can switch between through the use of a slider.
-
 {\renewcommand{\arraystretch}{1.3}
 \begin{xltabular}{\textwidth}{|X|X|c|}
         \hline
@@ -1103,7 +1101,59 @@ The Simulator can also produce a HTML file featuring a 3D visualization of the c
     \texttt{python interactive\_simulator.py -m checkpoints/student.pt -d data ---src 12 ---dst 987 ---auto ---delay 0.1 ---no-viz}
 }
 
-\todo[inline]{Add some examples of 3D visualization with explanation}
+\subsection{Command Line Interface}
+When running the simulator on a single time step (when the \texttt{---multi-snap} argument is not passed), a command line interface is shown. The interface provides detailed information at each hop in the simulated path, until the destination is reached or the packet is dropped. An example screenshot is pictured in Figure \ref{fig:simulator_cli_ex}
+
+At each hop, the user is prompted with an action:
+\begin{itemize}
+    \item \emph{step} (\texttt{Enter}) - proceed to the next hop through the simulator's top choice port;
+    \item \emph{auto} (\texttt{a}) - let the simulator automatically proceed until destination or packet drop;
+    \item \emph{routing table} (\texttt{t}) - show the current node's routing table entries;
+    \item \emph{fail port} (\texttt{f}) - select a port and set its state to DOWN;
+    \item \emph{change mode} (\texttt{m}) - change the simulator's routing mode for the remainder of the path;
+    \item \emph{input vector} (\texttt{v}) - show the current model input vector;
+    \item \emph{reset} (\texttt{r}) - reset and restart from the beginning of the path;
+    \item \emph{quit} (\texttt{q}) - terminate the program.
+\end{itemize}
+
+When the \texttt{---auto} argument is passed, the simulator automatically progresses forward to the next hop after a fixed time interval, which can be set with the \texttt{---delay} argument.
+
+\clfig{simulator_cli_ex.png}{.55}{An example of the interactive simulator's command line interface. In this specific example, the simulator is run in loose PIF routing mode. At hop 3 of the simulated path, the routing table points to a failed link (port 4), as such the forwaring choice is delegated to the model, that chooses the port with the highest probability (port 1) which happens to be the same port chosen by the Local Oracle.}{fig:simulator_cli_ex}
+
+After the packet reaches the destination or is dropped, the simulator reports the final results, showing some stats, such as path length, hop count, in-situ latency and comparisons between the simulated path and the oracle paths.
+
+\clfig{simulator_cli_ex2.png}{.8}{An example of the final stats report of the interactive simulator. The packet was succesfully delivered to destination, following a path that was slightly longer than the optimal one.}{fig:simulator_cli_ex2}
+
+\subsection{3D Visualization}
+The Simulator can also produce a HTML file featuring a 3D visualization of the computed path and the optimal path. The exported visualization can also include multiple timesteps that the user can switch between through the use of a slider.
+
+Each timestep features three different paths, as pictured in Figure \ref{fig:3d_view_paths}:
+\begin{itemize}
+    \item in \textcolor{ForestGreen}{green} the simulated path followed by the packet;
+    \item in \textcolor{orange}{orange} the optimal path computed by the Local Oracle;
+    \item in \textcolor{yellow}{yellow} the optimal path computed by the Global Oracle.
+\end{itemize}
+
+The satellite nodes are shown as circles. When a node is on the simulated path, it can have one of two colors:
+\begin{itemize}
+    \item \textcolor{cyan}{blue}, indicating that, at that hop, the satellite's routing table was used to decided the forwarding port;
+    \item \textcolor{green}{green}, indicating that the model was used instead.
+\end{itemize}
+Satellite nodes that are not on the simulated path are always colored in blue.
+
+All this information is also shown in the legend (Figure \ref{fig:simulator_legend}), which is always shown in the top left corner. 
+
+\clfig{3d_view_paths.png}{.3}{Screenshot of a portion of the 3D visualization featuring the simulated path (in green), the Local Oracle path (in orange) and the Global Oracle path (in yellow). A satellite node in which the model was used is also pictured (in green), alongside other satellites (in blue).}{fig:3d_view_paths}
+
+\clfig{simulator_legend.png}{.7}{Legend reporting information about the various artifacts displayed in the 3D visualization.}{fig:simulator_legend}
+
+Hovering a node a side panel appear, showing the node's ID, type, position and number fo connected links. If the node is in the simulated path, the panel also reports information about the packet's state over the simualted path at the relative hop, as shown in Figure \ref{fig:simulator_panel_ex}: this is the same information reported in the simulator's command line interface. Further information about the whole simulated path and the simulator run is shown in the top center of the visualization.
+
+\clfig{simulator_panel_ex}{.7}{Side panel shown when hovering a node on the simulated path. Simulator CLI information is shown, highlighting the chosen forwaring port.}{fig:simulator_panel_ex}
+
+Furthermore, clicking on a node highlights that node and its links to other nodes, allowing for easier topology inspection, as shown in Figure \ref{fig:simulator_highlight_ex}. After clicking, the side panel will also remain fixed to the interface, removing the need to keep hovering the node for it to show. The panel can be closed by clicking the "X" button in the top right.
+
+\clfig{simulator_highlight_ex}{.45}{Clicking on a node highlights the node in yellow and its links in magenta.}{fig:simulator_highlight_ex}
 
 \section{Data Plane Masking and Safety Rules}
 To improve results, the simulator applies some additional rules and strategies.
@@ -1208,8 +1258,19 @@ Insert \texttt{model\_parametes\_sizes.md} here.
 
 \section{Robustness Under Severe Link Failures}
 
-\todo[inline]{Evaluation under different link failure conditions.}
-\cfig{plot_failures_comparison}{.3}{Needs to be rerun on new model and split}
+In this section are reported the results comparing the same model evaluated on the same dataset with different number of failures. The model used is a 42 feature student model with hidden dimension 256. The dataset used for training is a Walker Delta constellation comprising 360 satellites divided in 18 orbital planes, phasing parameter of 1, inclination 53°, altitude 550 km. 25 fixed ground stations were used and 200 failures were distributed with a hybrid strategy with a 50\% split. The training set uses a 5400 seconds orbit with 300s timesteps, while the evaluation sets uses an 1800 seconds orbit and a different seed, alongside a different maximum number of failures. The simulator ran with full IPA routing mode with a TTL of 100 and no loop detection.
+
+From the results obtained from 7200 routes we can see that the biggest difference is between 100 and 200 failures. From 50 to 100 failures delivery falls 96.94\% → 94.32\%, TTL expiration 5.03\% → 6.47\% and physical drops 2.50\% → 3.56\%. From 100 to 200 failures delivery falls to 87.08\%, TTL expiration rises to 10.53\% and physical drops to 12.43\%.
+
+Global and local stretch, are computed only on delivered routes. At 200 failures the surviving routes are the easier ones, so differences in stretch understate the end-to-end penalty.
+
+\clfig{plot_max_fail_acc_deliv.png}{.3}{Number of failures comparison - per-hop accuracy and reachable deliver rate}{fig:plot_max_fail_acc_deliv}
+\clfig{plot_max_fail_invoc.png}{.3}{Number of failures comparison - average model invocations per hop and total model invocations}{fig:plot_max_fail_invoc}
+\clfig{plot_max_fail_str.png}{.3}{Number of failures comparison - average path stretch}{fig:plot_max_fail_str}
+\clfig{plot_max_fail_drop_ttl.png}{.3}{Number of failures comparison - physical packet drop rate and TTL expirtion rate}{fig:plot_max_fail_drop_ttl}
+
+\section{Destination-based training}
+\todo[inline]{tests}
 
 \section{Loop handling}
 \todo[inline]{Tests}
@@ -1229,6 +1290,9 @@ Insert \texttt{model\_parametes\_sizes.md} here.
 \todo[inline]{Eliminating graph message-passing on satellite ASICs while maintaining global path quality.}
 
 \section{Limitations}
+Due to the simulative scope of this work, several design choices have been made that impose some structural limitations.
+
+Each satellite posseses only 8 ports. Four of them are reserved for ISL links, the other four are used for GSL links. A maximum of 8 links can be established for each satellite.
 
 \todo[inline]{Synthetic topology assumption vs. real-world orbital ephemeris.}
 
