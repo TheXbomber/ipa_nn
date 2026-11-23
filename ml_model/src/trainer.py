@@ -29,7 +29,7 @@ class GCNTrainer:
             self.optimizer.zero_grad()
 
             # Forward pass
-            logits = self.model(data.x, data.edge_index, data.src_idx, data.dst_idx)
+            logits = self.model(data.x, data.edge_index, data.src_idx, data.dst_idx, hop_x=getattr(data, 'student_x', None))
             loss = self.criterion(logits, data.y)
 
             # Backward pass
@@ -55,7 +55,7 @@ class GCNTrainer:
 
         for data in loader:
             data = data.to(self.device)
-            logits = self.model(data.x, data.edge_index, data.src_idx, data.dst_idx)
+            logits = self.model(data.x, data.edge_index, data.src_idx, data.dst_idx, hop_x=getattr(data, 'student_x', None))
             loss = self.criterion(logits, data.y)
 
             preds = logits.argmax(dim=-1)

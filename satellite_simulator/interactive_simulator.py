@@ -109,6 +109,10 @@ class InteractiveRoutingSimulator:
             has_in_proj = 'in_proj.weight' in state_dict
             has_att = any('att' in k for k in state_dict)
             has_conv1 = ('conv1.lin.weight' in state_dict) or ('conv1.weight' in state_dict)
+            hop_features = 0
+            if has_in_proj and 'classifier.0.weight' in state_dict:
+                _hd = state_dict['in_proj.weight'].shape[0]
+                hop_features = max(0, state_dict['classifier.0.weight'].shape[1] - _hd * 2 - 5)
 
             if has_in_proj and has_att:
                 self.is_gcn = True
@@ -124,7 +128,7 @@ class InteractiveRoutingSimulator:
                         heads = att_tensor.shape[1] if att_tensor.dim() > 1 else att_tensor.shape[0]
                         break
                 print(f"Loaded PyTorch Teacher ResGAT Checkpoint (auto-detected in_features={in_features}, hidden_dim={hidden_dim}, heads={heads}, layers={num_layers}, num_ports={num_ports}).")
-                self.pytorch_model = ResGATRouter(in_features=in_features, hidden_dim=hidden_dim, heads=heads, num_layers=num_layers, num_ports=num_ports).to(self.device)
+                self.pytorch_model = ResGATRouter(in_features=in_features, hidden_dim=hidden_dim, heads=heads, num_layers=num_layers, num_ports=num_ports, hop_features=hop_features).to(self.device)
             elif has_in_proj:
                 self.is_gcn = True
                 in_features = state_dict['in_proj.weight'].shape[1]
@@ -133,7 +137,7 @@ class InteractiveRoutingSimulator:
                 conv_indices = set(int(k.split('.')[1]) for k in state_dict if k.startswith('convs.') and '.' in k[6:])
                 num_layers = len(conv_indices) if conv_indices else 6
                 print(f"Loaded PyTorch Teacher GCN Checkpoint (auto-detected in_features={in_features}, hidden_dim={hidden_dim}, layers={num_layers}, num_ports={num_ports}).")
-                self.pytorch_model = GCNRouter(in_features=in_features, hidden_dim=hidden_dim, num_layers=num_layers, num_ports=num_ports).to(self.device)
+                self.pytorch_model = GCNRouter(in_features=in_features, hidden_dim=hidden_dim, num_layers=num_layers, num_ports=num_ports, hop_features=hop_features).to(self.device)
             elif has_conv1:
                 self.is_gcn = True
                 conv_weight = state_dict['conv1.lin.weight'] if 'conv1.lin.weight' in state_dict else state_dict['conv1.weight']
@@ -597,7 +601,7 @@ class InteractiveRoutingSimulator:
                 curr_t = torch.tensor([curr], dtype=torch.long, device=self.device)
                 dst_t = torch.tensor([dst_idx], dtype=torch.long, device=self.device)
                 with torch.no_grad():
-                    raw_logits = self.pytorch_model(snap_data.x.to(self.device), snap_data.edge_index.to(self.device), curr_t, dst_t)[0].cpu().numpy()
+                    raw_logits = self.pytorch_model(snap_data.x.to(self.device), snap_data.edge_index.to(self.device), curr_t, dst_t, hop_x=inp_tensor.to(self.device))[0].cpu().numpy()
             else:
                 with torch.no_grad():
                     raw_logits = self.pytorch_model(inp_tensor.to(self.device))[0].cpu().numpy()
@@ -1169,7 +1173,7 @@ class InteractiveRoutingSimulator:
                 curr_t = torch.tensor([curr], dtype=torch.long, device=self.device)
                 dst_t = torch.tensor([dst_idx], dtype=torch.long, device=self.device)
                 with torch.no_grad():
-                    raw_logits = self.pytorch_model(snap_data.x.to(self.device), snap_data.edge_index.to(self.device), curr_t, dst_t)[0].cpu().numpy()
+                    raw_logits = self.pytorch_model(snap_data.x.to(self.device), snap_data.edge_index.to(self.device), curr_t, dst_t, hop_x=inp_tensor.to(self.device))[0].cpu().numpy()
             else:
                 with torch.no_grad():
                     raw_logits = self.pytorch_model(inp_tensor.to(self.device))[0].cpu().numpy()

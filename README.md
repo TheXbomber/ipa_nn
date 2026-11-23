@@ -313,7 +313,10 @@ Training uses an 80/20 random split of the snapshots and early stopping on valid
 Pass `--seed` to make the split, model initialization and DataLoader shuffling reproducible. Pass the
 same seed to the evaluation scripts to select the same split.
 
-The teacher uses plain cross-entropy over the 8 canonical ports.
+The teacher uses plain cross-entropy over the 8 canonical ports. By default the classifier also
+receives the per-hop IPA features (`--use-hop-features`: interface states, ingress and port geometry)
+so its output can depend on the port, not only the `(src, dst)` pair. Pass `--no-use-hop-features`
+for the legacy pair-only classifier. The choice is stored in the checkpoint and auto-detected on load.
 
 ### Student model
 
@@ -331,6 +334,10 @@ python ml_model/training/distill_student.py \
 ```
 
 The loss mixes soft targets from the teacher (temperature-scaled KL) with the hard port labels.
+By default (`--mask-soft-target`) down links and the ingress port are removed from both the teacher
+target and the student distribution before the KL, so the soft term never rewards routing into a dead
+link or a U-turn. Pass `--no-mask-soft-target` for the unmasked KL. At `--alpha 0` the teacher is not
+queried and only the hard labels are used.
 
 ### ONNX export and quantization
 

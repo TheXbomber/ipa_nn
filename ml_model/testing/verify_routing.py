@@ -326,7 +326,7 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
 
             if isinstance(mask, slice) or mask.any():
                 if is_gcn:
-                    logits = model(data.x, data.edge_index, data.src_idx, data.dst_idx)
+                    logits = model(data.x, data.edge_index, data.src_idx, data.dst_idx, hop_x=data.student_x)
                 else:
                     fc1_module = getattr(model, 'fc1', None)
                     in_feat = getattr(model, 'in_features', getattr(fc1_module, 'in_features', 42) if fc1_module is not None else 42)
@@ -475,12 +475,13 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
                         if is_gcn:
                             curr_t = torch.tensor([curr], dtype=torch.long, device=device)
                             dst_t = torch.tensor([dst], dtype=torch.long, device=device)
+                            hop_t = torch.tensor(feat_vec, dtype=torch.float32, device=device).unsqueeze(0) if getattr(model, 'hop_features', 0) > 0 else None
                             if device.type == 'cuda': torch.cuda.synchronize()
                             t0 = time.perf_counter()
                             if gcn_h is not None:
-                                logits_raw = model.forward_from_embeddings(gcn_h, data.x, curr_t, dst_t)[0]
+                                logits_raw = model.forward_from_embeddings(gcn_h, data.x, curr_t, dst_t, hop_x=hop_t)[0]
                             else:
-                                logits_raw = model(data.x, data.edge_index, curr_t, dst_t)[0]
+                                logits_raw = model(data.x, data.edge_index, curr_t, dst_t, hop_x=hop_t)[0]
                             if device.type == 'cuda': torch.cuda.synchronize()
                             t1 = time.perf_counter()
                         else:
@@ -500,6 +501,30 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
                             inf_times.append(t1 - t0)
                             timed_inf_hops += 1
                         logits = logits_raw.clone()
+
+                        # if mask_dead_ports:
+                        #     for idx_nbr, nbr in enumerate(neighbors[:max_degree]):
+                        #         if idx_nbr < len(if_states) and if_states[idx_nbr] == 0:
+                        #             logits[idx_nbr] = -float('inf')
+
+                        # for idx_nbr, nbr in enumerate(neighbors[:max_degree]):
+                        #     is_nbr_gs = (data.x[nbr, 3].item() == 0.0) or (hasattr(data, "node_ids") and data.node_ids[nbr].startswith("gs_"))
+                        #     if is_nbr_gs and nbr != dst:
+                        #         logits[idx_nbr] = -float('inf')
+
+                        # # Only mask ingress if at least one other valid non-GS forward port exists
+                        # valid_non_ing = [
+                        #     idx_nbr for idx_nbr in range(min(len(neighbors), max_degree))
+                        #     if idx_nbr != ingress_port and logits[idx_nbr] > -float('inf')
+                        # ]
+                        # if len(valid_non_ing) > 0 and 0 <= ingress_port < max_degree:
+                        #     logits[ingress_port] = -float('inf')
+
+                        # if apply_loop_penalty:
+                        #     for idx_nbr, nbr in enumerate(neighbors[:max_degree]):
+                        #         if nbr in visited and idx_nbr != ingress_port:
+                        #             v_cnt = visited.count(nbr)
+                        #             logits[idx_nbr] -= 10.0 * v_cnt
 
                         if mask_dead_ports:
                             for idx_nbr, nbr in enumerate(neighbors[:max_degree]):
@@ -794,6 +819,10 @@ if __name__ == "__main__":
         student_state = torch.load(student_checkpoint, map_location=device)
         has_in_proj = 'in_proj.weight' in student_state
         has_att = any('att' in k for k in student_state)
+        hop_features = 0
+        if has_in_proj and 'classifier.0.weight' in student_state:
+            _hd = student_state['in_proj.weight'].shape[0]
+            hop_features = max(0, student_state['classifier.0.weight'].shape[1] - _hd * 2 - 5)
         
         if has_in_proj and has_att:
             auto_in_features = student_state['in_proj.weight'].shape[1]
@@ -807,16 +836,16 @@ if __name__ == "__main__":
                     att_tensor = student_state[att_key]
                     heads = att_tensor.shape[1] if att_tensor.dim() > 1 else att_tensor.shape[0]
                     break
-            model = ResGATRouter(in_features=auto_in_features, hidden_dim=auto_hidden_dim, heads=heads, num_layers=num_layers, num_ports=num_ports).to(device)
-            print(f"Loaded Teacher ResGATRouter checkpoint (auto-detected in_features={auto_in_features}, hidden_dim={auto_hidden_dim}, heads={heads}, layers={num_layers}).")
+            model = ResGATRouter(in_features=auto_in_features, hidden_dim=auto_hidden_dim, heads=heads, num_layers=num_layers, num_ports=num_ports, hop_features=hop_features).to(device)
+            print(f"Loaded Teacher ResGATRouter checkpoint (auto-detected in_features={auto_in_features}, hidden_dim={auto_hidden_dim}, heads={heads}, layers={num_layers}, hop_features={hop_features}).")
         elif has_in_proj:
             auto_in_features = student_state['in_proj.weight'].shape[1]
             auto_hidden_dim = student_state['in_proj.weight'].shape[0]
             num_ports = student_state['classifier.3.weight'].shape[0] if 'classifier.3.weight' in student_state else 8
             conv_indices = set(int(k.split('.')[1]) for k in student_state if k.startswith('convs.') and '.' in k[6:])
             num_layers = len(conv_indices) if conv_indices else 6
-            model = GCNRouter(in_features=auto_in_features, hidden_dim=auto_hidden_dim, num_layers=num_layers, num_ports=num_ports).to(device)
-            print(f"Loaded Teacher GCNRouter checkpoint (auto-detected in_features={auto_in_features}, hidden_dim={auto_hidden_dim}, layers={num_layers}).")
+            model = GCNRouter(in_features=auto_in_features, hidden_dim=auto_hidden_dim, num_layers=num_layers, num_ports=num_ports, hop_features=hop_features).to(device)
+            print(f"Loaded Teacher GCNRouter checkpoint (auto-detected in_features={auto_in_features}, hidden_dim={auto_hidden_dim}, layers={num_layers}, hop_features={hop_features}).")
         else:
             auto_in_features = student_state["fc1.weight"].shape[1] if "fc1.weight" in student_state else 33
             auto_hidden_dim = student_state["fc1.weight"].shape[0] if "fc1.weight" in student_state else 64

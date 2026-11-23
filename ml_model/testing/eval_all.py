@@ -362,6 +362,10 @@ def main():
             state_dict = torch.load(ckpt_path, map_location=device)
             has_in_proj = 'in_proj.weight' in state_dict
             has_att = any('att' in k for k in state_dict)
+            hop_features = 0
+            if has_in_proj and 'classifier.0.weight' in state_dict:
+                _hd = state_dict['in_proj.weight'].shape[0]
+                hop_features = max(0, state_dict['classifier.0.weight'].shape[1] - _hd * 2 - 5)
             
             if has_in_proj and has_att:
                 in_features = state_dict['in_proj.weight'].shape[1]
@@ -375,14 +379,14 @@ def main():
                         att_tensor = state_dict[att_key]
                         heads = att_tensor.shape[1] if att_tensor.dim() > 1 else att_tensor.shape[0]
                         break
-                model = ResGATRouter(in_features=in_features, hidden_dim=hidden_dim, heads=heads, num_layers=num_layers, num_ports=num_ports).to(device)
+                model = ResGATRouter(in_features=in_features, hidden_dim=hidden_dim, heads=heads, num_layers=num_layers, num_ports=num_ports, hop_features=hop_features).to(device)
             elif has_in_proj:
                 in_features = state_dict['in_proj.weight'].shape[1]
                 hidden_dim = state_dict['in_proj.weight'].shape[0]
                 num_ports = state_dict['classifier.3.weight'].shape[0] if 'classifier.3.weight' in state_dict else 8
                 conv_indices = set(int(k.split('.')[1]) for k in state_dict if k.startswith('convs.') and '.' in k[6:])
                 num_layers = len(conv_indices) if conv_indices else 6
-                model = GCNRouter(in_features=in_features, hidden_dim=hidden_dim, num_layers=num_layers, num_ports=num_ports).to(device)
+                model = GCNRouter(in_features=in_features, hidden_dim=hidden_dim, num_layers=num_layers, num_ports=num_ports, hop_features=hop_features).to(device)
             else:
                 hidden_dim = state_dict['fc1.weight'].shape[0] if 'fc1.weight' in state_dict else 64
                 in_features = state_dict['fc1.weight'].shape[1] if 'fc1.weight' in state_dict else 42

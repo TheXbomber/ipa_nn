@@ -11,7 +11,49 @@ for p in [project_root, ml_model_dir, src_dir, script_dir]:
     if p not in sys.path:
         sys.path.insert(0, p)
 
-def distill_epoch(teacher, student, loader, optimizer, temperature, alpha, device, student_in_features=33):
+def valid_port_mask(student_x, num_ports):
+    """Boolean [N, num_ports] mask: True where a port is usable (link up, not ingress).
+
+    Derived from the per-hop IPA features: columns [0:num_ports] are interface
+    states and column num_ports is the normalized ingress port index.
+    """
+    import torch
+    if_states = student_x[:, :num_ports]
+    valid = if_states != 0
+    ingress_norm = student_x[:, num_ports]
+    ingress_idx = (ingress_norm * (num_ports + 1)).round().long() - 1
+    rows = torch.arange(student_x.size(0), device=student_x.device)
+    ok = (ingress_idx >= 0) & (ingress_idx < num_ports) #& (valid.sum(dim=-1) > 1)
+    valid[rows[ok], ingress_idx[ok]] = False
+    #valid[rows,y] = True
+    return valid
+
+
+def masked_soft_loss(student_logits, teacher_logits, valid, temperature):
+    """KL(teacher || student) restricted to usable ports, on both sides.
+
+    Dead/ingress ports are removed from the teacher target and from the student
+    distribution before softmax, so the student is never rewarded for routing
+    into a down link or a U-turn. Rows with no usable port are dropped.
+    """
+    import torch
+    import torch.nn.functional as F
+    has = valid.any(dim=-1)
+    v = valid.clone()
+    v[~has] = True  # avoid all-masked softmax; these rows are excluded from the mean
+    s = student_logits.masked_fill(~v, -1e9)
+    t = teacher_logits.masked_fill(~v, -1e9)
+    log_q = F.log_softmax(s / temperature, dim=-1)
+    log_p = F.log_softmax(t / temperature, dim=-1)
+    p = log_p.exp()
+    diff = torch.where(valid, log_p - log_q, torch.zeros_like(log_p))
+    kl_per_row = (p * diff).sum(dim=-1)
+    if has.any():
+        return kl_per_row[has].mean() * (temperature * temperature)
+    return kl_per_row.sum() * 0.0
+
+
+def distill_epoch(teacher, student, loader, optimizer, temperature, alpha, device, student_in_features=33, mask_soft=True):
     """
     Runs one epoch of knowledge distillation training for the student MLP.
     """
@@ -30,22 +72,58 @@ def distill_epoch(teacher, student, loader, optimizer, temperature, alpha, devic
             continue
         data = data.to(device)
         optimizer.zero_grad()
+
+        # valid = valid_port_mask(data.student_x, data.y, student_logits.shape[-1])
+        # masked_student_logits = student_logits.masked_fill(~valid, -1e9)
+
+        # if alpha > 0:
+        #     with torch.no_grad():
+        #         teacher_logits = teacher(data.x, data.edge_index, data.src_idx, data.dst_idx, hop_x=data.student_x)
+        #         masked_teacher_logits = teacher_logits.masked_fill(~valid, -1e9)
+        #         # Only distill on hops where the teacher predicts the true Local Oracle port
+        #         teacher_correct = (masked_teacher_logits.argmax(dim=-1) == data.y).float()
+
+        #     if mask_soft:
+        #         # Per-row KL gated by teacher_correct
+        #         log_q = F.log_softmax(masked_student_logits / temperature, dim=-1)
+        #         log_p = F.log_softmax(masked_teacher_logits / temperature, dim=-1)
+        #         p = log_p.exp()
+        #         diff = torch.where(valid, log_p - log_q, torch.zeros_like(log_p))
+        #         kl_per_row = (p * diff).sum(dim=-1) * (temperature * temperature)
+        #         soft_loss = (kl_per_row * teacher_correct).mean()
+        #     else:
+        #         soft_loss = F.kl_div(
+        #             F.log_softmax(student_logits / temperature, dim=-1),
+        #             F.softmax(teacher_logits / temperature, dim=-1),
+        #             reduction="batchmean"
+        #         ) * (temperature * temperature)
+        # else:
+        #     soft_loss = torch.zeros((), device=device)
+
+        # hard_loss = F.cross_entropy(masked_student_logits, data.y)
+        # loss = alpha * soft_loss + (1 - alpha) * hard_loss
         
-        # Get teacher soft predictions
-        with torch.no_grad():
-            teacher_logits = teacher(data.x, data.edge_index, data.src_idx, data.dst_idx)
-            
         # Student forward pass on per-hop IPA features
         student_x_sliced = data.student_x[:, :student_in_features]
         student_logits = student(student_x_sliced)
-        
-        # Compute Distillation Loss (weighted hard loss for class 8 DROP imbalance)
-        soft_loss = F.kl_div(
-            F.log_softmax(student_logits / temperature, dim=-1),
-            F.softmax(teacher_logits / temperature, dim=-1),
-            reduction="batchmean"
-        ) * (temperature * temperature)
-        
+
+        # Compute Distillation Loss (weighted hard loss for class 8 DROP imbalance).
+        # The teacher is only needed when the soft term has nonzero weight.
+        if alpha > 0:
+            with torch.no_grad():
+                teacher_logits = teacher(data.x, data.edge_index, data.src_idx, data.dst_idx, hop_x=data.student_x)
+            if mask_soft:
+                valid = valid_port_mask(data.student_x, student_logits.shape[-1])
+                soft_loss = masked_soft_loss(student_logits, teacher_logits, valid, temperature)
+            else:
+                soft_loss = F.kl_div(
+                    F.log_softmax(student_logits / temperature, dim=-1),
+                    F.softmax(teacher_logits / temperature, dim=-1),
+                    reduction="batchmean"
+                ) * (temperature * temperature)
+        else:
+            soft_loss = torch.zeros((), device=device)
+
         hard_loss = F.cross_entropy(student_logits, data.y)
 
         # Combine the two loss functions so that the model can learn to use backup ports
@@ -82,7 +160,7 @@ def evaluate_student(teacher, student, loader, device, student_in_features=33):
             continue
         data = data.to(device)
         
-        teacher_logits = teacher(data.x, data.edge_index, data.src_idx, data.dst_idx)
+        teacher_logits = teacher(data.x, data.edge_index, data.src_idx, data.dst_idx, hop_x=data.student_x)
         teacher_preds = teacher_logits.argmax(dim=-1)
         teacher_correct += (teacher_preds == data.y).sum().item()
         
@@ -105,6 +183,7 @@ if __name__ == "__main__":
     parser.add_argument("--lr", type=float, default=1e-3, help="Learning rate for student optimization (default: 1e-3).")
     parser.add_argument("--temperature", "-t", type=float, default=4.0, help="Distillation soft softmax temperature T (default: 4.0).")
     parser.add_argument("--alpha", "-a", type=float, default=0.4, help="Distillation loss weight alpha (soft vs hard) (default: 0.4).")
+    parser.add_argument("--mask-soft-target", action=argparse.BooleanOptionalAction, default=True, help="Mask down links and the ingress port out of both the teacher target and the student distribution before the soft KL, so the student never learns to route into dead links or U-turns (default: True).")
     parser.add_argument("--hidden-dim", type=int, default=128, help="Student MLP hidden dimension size (default: 128).")
     parser.add_argument("--in-features", type=int, default=42, choices=[21, 25, 33, 42], help="Number of per-hop input features (21=compact, 25=cartesian, 33=full clean, 42=enhanced, default: 42).")
     parser.add_argument("--teacher-model", "--teacher", "-i", type=str, required=True, help="Input path for trained GCN Teacher model checkpoint (.pt).")
@@ -175,6 +254,9 @@ if __name__ == "__main__":
     print("Initializing Teacher Model...")
     teacher_state = torch.load(teacher_checkpoint, map_location=device)
     is_gat = any('att' in k for k in teacher_state)
+    teacher_hidden_dim = teacher_state['in_proj.weight'].shape[0] if 'in_proj.weight' in teacher_state else 256
+    clf_in = teacher_state['classifier.0.weight'].shape[1] if 'classifier.0.weight' in teacher_state else teacher_hidden_dim * 2 + 5
+    hop_features = max(0, clf_in - teacher_hidden_dim * 2 - 5)
 
     if is_gat:
         in_features = teacher_state['in_proj.weight'].shape[1] if 'in_proj.weight' in teacher_state else 6
@@ -188,16 +270,16 @@ if __name__ == "__main__":
                 att_tensor = teacher_state[att_key]
                 heads = att_tensor.shape[1] if att_tensor.dim() > 1 else att_tensor.shape[0]
                 break
-        teacher = ResGATRouter(in_features=in_features, hidden_dim=teacher_hidden_dim, heads=heads, num_layers=num_layers, num_ports=num_ports).to(device)
-        print(f"Loaded Teacher ResGATRouter checkpoint (in_features={in_features}, hidden_dim={teacher_hidden_dim}, heads={heads}, layers={num_layers}, num_ports={num_ports}).")
+        teacher = ResGATRouter(in_features=in_features, hidden_dim=teacher_hidden_dim, heads=heads, num_layers=num_layers, num_ports=num_ports, hop_features=hop_features).to(device)
+        print(f"Loaded Teacher ResGATRouter checkpoint (in_features={in_features}, hidden_dim={teacher_hidden_dim}, heads={heads}, layers={num_layers}, num_ports={num_ports}, hop_features={hop_features}).")
     else:
         in_features = teacher_state['in_proj.weight'].shape[1] if 'in_proj.weight' in teacher_state else 6
         teacher_hidden_dim = teacher_state['in_proj.weight'].shape[0] if 'in_proj.weight' in teacher_state else 256
         num_ports = teacher_state['classifier.3.weight'].shape[0] if 'classifier.3.weight' in teacher_state else 8
         conv_indices = set(int(k.split('.')[1]) for k in teacher_state if k.startswith('convs.') and '.' in k[6:])
         num_layers = len(conv_indices) if conv_indices else 6
-        teacher = GCNRouter(in_features=in_features, hidden_dim=teacher_hidden_dim, num_layers=num_layers, num_ports=num_ports).to(device)
-        print(f"Loaded Teacher GCNRouter checkpoint (in_features={in_features}, hidden_dim={teacher_hidden_dim}, layers={num_layers}, num_ports={num_ports}).")
+        teacher = GCNRouter(in_features=in_features, hidden_dim=teacher_hidden_dim, num_layers=num_layers, num_ports=num_ports, hop_features=hop_features).to(device)
+        print(f"Loaded Teacher GCNRouter checkpoint (in_features={in_features}, hidden_dim={teacher_hidden_dim}, layers={num_layers}, num_ports={num_ports}, hop_features={hop_features}).")
 
     teacher.load_state_dict(teacher_state)
     print("Teacher loaded successfully.")
@@ -218,7 +300,7 @@ if __name__ == "__main__":
     optimizer = torch.optim.Adam(student.parameters(), lr=learning_rate, weight_decay=1e-5)
     scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode='max', factor=0.5, patience=5)
 
-    print(f"\n--- Starting Knowledge Distillation ({epochs} epochs, patience={args.patience}) ---")
+    print(f"\n--- Starting Knowledge Distillation ({epochs} epochs, patience={args.patience}, alpha={alpha}, T={temperature}, mask_soft={args.mask_soft_target}) ---")
     best_student_acc = 0.0
     patience_counter = 0
 
@@ -231,7 +313,8 @@ if __name__ == "__main__":
             temperature=temperature,
             alpha=alpha,
             device=device,
-            student_in_features=student_in_features
+            student_in_features=student_in_features,
+            mask_soft=args.mask_soft_target
         )
         
         student_val_acc, teacher_val_acc = evaluate_student(

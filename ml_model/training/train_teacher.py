@@ -12,6 +12,7 @@ if __name__ == "__main__":
     parser.add_argument("--hidden-dim", type=int, default=256, help="GNN hidden dimension size (default: 256).")
     parser.add_argument("--heads", type=int, default=4, help="Number of GATv2 attention heads (default: 4).")
     parser.add_argument("--num-layers", type=int, default=6, help="Number of GNN layers (default: 6).")
+    parser.add_argument("--use-hop-features", action=argparse.BooleanOptionalAction, default=True, help="Feed the per-hop IPA features (interface states, ingress, port geometry) into the teacher classifier so its output can depend on the port, not just the (src, dst) pair (default: True).")
     parser.add_argument("--output-model", "--output", "-o", type=str, default=None, help="Output name/path for trained Teacher model (.pt). Default: checkpoints/teacher_gatv2.pt")
     parser.add_argument("--seed", type=int, default=None, help="Random seed for the 80/20 train/validation split, model initialization and DataLoader shuffling. Use the same seed in the evaluation script so its validation split is the held-out 20%% from training (default: None, unseeded).")
     parser.add_argument("--normalize-scale", action="store_true", help="Use scale-invariant normalized features (default: False, uses legacy scale).")
@@ -70,6 +71,7 @@ if __name__ == "__main__":
 
     print(f"Loading dataset from: {data_dir}")
     full_dataset = SatelliteDataset(data_dir, normalize_scale=args.normalize_scale)
+    hop_features = int(full_dataset[0].student_x.shape[1]) if args.use_hop_features else 0
     
     # Split dataset
     train_size = int(0.8 * len(full_dataset))
@@ -84,11 +86,11 @@ if __name__ == "__main__":
 
     # Initialize Hyperparameters & Models (num_ports=8 for 8 interfaces, no DROP class)
     if args.model_type == "gat":
-        model = ResGATRouter(in_features=6, hidden_dim=args.hidden_dim, heads=args.heads, num_layers=args.num_layers, num_ports=8).to(device)
-        print(f"Initialized ResGATRouter Teacher Model ({args.num_layers} GATv2 layers, {args.heads} heads, hidden_dim={args.hidden_dim}).")
+        model = ResGATRouter(in_features=6, hidden_dim=args.hidden_dim, heads=args.heads, num_layers=args.num_layers, num_ports=8, hop_features=hop_features).to(device)
+        print(f"Initialized ResGATRouter Teacher Model ({args.num_layers} GATv2 layers, {args.heads} heads, hidden_dim={args.hidden_dim}, hop_features={hop_features}).")
     else:
-        model = GCNRouter(in_features=6, hidden_dim=args.hidden_dim, num_layers=args.num_layers, num_ports=8).to(device)
-        print(f"Initialized GCNRouter Teacher Model ({args.num_layers} GCN layers, hidden_dim={args.hidden_dim}).")
+        model = GCNRouter(in_features=6, hidden_dim=args.hidden_dim, num_layers=args.num_layers, num_ports=8, hop_features=hop_features).to(device)
+        print(f"Initialized GCNRouter Teacher Model ({args.num_layers} GCN layers, hidden_dim={args.hidden_dim}, hop_features={hop_features}).")
 
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
     criterion = nn.CrossEntropyLoss()
