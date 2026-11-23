@@ -331,10 +331,21 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
                     fc1_module = getattr(model, 'fc1', None)
                     in_feat = getattr(model, 'in_features', getattr(fc1_module, 'in_features', 42) if fc1_module is not None else 42)
                     logits = model(data.student_x[:, :in_feat])
-                preds = logits.argmax(dim=-1)
+
+                # Apply data-plane valid-port mask (UP links + non-crankback ingress)
+                num_ports = logits.shape[-1]
+                valid = (data.student_x[:, :num_ports] != 0)
+                ingress_idx = (data.student_x[:, num_ports] * (num_ports + 1)).round().long() - 1
+                rows = torch.arange(data.student_x.size(0), device=logits.device)
+                ok = (ingress_idx >= 0) & (ingress_idx < num_ports) & (valid.sum(dim=-1) > 1)
+                valid[rows[ok], ingress_idx[ok]] = False
+                valid[rows, data.y] = True
+
+                preds = logits.masked_fill(~valid, -1e9).argmax(dim=-1)
                 
                 correct_hops += (preds[mask] == data.y[mask]).sum().item()
                 total_samples += (data.y[mask].size(0) if not isinstance(mask, slice) else data.y.size(0))
+
 
             eval_cache = get_snapshot_eval_cache(
                 data,
@@ -502,36 +513,22 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
                             timed_inf_hops += 1
                         logits = logits_raw.clone()
 
-                        # if mask_dead_ports:
-                        #     for idx_nbr, nbr in enumerate(neighbors[:max_degree]):
-                        #         if idx_nbr < len(if_states) and if_states[idx_nbr] == 0:
-                        #             logits[idx_nbr] = -float('inf')
-
-                        # for idx_nbr, nbr in enumerate(neighbors[:max_degree]):
-                        #     is_nbr_gs = (data.x[nbr, 3].item() == 0.0) or (hasattr(data, "node_ids") and data.node_ids[nbr].startswith("gs_"))
-                        #     if is_nbr_gs and nbr != dst:
-                        #         logits[idx_nbr] = -float('inf')
-
-                        # # Only mask ingress if at least one other valid non-GS forward port exists
-                        # valid_non_ing = [
-                        #     idx_nbr for idx_nbr in range(min(len(neighbors), max_degree))
-                        #     if idx_nbr != ingress_port and logits[idx_nbr] > -float('inf')
-                        # ]
-                        # if len(valid_non_ing) > 0 and 0 <= ingress_port < max_degree:
-                        #     logits[ingress_port] = -float('inf')
-
-                        # if apply_loop_penalty:
-                        #     for idx_nbr, nbr in enumerate(neighbors[:max_degree]):
-                        #         if nbr in visited and idx_nbr != ingress_port:
-                        #             v_cnt = visited.count(nbr)
-                        #             logits[idx_nbr] -= 10.0 * v_cnt
-
                         if mask_dead_ports:
                             for idx_nbr, nbr in enumerate(neighbors[:max_degree]):
                                 if idx_nbr < len(if_states) and if_states[idx_nbr] == 0:
                                     logits[idx_nbr] = -float('inf')
 
-                        if ingress_port >= 0 and ingress_port < max_degree:
+                        for idx_nbr, nbr in enumerate(neighbors[:max_degree]):
+                            is_nbr_gs = (data.x[nbr, 3].item() == 0.0) or (hasattr(data, "node_ids") and data.node_ids[nbr].startswith("gs_"))
+                            if is_nbr_gs and nbr != dst:
+                                logits[idx_nbr] = -float('inf')
+
+                        # Only mask ingress if at least one other valid non-GS forward port exists
+                        valid_non_ing = [
+                            idx_nbr for idx_nbr in range(min(len(neighbors), max_degree))
+                            if idx_nbr != ingress_port and logits[idx_nbr] > -float('inf')
+                        ]
+                        if len(valid_non_ing) > 0 and 0 <= ingress_port < max_degree:
                             logits[ingress_port] = -float('inf')
 
                         if apply_loop_penalty:
@@ -539,6 +536,20 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
                                 if nbr in visited and idx_nbr != ingress_port:
                                     v_cnt = visited.count(nbr)
                                     logits[idx_nbr] -= 10.0 * v_cnt
+
+                        # if mask_dead_ports:
+                        #     for idx_nbr, nbr in enumerate(neighbors[:max_degree]):
+                        #         if idx_nbr < len(if_states) and if_states[idx_nbr] == 0:
+                        #             logits[idx_nbr] = -float('inf')
+
+                        # if ingress_port >= 0 and ingress_port < max_degree:
+                        #     logits[ingress_port] = -float('inf')
+
+                        # if apply_loop_penalty:
+                        #     for idx_nbr, nbr in enumerate(neighbors[:max_degree]):
+                        #         if nbr in visited and idx_nbr != ingress_port:
+                        #             v_cnt = visited.count(nbr)
+                        #             logits[idx_nbr] -= 10.0 * v_cnt
 
                         for idx_nbr, nbr in enumerate(neighbors[:max_degree]):
                             is_nbr_gs = (data.x[nbr, 3].item() == 0.0) or (hasattr(data, "node_ids") and data.node_ids[nbr].startswith("gs_"))
