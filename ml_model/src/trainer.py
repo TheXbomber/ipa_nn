@@ -1,16 +1,9 @@
 import torch
 
-def valid_port_mask(student_x: torch.Tensor, y: torch.Tensor, num_ports: int = 8) -> torch.Tensor:
-    """Boolean [N, num_ports] mask: True where a port is usable (link up, non-crankback ingress)."""
-    if_states = student_x[:, :num_ports]
-    valid = if_states != 0
-    ingress_norm = student_x[:, num_ports]
-    ingress_idx = (ingress_norm * (num_ports + 1)).round().long() - 1
-    rows = torch.arange(student_x.size(0), device=student_x.device)
-    ok = (ingress_idx >= 0) & (ingress_idx < num_ports) & (valid.sum(dim=-1) > 1)
-    valid[rows[ok], ingress_idx[ok]] = False
-    valid[rows, y] = True
-    return valid
+try:
+    from port_mask import loss_port_mask, router_port_mask
+except ImportError:  # imported as a package (src.trainer)
+    from .port_mask import loss_port_mask, router_port_mask
 
 
 class GCNTrainer:
@@ -35,14 +28,16 @@ class GCNTrainer:
             logits = self.model(data.x, data.edge_index, data.src_idx, data.dst_idx, hop_x=hop_x)
 
             if hop_x is not None and hop_x.size(0) == logits.size(0):
-                valid = valid_port_mask(hop_x, data.y, logits.shape[-1])
-                logits = logits.masked_fill(~valid, -1e9)
+                loss_logits = logits.masked_fill(~loss_port_mask(hop_x, data.y, logits.shape[-1]), -1e9)
+                acc_logits = logits.masked_fill(~router_port_mask(hop_x, logits.shape[-1]), -1e9)
+            else:
+                loss_logits = acc_logits = logits
 
-            loss = self.criterion(logits, data.y)
+            loss = self.criterion(loss_logits, data.y)
             loss.backward()
             self.optimizer.step()
 
-            preds = logits.argmax(dim=-1)
+            preds = acc_logits.argmax(dim=-1)
             correct += (preds == data.y).sum().item()
             total_samples += data.y.size(0)
             total_loss += loss.item()
@@ -64,12 +59,14 @@ class GCNTrainer:
             logits = self.model(data.x, data.edge_index, data.src_idx, data.dst_idx, hop_x=hop_x)
 
             if hop_x is not None and hop_x.size(0) == logits.size(0):
-                valid = valid_port_mask(hop_x, data.y, logits.shape[-1])
-                logits = logits.masked_fill(~valid, -1e9)
+                loss_logits = logits.masked_fill(~loss_port_mask(hop_x, data.y, logits.shape[-1]), -1e9)
+                acc_logits = logits.masked_fill(~router_port_mask(hop_x, logits.shape[-1]), -1e9)
+            else:
+                loss_logits = acc_logits = logits
 
-            loss = self.criterion(logits, data.y)
+            loss = self.criterion(loss_logits, data.y)
 
-            preds = logits.argmax(dim=-1)
+            preds = acc_logits.argmax(dim=-1)
             correct += (preds == data.y).sum().item()
             total_samples += data.y.size(0)
             total_loss += loss.item()

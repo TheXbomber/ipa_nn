@@ -6,9 +6,15 @@ script_dir = os.path.dirname(os.path.abspath(__file__))
 ml_model_dir = os.path.dirname(script_dir)
 project_root = os.path.dirname(ml_model_dir)
 sat_sim_dir = os.path.join(project_root, "satellite_simulator")
-for p in [project_root, ml_model_dir, sat_sim_dir, script_dir]:
+src_dir = os.path.join(ml_model_dir, "src")
+for p in [project_root, ml_model_dir, sat_sim_dir, src_dir, script_dir]:
     if p not in sys.path:
         sys.path.insert(0, p)
+
+try:
+    from src.port_mask import router_port_mask
+except ImportError:
+    from port_mask import router_port_mask
 
 _RoutingSolver = None
 _routing_solver_checked = False
@@ -332,14 +338,11 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
                     in_feat = getattr(model, 'in_features', getattr(fc1_module, 'in_features', 42) if fc1_module is not None else 42)
                     logits = model(data.student_x[:, :in_feat])
 
-                # Apply data-plane valid-port mask (UP links + non-crankback ingress)
+                # Apply the router's usable-port mask (UP links, non-crankback ingress).
+                # The label is not forced open here: hops whose oracle label is a
+                # forbidden port are scored as errors.
                 num_ports = logits.shape[-1]
-                valid = (data.student_x[:, :num_ports] != 0)
-                ingress_idx = (data.student_x[:, num_ports] * (num_ports + 1)).round().long() - 1
-                rows = torch.arange(data.student_x.size(0), device=logits.device)
-                ok = (ingress_idx >= 0) & (ingress_idx < num_ports) & (valid.sum(dim=-1) > 1)
-                valid[rows[ok], ingress_idx[ok]] = False
-                valid[rows, data.y] = True
+                valid = router_port_mask(data.student_x, num_ports)
 
                 preds = logits.masked_fill(~valid, -1e9).argmax(dim=-1)
                 

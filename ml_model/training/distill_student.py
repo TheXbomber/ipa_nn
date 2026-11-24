@@ -11,30 +11,14 @@ for p in [project_root, ml_model_dir, src_dir, script_dir]:
     if p not in sys.path:
         sys.path.insert(0, p)
 
-def valid_port_mask(student_x, y, num_ports):
-    """Boolean [N, num_ports] mask: True where a port is usable (link up, not ingress).
-
-    Derived from the per-hop IPA features: columns [0:num_ports] are interface
-    states and column num_ports is the normalized ingress port index.
-    """
-    import torch
-    if_states = student_x[:, :num_ports]
-    valid = if_states != 0
-    ingress_norm = student_x[:, num_ports]
-    ingress_idx = (ingress_norm * (num_ports + 1)).round().long() - 1
-    rows = torch.arange(student_x.size(0), device=student_x.device)
-    ok = (ingress_idx >= 0) & (ingress_idx < num_ports) & (valid.sum(dim=-1) > 1)
-    valid[rows[ok], ingress_idx[ok]] = False
-    valid[rows,y] = True
-    return valid
+from port_mask import loss_port_mask, router_port_mask
 
 
 def masked_soft_loss(student_logits, teacher_logits, valid, temperature):
     """KL(teacher || student) restricted to usable ports, on both sides.
 
-    Dead/ingress ports are removed from the teacher target and from the student
-    distribution before softmax, so the student is never rewarded for routing
-    into a down link or a U-turn. Rows with no usable port are dropped.
+    `valid` is the loss mask: dead links and the ingress port are removed, and
+    the label port is forced open so a hop cannot produce an all-masked row.
     """
     import torch
     import torch.nn.functional as F
@@ -77,24 +61,16 @@ def distill_epoch(teacher, student, loader, optimizer, temperature, alpha, devic
         student_x_sliced = data.student_x[:, :student_in_features]
         student_logits = student(student_x_sliced)
 
-        valid = valid_port_mask(data.student_x, data.y, student_logits.shape[-1])
+        valid = loss_port_mask(data.student_x, data.y, student_logits.shape[-1])
         masked_student_logits = student_logits.masked_fill(~valid, -1e9)
+        acc_valid = router_port_mask(data.student_x, student_logits.shape[-1])
 
         if alpha > 0:
             with torch.no_grad():
                 teacher_logits = teacher(data.x, data.edge_index, data.src_idx, data.dst_idx, hop_x=data.student_x)
-                masked_teacher_logits = teacher_logits.masked_fill(~valid, -1e9)
-                # Only distill on hops where the teacher predicts the true Local Oracle port
-                teacher_correct = (masked_teacher_logits.argmax(dim=-1) == data.y).float()
 
             if mask_soft:
-                # Per-row KL gated by teacher_correct
-                log_q = F.log_softmax(masked_student_logits / temperature, dim=-1)
-                log_p = F.log_softmax(masked_teacher_logits / temperature, dim=-1)
-                p = log_p.exp()
-                diff = torch.where(valid, log_p - log_q, torch.zeros_like(log_p))
-                kl_per_row = (p * diff).sum(dim=-1) * (temperature * temperature)
-                soft_loss = (kl_per_row * teacher_correct).mean()
+                soft_loss = masked_soft_loss(student_logits, teacher_logits, valid, temperature)
             else:
                 soft_loss = F.kl_div(
                     F.log_softmax(student_logits / temperature, dim=-1),
@@ -107,33 +83,10 @@ def distill_epoch(teacher, student, loader, optimizer, temperature, alpha, devic
         hard_loss = F.cross_entropy(masked_student_logits, data.y)
         loss = alpha * soft_loss + (1 - alpha) * hard_loss
 
-        # Compute Distillation Loss (weighted hard loss for class 8 DROP imbalance).
-        # The teacher is only needed when the soft term has nonzero weight.
-        # if alpha > 0:
-        #     with torch.no_grad():
-        #         teacher_logits = teacher(data.x, data.edge_index, data.src_idx, data.dst_idx, hop_x=data.student_x)
-        #     if mask_soft:
-        #         valid = valid_port_mask(data.student_x, student_logits.shape[-1])
-        #         soft_loss = masked_soft_loss(student_logits, teacher_logits, valid, temperature)
-        #     else:
-        #         soft_loss = F.kl_div(
-        #             F.log_softmax(student_logits / temperature, dim=-1),
-        #             F.softmax(teacher_logits / temperature, dim=-1),
-        #             reduction="batchmean"
-        #         ) * (temperature * temperature)
-        # else:
-        #     soft_loss = torch.zeros((), device=device)
-
-        # hard_loss = F.cross_entropy(student_logits, data.y)
-
-        # # Combine the two loss functions so that the model can learn to use backup ports
-        # # when the optimal port is not available (by learning from the teacher's soft predictions)
-        # loss = alpha * soft_loss + (1 - alpha) * hard_loss
-
         loss.backward()
         optimizer.step()
 
-        preds = masked_student_logits.argmax(dim=-1)
+        preds = student_logits.masked_fill(~acc_valid, -1e9).argmax(dim=-1)
         correct += (preds == data.y).sum().item()
         total_samples += data.y.size(0)
         total_loss += loss.item()
@@ -159,18 +112,18 @@ def evaluate_student(teacher, student, loader, device, student_in_features=33):
         if not hasattr(data, 'student_x') or data.student_x.size(0) == 0:
             continue
         data = data.to(device)
-        
-        student_x_sliced = data.student_x[:, :student_in_features]
-        student_logits = student(student_x_sliced)
-        valid = valid_port_mask(data.student_x, data.y, student_logits.shape[-1])
 
-        teacher_logits = teacher(data.x, data.edge_index, data.src_idx, data.dst_idx, hop_x=data.student_x)
-        teacher_preds = teacher_logits.masked_fill(~valid, -1e9).argmax(dim=-1)
+        with torch.no_grad():
+            student_x_sliced = data.student_x[:, :student_in_features]
+            student_logits = student(student_x_sliced)
+            teacher_logits = teacher(data.x, data.edge_index, data.src_idx, data.dst_idx, hop_x=data.student_x)
+
+            valid = router_port_mask(data.student_x, student_logits.shape[-1])
+            teacher_preds = teacher_logits.masked_fill(~valid, -1e9).argmax(dim=-1)
+            student_preds = student_logits.masked_fill(~valid, -1e9).argmax(dim=-1)
+
         teacher_correct += (teacher_preds == data.y).sum().item()
-        
-        student_preds = student_logits.masked_fill(~valid, -1e9).argmax(dim=-1)
         student_correct += (student_preds == data.y).sum().item()
-        
         total_samples += data.y.size(0)
         
     student_acc = student_correct / total_samples if total_samples > 0 else 0.0
