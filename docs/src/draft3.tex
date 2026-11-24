@@ -159,7 +159,7 @@ A hard one-hot target, such as $[0,1,0,0,0,0,0,0]$ for port 1, only states which
 
 The teacher, a GCN trained with full graph visibility, instead outputs a temperature-scaled distribution over the eight ports:
 $$p_j^{(T)} = \frac{\exp(z_j^{\text{teacher}}/T)}{\sum_{k=0}^{7}\exp(z_k^{\text{teacher}}/T)},$$
-where $z_j^{\text{teacher}}$ is the teacher logit for port $j$ and $T>1$ is the distillation temperature. Raising $T$ flattens the distribution: the target port remains the most likely, but the other ports keep a visible probability, so their relative ordering can be learned. At $T=1$ the expression is the ordinary softmax. In this work, a default temperature of $T=4$ is used.
+where $z_j^{\text{teacher}}$ is the teacher logit for port $j$ and $T>1$ is the distillation temperature. Raising $T$ flattens the distribution: the target port remains the most likely, but the other ports keep a visible probability, so their relative ordering can be learned. At $T=1$ the expression is the ordinary softmax. In this work, a default temperature of $T=1.5$ is used.
 
 \tbox{Example Probability Distribution Output from Teacher}{
     \begin{align*}
@@ -183,7 +183,7 @@ $$\mathcal{L} = \alpha\, T^2\, D_{\mathrm{KL}}(p^{(T)} \,\|\, q^{(T)}) + (1-\alp
 \end{itemize}
 With $\alpha=0$ the teacher is ignored and the student is trained as a supervised classifier on the oracle labels alone. With $\alpha=1$ the oracle port never appears in the loss and the student only imitates the teacher. Neither extreme is used: the KL term transfers the teacher's ranking, including the backup ports, while the cross-entropy term keeps the objective tied to the ground truth and limits how much of the teacher's error the student can inherit.
 
-The default mixing weight is $\alpha=0.4$, so the two terms contribute $40\%$ and $60\%$ of the objective, respectively.
+The default mixing weight is $\alpha=0.1$, so the two terms contribute $10\%$ and $90\%$ of the objective, respectively.
 
 Because the KL term trains the full distribution, the student learns not only top-1 accuracy but the relative ranking of all eight ports. When a link fails in the data plane, the router masks the unavailable port and selects the highest-ranked remaining port, which is the behaviour that a hard-label model does not learn.
 
@@ -885,7 +885,7 @@ The soft loss is the KL divergence from the teacher distribution to the student 
 $$
 \mathcal{L}_{\text{soft}} = T^2 \sum_{j=0}^{7} p_j^{(T)} \log\left(\frac{p_j^{(T)}}{q_j^{(T)}}\right) = T^2 D_{\mathrm{KL}}(p^{(T)} \,\|\, q^{(T)}).
 $$
-Section~\ref{sec:kd_background} explains what the divergence measures and why the $T^2$ factor is present. The implementation uses $T=4$ by default and averages the per-query KL over the $Q$ hop queries in the snapshot (PyTorch's \texttt{reduction="batchmean"}).
+Section~\ref{sec:kd_background} explains what the divergence measures and why the $T^2$ factor is present. The implementation uses $T=1.5$ by default and averages the per-query KL over the $Q$ hop queries in the snapshot (PyTorch's \texttt{reduction="batchmean"}).
 
 \subsection{Hard Loss}\label{sec:hard_loss}
 $$
@@ -900,7 +900,7 @@ $$
 $$
 where $\mathcal{L}_{\text{soft}} = T^2 D_{\mathrm{KL}}(p^{(T)}\|q^{(T)})$ is the KL term of Section~\ref{sec:soft_loss} and $\mathcal{L}_{\text{hard}} = \mathcal{L}_{\mathrm{CE}}(\mathbf{z}_S,y)$ the cross-entropy of Section~\ref{sec:hard_loss}. The meaning of the mixing coefficient $\alpha$ and the contribution of each term are discussed in Section~\ref{sec:kd_background}.
 
-The default is $\alpha=0.4$, set through the \texttt{---alpha} flag, i.e. $40\%$ of the weight on the teacher distribution and $60\%$ on the hard label.
+The default is $\alpha=0.1$, set through the \texttt{---alpha} flag, i.e. $10\%$ of the weight on the teacher distribution and $90\%$ on the hard label.
 
 \chapter{Implementation and Simulation Platform}
 

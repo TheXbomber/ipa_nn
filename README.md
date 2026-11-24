@@ -330,7 +330,7 @@ quantization) and dropout. Supported input sizes are **21, 25, 33 and 42** featu
 python ml_model/training/distill_student.py \
   --dir data_960s --teacher-model checkpoints/teacher_gcn_256h.pt \
   --hidden-dim 256 --in-features 42 --seed 42 \
-  --temperature 4.0 --alpha 0.4 --epochs 500 \
+  --temperature 1.5 --alpha 0.1 --epochs 500 \
   --output-model checkpoints/student_256h_42ft.pt
 ```
 
