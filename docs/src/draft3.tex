@@ -27,7 +27,7 @@ The central problem of this thesis is therefore to obtain the routing quality of
 The goal of this thesis is to design and evaluate an end-to-end Machine Learning routing architecture for LEO satellite networks. The work has four objectives:
 \begin{itemize}
     \item design a pipeline that generates constellation snapshots, computes optimal next-hop labels with Dijkstra's algorithm, and trains routing models on the result;
-    \item distill the global topology awareness of a GCN teacher into a lightweight MLP student that decides from local per-hop features, with the teacher also receiving the same per-hop vector during training;
+    \item train a graph-based teacher on the same per-hop feature vector as the student, and use teacher--student comparisons on matched inputs to quantify the routing value of the graph view;
     \item reduce the per-hop feature vector through feature tiering and the model size through quantization, so that the student fits the satellite compute budget and, if the model is embedded in the header, the model and its features stay within the MTU;
     \item evaluate the approach on per-hop decision accuracy, end-to-end packet delivery, path stretch against the Dijkstra oracles, and inference latency.
 \end{itemize}
@@ -181,11 +181,11 @@ $$\mathcal{L} = \alpha\, T^2\, D_{\mathrm{KL}}(p^{(T)} \,\|\, q^{(T)}) + (1-\alp
     \item $T$ is the distillation temperature. The $T^2$ factor restores the gradient magnitude that dividing the logits by $T$ removes, so a change of $T$ does not silently change the relative weight of the two terms.
     \item $\alpha\in[0,1]$ is a mixing coefficient between the soft and hard terms: it decides how much of the gradient comes from the teacher rather than from the oracle label.
 \end{itemize}
-With $\alpha=0$ the teacher is ignored and the student is trained as a supervised classifier on the oracle labels alone. With $\alpha=1$ the oracle port never appears in the loss and the student only imitates the teacher. Neither extreme is used: the KL term transfers the teacher's ranking, including the backup ports, while the cross-entropy term keeps the objective tied to the ground truth and limits how much of the teacher's error the student can inherit.
+With $\alpha=0$ the teacher is ignored and the student is trained as a supervised classifier on the oracle labels alone. With $\alpha=1$ the oracle port never appears in the loss and the student only imitates the teacher. Neither extreme is used: the KL term transfers the teacher's ranking over all eight ports, while the cross-entropy term keeps the objective tied to the ground truth and limits how much of the teacher's error the student can inherit.
 
 The default mixing weight is $\alpha=0.1$, so the two terms contribute $10\%$ and $90\%$ of the objective, respectively.
 
-Because the KL term trains the full distribution, the student learns not only top-1 accuracy but the relative ranking of all eight ports. When a link fails in the data plane, the router masks the unavailable port and selects the highest-ranked remaining port, which is the behaviour that a hard-label model does not learn.
+Because the KL term trains the full distribution, distillation improves the student's ranking even where the hard label provides no signal: on the validation hops, agreement with the teacher rises from 90.95\% to 91.26\% and the KL divergence falls from 0.1394 to 0.1302. The effect is concentrated on near-ties: 33.1\% of the hops where the teacher was right and the hard-label student was wrong are corrected, almost always by adopting the teacher's port. It does not teach failure recovery.
 
 \chapter{System Architecture and Methodology}
 
@@ -1348,11 +1348,10 @@ The improvement comes from avoiding model calls rather than from faster inferenc
 
 \chapter{Discussion}
 
-\section{Why Knowledge Distillation Works for Satellite Routing}
+\section{What Distillation Transfers}
+The teacher and the student receive the same 42-feature input, so the comparison isolates the value of the graph view. The teacher is 1.76~pp more accurate per hop and delivers 0.63~pp more routes, but the student is 43.5 times smaller and decides a hop in about 8~$\mu$s. Distillation explains only a small part of the remaining gap: relative to an $\alpha=0$ student, $\alpha=0.1$, $T=1.5$ improves per-hop accuracy by 0.26~pp (paired $t=8.77$ over 44 snapshots) while leaving delivery unchanged.
 
-\todo[inline]{Soft labels preserve dark knowledge about secondary optimal detour routes under unexpected failures.}
-
-\todo[inline]{Eliminating graph message-passing on satellite ASICs while maintaining global path quality.}
+The mechanism is ranking transfer on near-ties. On the hops it corrects, the student adopts the teacher's port; on the hops it breaks, the teacher's port is usually the student's second choice. It does not transfer the graph context or the recovery policy: the latter is implemented outside the model by the port mask, which is why no soft-target weight can teach it. 
 
 \section{Limitations}
 Due to the simulative scope of this work, several design choices have been made that impose some structural limitations.
@@ -1369,13 +1368,17 @@ Each satellite posseses only 8 ports. Four of them are reserved for ISL links, t
 
 \section{Key Contributions Summary}
 
-\todo[inline]{Successfully demonstrated GCN-to-MLP Knowledge Distillation for LEO satellite routing.}
+\begin{itemize}
+    \item a matched-input teacher--student benchmark on the same 7500 validation routes, showing that a 49.2~KB INT8 student retains 98.0\% of the teacher's per-hop accuracy and 99.4\% of its delivery at approximately 8~$\mu$s per hop;
+    \item a distributional analysis showing that distillation transfers port ranking on near-ties (+0.26~pp, $t=8.77$) but not delivery, because failure recovery is mask-driven rather than learned;
+    \item an evaluation of feature tiers, hidden dimensions, routing modes and failure regimes, together with an end-to-end simulator and automated evaluation suite.
+\end{itemize}
 
-\todo[inline]{Reduced per-hop inference latency by $\sim$3.5x with negligible accuracy degradation (<0.25\%).}\todo{Check data}
-
-\todo[inline]{Created an end-to-end interactive simulation and automated evaluation suite.}
+The central finding is that most of a graph-based routing policy is reproducible from local state, but not all of it. The teacher retains a small but consistent advantage in accuracy and delivery, while the student offers a deployable 49.2~KB INT8 artifact with microsecond inference. Distillation is a useful but limited mechanism: it sharpens the ordering of near-tied ports without changing end-to-end delivery.
 
 \section{Future Work Directions}\todo{Check all these or remove}
+
+Distillation may yield larger improvements by changing the type of model or under specific conditions. Future work should target the residual graph-dependent decisions directly, rather than assuming that a larger soft-target weight will close a gap the loss never supervised.
 
 \todo[inline]{Hardware deployment on FPGA/ASIC satellite switch testbeds.}
 
