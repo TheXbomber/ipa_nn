@@ -1206,7 +1206,7 @@ We compare the teacher and the student on the same 15-snapshot validation split 
     \label{tab:teacher_vs_student}
 \end{xltabular}}
 
-The teacher is the stronger router on every quality metric: it classifies 1.76~pp more hops correctly, delivers 0.63~pp more routes, reaches the destination in 0.40 fewer hops per route, and has slightly lower path stretch (1.102 against 1.113). The student retains 98.0\% of the teacher's per-hop accuracy and 99.4\% of its delivery with 12.1 times fewer parameters, and is 43.5 times smaller on disk once quantized to INT8. It decides a hop in 8.09~$\mu$s median (17.19~$\mu$s p95) on a single CPU thread.
+The teacher is the stronger router on every quality metric: it classifies 1.76~pp more hops correctly, delivers 0.63~pp more routes, reaches the destination in 0.40 fewer hops per route, and has slightly lower global (1.102 against 1.113) and local (1.066 against 1.078) path stretch. The student retains 98.0\% of the teacher's per-hop accuracy and 99.4\% of its delivery with 12.1 times fewer parameters, and is 43.5 times smaller on disk once quantized to INT8. It decides a hop in 8.09~$\mu$s median (17.19~$\mu$s p95) on a single CPU thread.
 
 The residual gap is the value of the graph view. The teacher and the student now receive the same per-hop vector, so the difference cannot be attributed to different local inputs: it is the part of the decision that depends on the constellation-wide context available only to the GCN. Most of the policy is therefore reproducible from local state, but not all of it. Part of the measured gap is also quantization: a single-snapshot check measured about 0.3~pp per-hop for dynamic INT8 relative to the student's FP32 artifact, so the table compares the deployed student rather than its best-case accuracy. The 47-route delivery difference should be read as indicative, because routes within a snapshot share the same topology and are not independent samples.
 
@@ -1214,7 +1214,7 @@ Both models fail almost exclusively by TTL exhaustion rather than by physical dr
 
 \clfig{plot_teach_vs_stud_acc.png}{.5}{Teacher vs Student per-hop accuracy}{fig:plot_teach_vs_stud_acc}
 \clfig{plot_teach_vs_stud_deliv.png}{.5}{Teacher vs Student per-hop reachable delivery rate}{fig:plot_teach_vs_stud_deliv}
-\clfig{plot_teach_vs_stud_stretch.png}{.5}{Teacher vs Student average path stretch}{fig:plot_teach_vs_stud_stretch}
+\clfig{plot_teach_vs_stud_stretch.png}{.45}{Teacher vs Student global/local path stretch}{fig:plot_teach_vs_stud_stretch}
 \clfig{plot_teach_vs_stud_drop_ttl.png}{.45}{Teacher vs Student physical packet drop rate and TTL expiration rate}{fig:plot_teach_vs_stud_drop_ttl}
 \todo[inline]{Remove model invocations as models are evaluated on full IPA}
 \clfig{plot_teach_vs_stud_invoc.png}{.45}{Teacher vs Student average model invocations per hop and total model invocations}{fig:plot_teach_vs_stud_invoc}
@@ -1308,6 +1308,31 @@ Global and local stretch are computed only on delivered routes. At 200 failures 
 \clfig{plot_max_fail_invoc.png}{.45}{Failure count comparison - average model invocations per hop and total model invocations}{fig:plot_max_fail_invoc}
 \clfig{plot_max_fail_str.png}{.45}{Failure count comparison - average path stretch}{fig:plot_max_fail_str}
 \clfig{plot_max_fail_drop_ttl.png}{.45}{Failure count comparison - physical packet drop rate and TTL expiration rate}{fig:plot_max_fail_drop_ttl}
+
+\section{Comparison of Routing Modes}
+The same 256-hidden-unit, 42-feature INT8 student trained on the 960~s dataset was evaluated on the same 15 validation snapshots under all three routing modes. The protocol is unchanged: seed 42, loop handling off, TTL 100, at most 500 routes per snapshot, giving 7500 routes. Per-hop accuracy is 87.83\% in every mode because it is measured on the same held-out hops before the walk begins; the modes differ only in how often the model is invoked.
+
+{\small\renewcommand{\arraystretch}{1.25}
+\begin{xltabular}{\textwidth}{|X|r|r|r|r|r|}
+    \hline
+    \textbf{Routing mode} & \textbf{Deliv. (\%)} & \textbf{Hops/route} & \textbf{Global str.} & \textbf{Total invocs} & \textbf{TTL (\%)} \\
+    \hhline{|=|=|=|=|=|=|}
+    \endhead
+    Full IPA & 98.96 & 11.46 & 1.113 & 85,963 & 1.04 \\ \hline
+    Strict PIF & 99.32 & 10.47 & 1.061 & 32,441 & 0.68 \\ \hline
+    Loose PIF & 99.84 & 2.28 & 1.046 & 7,047 & 0.16 \\ \hline
+    \caption{Routing-mode comparison on the same 7500 validation routes. Physical drops are zero for all three modes.}
+    \label{tab:routing_modes}
+\end{xltabular}}
+
+Strict and loose PIF start from the Local Oracle forwarding table and consult the model only when the table entry is invalid, whereas full IPA consults the model at every hop. Most model calls therefore disappear: from 85,963 (11.46 per route) in full IPA to 32,441 (10.47 per route) in strict PIF and 7,047 (2.28 per route) in loose PIF. Delivery rises from 98.96\% to 99.32\% and 99.84\%, global stretch falls from 1.113 to 1.061 and 1.046, and TTL exhaustion falls from 1.04\% to 0.68\% and 0.16\%. Local stretch follows the same trend (1.078, 1.024 and 1.010). Physical drops are zero in every mode, so all failures are TTL expirations.
+
+The improvement comes from avoiding model calls rather than from faster inference: the isolated median latency is 7.86, 8.10 and 8.15~$\mu$s for full IPA, strict PIF and loose PIF respectively (p95 8.45, 9.57 and 10.24~$\mu$s), which is within run-to-run noise. The PIF modes are only available when a valid forwarding table can be maintained at the router; they should be read as the best case when such a table exists, while full IPA is the deployable policy when every decision must come from the student alone.
+
+\clfig{plot_routing_mode_deliv.png}{.5}{Routing mode comparison - reachable delivery rate}{fig:plot_routing_mode_deliv}
+\clfig{plot_routing_mode_invoc.png}{.45}{Routing mode comparison - model invocations per route and total invocations}{fig:plot_routing_mode_invoc}
+\clfig{plot_routing_mode_str.png}{.45}{Routing mode comparison - global and local path stretch}{fig:plot_routing_mode_str}
+\clfig{plot_routing_mode_ttl.png}{.5}{Routing mode comparison - TTL exceeded rate}{fig:plot_routing_mode_ttl}
 
 \section{Destination-based training}
 \todo[inline]{tests}
