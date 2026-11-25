@@ -141,7 +141,7 @@ next hop from local state.
 
 Classical routing algorithms compute a path by searching the graph. A data-driven alternative is to learn the decision from examples: Dijkstra's algorithm provides exact next-hop labels for each snapshot, and a model is trained to reproduce them. At inference time the model replaces the search with a fixed number of arithmetic operations. This is a form of neural algorithmic reasoning in which a network learns to imitate an algorithm rather than being programmed with it. The main risk is generalisation: a model trained on a limited set of topologies may behave poorly on unseen ones, so the training distribution and the input representation matter as much as the architecture.
 
-\emph{Graph Neural Networks (GNNs)} generalise deep learning to graph-structured data by repeatedly aggregating messages along the edges \cite{wu2021comprehensive}. Three variants are relevant here: \emph{Graph Convolutional Networks (GCNs)} apply a first-order spectral approximation of this aggregation \cite{kipf2017semi}; \emph{GraphSAGE} learns inductive node representations from sampled fixed-size neighbourhoods \cite{hamilton2017inductive}; and \emph{Graph Attention Networks (GATs)} weight each neighbour with a learned attention coefficient \cite{velickovic2018graph}. The teacher used in this work is a GCN.
+\emph{Graph Neural Networks (GNNs)} generalise deep learning to graph-structured data by repeatedly aggregating messages along the edges \cite{wu2021comprehensive}. Two variants are relevant here: \emph{Graph Convolutional Networks (GCNs)} apply a first-order spectral approximation of this aggregation \cite{kipf2017semi}; \emph{GraphSAGE} learns inductive node representations from sampled fixed-size neighbourhoods \cite{hamilton2017inductive}. The teacher used in this work is a GCN.
 
 GNNs have also been applied to routing in LEO mega-constellations. GRLR combines a GNN with reinforcement learning \cite{zhang2025grlr}, and Shi et al.\ couple a GNN with a deep Q-network \cite{shi2024lowearth}.
 
@@ -919,6 +919,91 @@ Model training was executed locally with an NVIDIA GPU implementing NVIDIA CUDA 
 Topology construction, Dijkstra's algorithm and path analysis use the NetworkX library \cite{hagberg2008networkx}. 
 
 Deployment uses ONNX Runtime as the inference engine \cite{onnxruntime}, with models exported from PyTorch and quantized as described later in this chapter.
+
+\section{Training Scripts}
+The teacher is trained by \texttt{train\_teacher.py}, which builds the PyG snapshots from one or more dataset directories, applies the 80/20 snapshot split and optimises the eight-port classifier with cross-entropy. The per-hop features are fed to the classifier by default, so the teacher sees both the graph and the same local vector as the student. Table~\ref{tab:train_teacher_parameters} lists its arguments.
+
+{\footnotesize\renewcommand{\arraystretch}{1.25}
+\begin{xltabular}{\textwidth}{|X|X|c|}
+    \hline
+    \textbf{Parameter} & \textbf{Description} & \textbf{Default} \\
+    \hhline{|=|=|=|}
+    \endhead
+    \texttt{---help, -h} & Show the help message and exit & - \\
+    \hhline{|=|=|=|}
+    \texttt{---epochs, -e} & Number of training epochs & 500 \\
+    \hline
+    \texttt{---patience, -p} & Epochs without validation accuracy improvement before early stopping; 0 disables it & 10 \\
+    \hhline{|=|=|=|}
+    \texttt{---dir, -d} & Space-separated dataset directories or files & - \\
+    \hline
+    \texttt{---lr} & Learning rate & $10^{-3}$ \\
+    \hline
+    \texttt{---hidden-dim} & Hidden dimension of the GNN & 256 \\
+    \hline
+    \texttt{---num-layers} & Number of GNN message-passing layers & 6 \\
+    \hline
+    \texttt{---use-hop-features, ---no-use-hop-features} & Feed the 42 per-hop features into the classifier. Use the second form for the legacy pair-only teacher & True \\
+    \hhline{|=|=|=|}
+    \texttt{---output-model, ---output, -o} & Output checkpoint path for the teacher (\texttt{.pt}), relative to \texttt{checkpoints/} & \texttt{gcn\_router\_teacher\_*.pt} \\
+    \hline
+    \texttt{---seed} & Seed for the snapshot split, initialisation and shuffling. Use the same value at evaluation & None (unseeded) \\
+    \hline
+    \texttt{---normalize-scale} & Use scale-invariant normalised features & False \\
+    \hline
+    \caption{Command Line Arguments of the \texttt{train\_teacher.py} script. Obtained by running the script with the \texttt{---help} argument.}
+    \label{tab:train_teacher_parameters}
+\end{xltabular}}
+
+\tbox{Example usage of \texttt{train\_teacher.py}}{
+    GCN teacher, 256 hidden units, six layers, 42-feature classifier:\\
+    \texttt{python3 train\_teacher.py ---dir data\_960s ---hidden-dim 256 ---num-layers 6 ---use-hop-features ---epochs 500 ---patience 50 ---seed 42 ---output-model checkpoints/teacher.pt}
+}
+
+The student is trained by \texttt{distill\_student.py}. The teacher is frozen; only the MLP is updated. The loss mixes the hard oracle label with the temperature-scaled KL divergence over the eight ports, with both terms restricted to the loss mask by default. Table~\ref{tab:distill_student_parameters} lists its arguments.
+
+{\footnotesize\renewcommand{\arraystretch}{1.25}
+\begin{xltabular}{\textwidth}{|X|X|c|}
+    \hline
+    \textbf{Parameter} & \textbf{Description} & \textbf{Default} \\
+    \hhline{|=|=|=|}
+    \endhead
+    \texttt{---help, -h} & Show the help message and exit & - \\
+    \hhline{|=|=|=|}
+    \texttt{---epochs, -e} & Number of distillation epochs & 500 \\
+    \hline
+    \texttt{---patience, -p} & Epochs without validation accuracy improvement before early stopping; 0 disables it & 10 \\
+    \hhline{|=|=|=|}
+    \texttt{---dir, -d} & Space-separated dataset directories or files & - \\
+    \hline
+    \texttt{---lr} & Learning rate for the student optimiser & $10^{-3}$ \\
+    \hline
+    \texttt{---temperature, -t} & Softmax temperature $T$ of the distillation target & 1.5 \\
+    \hline
+    \texttt{---alpha, -a} & Weight $\alpha$ of the soft term; at 0 only hard labels are used & 0.1 \\
+    \hline
+    \texttt{---mask-soft-target, ---no-mask-soft-target} & Restrict the KL to the loss mask: down links removed, ingress removed only when a forward port exists, label port kept open & True \\
+    \hhline{|=|=|=|}
+    \texttt{---hidden-dim} & Hidden dimension of the student MLP & 128 \\
+    \hline
+    \texttt{---in-features} & Input tier: 21 compact, 25 cartesian, 33 full clean or 42 enhanced & 42 \\
+    \hline
+    \texttt{---teacher-model, ---teacher, -i} & Input teacher checkpoint (\texttt{.pt}) & - \\
+    \hhline{|=|=|=|}
+    \texttt{---output-model, ---output, -o} & Output checkpoint path for the student, relative to \texttt{/checkpoints} (\texttt{.pt}) & \texttt{student\_router.pt} \\
+    \hline
+    \texttt{---seed} & Seed for the snapshot split, initialisation and shuffling. Use the same value as for the teacher and evaluation & None (unseeded) \\
+    \hline
+    \texttt{---normalize-scale} & Use scale-invariant normalised features & False \\
+    \hline
+    \caption{Command Line Arguments of the \texttt{distill\_student.py} script. Obtained by running the script with the \texttt{---help} argument.}
+    \label{tab:distill_student_parameters}
+\end{xltabular}}
+
+\tbox{Example usage of \texttt{distill\_student.py}}{
+    Distil a 256-hidden-unit, 42-feature student with $\alpha=0.1$ and $T=1.5$:\\
+    \texttt{python3 distill\_student.py ---dir data\_960s ---teacher-model checkpoints/teacher.pt ---hidden-dim 256 ---in-features 42 ---alpha 0.1 ---temperature 1.5 ---epochs 500 ---patience 50 ---seed 42 ---output-model checkpoints/student.pt}
+}
 
 \section{Automated Evaluation Pipeline}
 

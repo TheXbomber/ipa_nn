@@ -74,7 +74,7 @@ The simulator and all evaluation tools share the same three policies:
 ├── ml_model/
 │   ├── src/
 │   │   ├── dataset.py              # JSONL → PyG conversion, features, labels, disk cache
-│   │   ├── model.py                # GCNRouter / ResGATRouter (teacher)
+│   │   ├── model.py                # GCNRouter (teacher)
 │   │   ├── student_model.py        # MLPRouter (student)
 │   │   ├── onnx_wrapper.py         # ONNX inference wrapper
 │   │   └── trainer.py              # Training/evaluation loop
@@ -312,10 +312,7 @@ drop only when a node has no selectable port at all.
 
 ### Teacher model
 
-`ml_model/src/model.py` provides two GNN backbones, both predicting one of 8 ports per query:
-
-- `GCNRouter` — default, 6 message-passing layers.
-- `ResGATRouter` — residual GATv2 with configurable attention heads.
+`ml_model/src/model.py` provides the `GCNRouter` teacher backbone, predicting one of 8 ports per query with 6 message-passing layers.
 
 ```bash
 python ml_model/training/train_teacher.py \

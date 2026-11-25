@@ -3,17 +3,17 @@ import sys
 import argparse
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Train GNN Router Teacher Model (GATv2 / GCN).")
+    parser = argparse.ArgumentParser(description="Train GNN Router Teacher Model.")
     parser.add_argument("--epochs", "-e", type=int, default=500, help="Number of training epochs (default: 500).")
     parser.add_argument("--patience", "-p", type=int, default=10, help="Number of epochs without validation accuracy improvement before early stopping (0 to disable, default: 10).")
     parser.add_argument("--dir", "-d", type=str, nargs="+", required=True, help="Space-separated directories or file paths containing dataset files.")
-    parser.add_argument("--model-type", type=str, default="gcn", choices=["gat", "gcn"], help="Teacher model architecture: 'gat' (ResGATRouter) or 'gcn' (GCNRouter). Default: gcn.")
+    parser.add_argument("--model-type", type=str, default="gcn", choices=["gat", "gcn"], help=argparse.SUPPRESS)
     parser.add_argument("--lr", type=float, default=1e-3, help="Learning rate (default: 1e-3).")
     parser.add_argument("--hidden-dim", type=int, default=256, help="GNN hidden dimension size (default: 256).")
-    parser.add_argument("--heads", type=int, default=4, help="Number of GATv2 attention heads (default: 4).")
+    parser.add_argument("--heads", type=int, default=4, help=argparse.SUPPRESS)
     parser.add_argument("--num-layers", type=int, default=6, help="Number of GNN layers (default: 6).")
     parser.add_argument("--use-hop-features", action=argparse.BooleanOptionalAction, default=True, help="Feed the per-hop IPA features (interface states, ingress, port geometry) into the teacher classifier so its output can depend on the port, not just the (src, dst) pair (default: True).")
-    parser.add_argument("--output-model", "--output", "-o", type=str, default=None, help="Output name/path for trained Teacher model (.pt). Default: checkpoints/teacher_gatv2.pt")
+    parser.add_argument("--output-model", "--output", "-o", type=str, default=None, help="Output name/path for trained Teacher model (.pt). Default: inferred from the hidden dimension.")
     parser.add_argument("--seed", type=int, default=None, help="Random seed for the 80/20 train/validation split, model initialization and DataLoader shuffling. Use the same seed in the evaluation script so its validation split is the held-out 20%% from training (default: None, unseeded).")
     parser.add_argument("--normalize-scale", action="store_true", help="Use scale-invariant normalized features (default: False, uses legacy scale).")
     args = parser.parse_args()
