@@ -295,6 +295,21 @@ Parsed snapshots are cached next to the JSONL files as `pyg_cache_v2.pt` (or `py
 `--normalize-scale` is used). The cache name embeds a version and is invalidated automatically when the
 JSONL files are newer. Pass `--no-cache` to force a re-parse.
 
+### Port masks
+
+`ml_model/src/port_mask.py` defines the two masks used by training, distillation and evaluation:
+
+| Mask | Used for | Rule |
+| --- | --- | --- |
+| `router_port_mask` | accuracy, argmax, routing | A port is selectable when its interface is up. The ingress port is removed only when at least one other selectable port exists; when it is the only one it stays selectable, so the router may U-turn out of a dead end. |
+| `loss_port_mask` | teacher and student losses | The router mask with the label port forced open, so a hop whose label is the ingress still contributes to the loss. |
+
+The walk applies the same rule after also masking non-destination ground-station neighbours. A hop with
+no selectable port does not occur in the current datasets. With `--loop-mode off`, a pair of adjacent
+nodes that each have no selectable port other than the link between them produces a two-node cycle that
+runs until the TTL expires, and the route is reported as TTL-exceeded. A route terminates as a physical
+drop only when a node has no selectable port at all.
+
 ### Teacher model
 
 `ml_model/src/model.py` provides two GNN backbones, both predicting one of 8 ports per query:
@@ -313,8 +328,8 @@ Training uses an 80/20 random split of the snapshots and early stopping on valid
 Pass `--seed` to make the split, model initialization and DataLoader shuffling reproducible. Pass the
 same seed to the evaluation scripts to select the same split.
 
-The teacher uses plain cross-entropy over the 8 canonical ports, with the router's usable-port mask
-applied to its logits during training and evaluation. By default the classifier also receives the
+The teacher uses plain cross-entropy over the 8 canonical ports. The loss mask is applied to its
+logits for the loss and the router mask for validation accuracy. By default the classifier also receives the
 per-hop IPA features (`--use-hop-features`: interface states, ingress and port geometry) so its output
 can depend on the port, not only the `(src, dst)` pair. Pass `--no-use-hop-features` for the legacy
 pair-only classifier. The choice is stored in the checkpoint and auto-detected on load.
@@ -335,12 +350,12 @@ python ml_model/training/distill_student.py \
 ```
 
 The loss mixes soft targets from the teacher (temperature-scaled KL) with the hard port labels.
-By default (`--mask-soft-target`) down links and the ingress port are removed from both the teacher
-target and the student distribution before the KL, so the soft term never rewards routing into a dead
-link or a U-turn. The label port is kept open in the loss so hops whose oracle label is itself masked
-still contribute. Pass `--no-mask-soft-target` for the unmasked KL. At `--alpha 0` the teacher is not
-queried and only the hard labels are used. Accuracy and routing always use the router mask only, so
-a hop whose label is a port the router forbids is scored as an error.
+By default (`--mask-soft-target`) the KL is restricted with the loss mask: down links are removed
+from both the teacher target and the student distribution, and the ingress port is removed only when
+another usable port exists (see [Port masks](#port-masks)). The label port is kept open so hops whose
+oracle label is itself masked still contribute. Pass `--no-mask-soft-target` for the unmasked KL. At
+`--alpha 0` the teacher is not queried and only the hard labels are used. Accuracy and routing always
+use the router mask only, so a hop whose label is a port the router forbids is scored as an error.
 
 ### ONNX export and quantization
 
@@ -466,7 +481,8 @@ next to the drop and delivery numbers.
 
 | Path | Contents |
 | --- | --- |
-| `checkpoints/` | Trained teacher/student `.pt` files |
+| `checkpoints/` | Trained teacher/student `.pt` files, grouped by dataset |
+| `checkpoints/fixed_for_ppt/` | The teacher and seven students behind `test_results/fixed_for_ppt/`, with `.pt`, `.onnx` and `_quant.onnx` |
 | `onnx_out/` | Exported and quantized ONNX models |
 | `test_results/` | Evaluation reports (`.md`), charts (`.png`/`.html`) |
 | `data*/`, `demo_data/` | Generated JSONL datasets and `pyg_cache_v2.pt` |
