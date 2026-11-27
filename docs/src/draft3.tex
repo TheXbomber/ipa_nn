@@ -1277,7 +1277,7 @@ The \texttt{off} and \texttt{observe} modes are therefore strictly stateless, wh
 \chapter{Experimental Evaluation and Results}
 
 \section{Teacher vs. Student Performance Comparison}
-We compare the teacher and the student on the same 15-snapshot validation split of \texttt{data\_960s\_200f\_5400\_300\_hybrid\_closest}. The dataset is generated from a Walker Delta constellation of 360 satellites in 18 orbital planes at an altitude of 550~km, with 25 ground stations and 200 link failures placed by the hybrid strategy; each snapshot covers 5400~s of orbit at 300~s timesteps. The 80/20 snapshot split leaves 15 snapshots for validation, and 500 routes per snapshot give 7500 evaluated routes. Both models use full IPA routing with loop handling off and a TTL of 100. The teacher is the 6-layer GCN with 256 hidden units; the student is the 256-hidden-unit MLP over the 42-element vector, evaluated as its dynamic INT8 ONNX artifact.
+We compare the teacher and the student on the same 15-snapshot validation split of \texttt{data\_960s\_200f\_5400\_300\_hybrid\_closest}. The dataset is generated from a Walker Delta constellation of 960 satellites in 40 orbital planes, phasing parameter 1, at an inclination of 53$^\circ$ and an altitude of 550~km, with 25 fixed ground stations. Link failures are placed by the hybrid strategy (50\% targeted, 50\% random), with up to 200 simultaneous failures per snapshot drawn uniformly from 0 to 200 (mean 92.8 over the 72 snapshots). Each run covers 5400~s of orbit sampled every 300~s, giving 72 snapshots over four runs. The 80/20 snapshot split leaves 15 snapshots for validation, and 500 routes per snapshot give 7500 evaluated routes. Both models use full IPA routing with loop handling off and a TTL of 100. The teacher is the 6-layer GCN with 256 hidden units; the student is the 256-hidden-unit MLP over the 42-element vector, evaluated as its dynamic INT8 ONNX artifact.
 
 {\small\renewcommand{\arraystretch}{1.25}
 \begin{xltabular}{\textwidth}{|X|r|r|r|r|r|}
@@ -1395,6 +1395,7 @@ Global and local stretch are computed only on delivered routes. At 200 failures 
 \clfig{plot_max_fail_drop_ttl.png}{.45}{Failure count comparison - physical packet drop rate and TTL expiration rate}{fig:plot_max_fail_drop_ttl}
 
 \section{Comparison of Routing Modes}
+\label{sec:routing_modes}
 The same 256-hidden-unit, 42-feature INT8 student trained on the 960~s dataset was evaluated on the same 15 validation snapshots under all three routing modes. The protocol is unchanged: seed 42, loop handling off, TTL 100, at most 500 routes per snapshot, giving 7500 routes. Per-hop accuracy is 87.83\% in every mode because it is measured on the same held-out hops before the walk begins; the modes differ only in how often the model is invoked.
 
 {\small\renewcommand{\arraystretch}{1.25}
@@ -1422,11 +1423,107 @@ The improvement comes from avoiding model calls rather than from faster inferenc
 \section{Destination-based training}
 \todo[inline]{tests}
 
-\section{Loop handling}
-\todo[inline]{Tests}
+\section{Loop Handling}
+The same 256-hidden-unit, 42-feature INT8 student trained on the 960~s dataset was evaluated on the same 15 validation snapshots under the loop-handling modes, with the same protocol as Section~\ref{sec:routing_modes}: seed 42, full IPA, TTL 100, at most 500 routes per snapshot, giving 7500 routes. The stateless modes \texttt{off} and \texttt{observe} use identical routing; \texttt{observe} only adds loop bookkeeping and reporting, so it is run once and its routing metrics reproduce the \texttt{off} report exactly. The \texttt{avoid} mode subtracts a visited-node penalty from the logits, and \texttt{terminate} additionally ends the route when a node is revisited.
 
-\section{Failure strategy}
-\todo[inline]{Tests}
+\begin{table}[H]
+\centering
+{\small\renewcommand{\arraystretch}{1.25}
+\begin{tabularx}{\textwidth}{|X|r|r|r|}
+    \hline
+    \textbf{Metric} & \textbf{Observe} & \textbf{Avoid} & \textbf{Terminate} \\
+    \hhline{|=|=|=|=|}
+    Delivery (\%) & 98.96 & 100.00 & 100.00 \\ \hline
+    Hops per route & 11.46 & 10.63 & 10.63 \\ \hline
+    Global stretch & 1.113 & 1.120 & 1.120 \\ \hline
+    Loop rate (\%) & 1.04 & 0.00 & 0.00 \\ \hline
+    TTL exceeded (\%) & 1.04 & 0.00 & 0.00 \\ \hline
+    Physical drops (\%) & 0.00 & 0.00 & 0.00 \\ \hline
+\end{tabularx}}
+\caption{Loop-mode comparison on the same 7500 validation routes. \emph{Observe} is stateless and reproduces \texttt{off}; per-hop accuracy is 87.83\% in every mode. In the stateless mode the 78 loop events (1.04\%) are the same 78 routes that exhaust the TTL.}
+\label{tab:loop_modes}
+\end{table}
+
+Without path history, 78 of the 7500 routes (1.04\%) enter a cycle and run until the TTL expires. The visited-node penalty removes every one of them: delivery rises from 98.96\% to 100.00\%, the walk shortens from 11.46 to 10.63 hops per route, and TTL exhaustion disappears. The small rise in global stretch (1.113 to 1.120) is expected, because the recovered routes now reach the destination instead of being counted as failures, and they take a detour. \texttt{Avoid} and \texttt{terminate} produce identical results: once the penalty removes all loops, the termination rule never fires on this dataset.
+
+The two modes can nevertheless diverge. The penalty exempts the ingress port, so at a node whose only selectable interface is the link back to the previous hop, the conditional port mask leaves that U-turn open and the penalty does not apply. A pair of nodes in that situation can keep bouncing: the second revisit of a node triggers the loop rule, so \texttt{terminate} ends the route as a loop after a handful of invocations while \texttt{avoid} keeps walking until the TTL expires. Both outcomes are failures, so delivery is unchanged; what differs is failure attribution and wasted inference. The 960~s dataset contains no such dead-end pair, which is why the two rows coincide.
+
+Loop handling is a deployment safeguard rather than a learned behaviour. It is applied to the logits outside the model, so per-hop accuracy is unchanged, and the recovery does not depend on the student. The trade-off is state: \texttt{avoid} requires the router to carry the visited set, whereas the stateless mode needs nothing beyond the current packet header. The penalty therefore belongs with the port mask in the data plane, and it can be enabled when the loop rate justifies the extra state.
+
+\clfig{plot_loop_mode_deliv.png}{.45}{Loop mode comparison - reachable delivery rate and per-hop accuracy}{fig:plot_loop_mode_deliv}
+\clfig{plot_loop_mode_loop_ttl.png}{.45}{Loop mode comparison - routing loop rate and TTL exceeded rate}{fig:plot_loop_mode_loop_ttl}
+\clfig{plot_loop_mode_invoc.png}{.45}{Loop mode comparison - model invocations per route and total invocations}{fig:plot_loop_mode_invoc}
+\clfig{plot_loop_mode_str.png}{.45}{Loop mode comparison - global and local path stretch}{fig:plot_loop_mode_str}
+
+The divergence is observable on a failure-heavy dataset. The protocol was repeated on the targeted-failure dataset with the 360-satellite hybrid-trained INT8 student (Section~\ref{sec:training_mixture}), where failures are drawn from active shortest paths and produce many more dead ends. All 1800 routes over three validation snapshots are evaluated.
+
+\begin{table}[H]
+\centering
+{\small\renewcommand{\arraystretch}{1.25}
+\begin{tabularx}{\textwidth}{|X|r|r|r|r|r|}
+    \hline
+    \textbf{Loop mode} & \textbf{Deliv. (\%)} & \textbf{Loop (\%)} & \textbf{TTL (\%)} & \textbf{Invocations} & \textbf{Hp/rt} \\
+    \hhline{|=|=|=|=|=|=|}
+    Observe (stateless) & 86.10 & 18.33 & 18.33 & 49,446 & 27.47 \\ \hline
+    Avoid & 99.87 & 2.78 & 6.33 & 34,458 & 19.14 \\ \hline
+    Terminate & 99.81 & 2.78 & 3.61 & 32,386 & 17.99 \\ \hline
+\end{tabularx}}
+\caption{Loop modes on the targeted-failure dataset. The hybrid-trained 360-satellite student is used; per-hop accuracy is 83.38\% in every mode and physical drops are 120 in every mode.}
+\label{tab:loop_modes_targeted}
+\end{table}
+
+On this dataset the stateless mode loops on 330 routes (18.33\%) and all 330 exhaust the TTL. The visited-node penalty removes most of them: 50 loop events remain (2.78\%), delivery rises from 86.10\% to 99.87\% and invocations fall from 49,446 to 34,458 (27.47 to 19.14 per route). Those 50 loops are the dead-end case described above, where every selectable port is an ingress link and the penalty is exempt. Here \texttt{terminate} does differ: it ends those routes at the second revisit, cutting TTL exhaustion from 114 routes (6.33\%) to 65 (3.61\%) and invocations to 32,386 (17.99 per route), while delivery falls by one route (99.87\% to 99.81\%) because one looping route escapes and succeeds under \texttt{avoid}. Termination therefore saves work and attributes the failure to a loop, but it is not strictly better for delivery. Global stretch rises from 1.298 in the stateless mode to about 1.483 once the long detours are completed.
+
+\clfig{plot_loop_mode_targeted_deliv.png}{.45}{Targeted-failure loop modes - reachable delivery rate and TTL exceeded rate}{fig:plot_loop_mode_targeted_deliv}
+\clfig{plot_loop_mode_targeted_loop.png}{.45}{Targeted-failure loop modes - routing loop rate and total model invocations}{fig:plot_loop_mode_targeted_loop}
+
+\section{Training Mixture}
+\label{sec:training_mixture}
+We generated three matched datasets that differ only in how up to 200 failures are placed: \emph{targeted} failures sample edges from the active ground-station shortest paths, \emph{random} failures sample uniformly over all edges, and \emph{hybrid} splits the failures 50/50. The constellation is a Walker Delta of 360 satellites in 18 planes, phasing 1, inclination 53$^\circ$, altitude 550~km, with 25 fixed ground stations and 12 snapshots per dataset (two runs of 1800~s sampled every 300~s). The per-snapshot failure count is drawn uniformly from 0 to 200 and is identical across the three datasets, and the topology and edge sets are identical, so the comparison is matched.
+
+Whether training on a mixture of failure types produces a better policy than training on either type alone is a separate question from which test-time distribution is harder. The intuition is that failures placed on active paths repeatedly break the preferred next hop and therefore teach recovery, while uniformly scattered failures teach robustness; a mixture should combine the two.
+
+To test this, three teachers and three students were trained with identical settings (256 hidden units, 42 features, seed 42, $\alpha=0.1$, $T=1.5$), each on only one of the three 360-satellite datasets. The students' in-distribution validation accuracy is 82.35\% for targeted, 82.10\% for random and 83.40\% for hybrid. Each INT8 student was then evaluated on all three datasets, with seed 42, full IPA, loop handling off, a TTL of 100 and 1800 routes per dataset. The diagonal of the resulting matrix is in-distribution; the off-diagonal cells measure transfer to a failure strategy the model never saw during training.
+
+\begin{table}[H]
+\centering
+{\small\renewcommand{\arraystretch}{1.25}
+\begin{tabularx}{\textwidth}{|X|r|r|r|r|r|}
+    \hline
+    \textbf{Trained on $\backslash$ tested on} & \textbf{Targeted} & \textbf{Random} & \textbf{Hybrid} & \textbf{Mean} & \textbf{Min} \\
+    \hhline{|=|=|=|=|=|=|}
+    Targeted & 82.28 & 81.24 & 82.07 & 81.86 & 81.24 \\ \hline
+    Random & 83.04 & 82.02 & 82.66 & 82.57 & 82.02 \\ \hline
+    Hybrid 50/50 & 83.38 & 82.69 & 83.37 & 83.15 & 82.69 \\ \hline
+\end{tabularx}}
+\caption{Per-hop accuracy (\%) of each student on each test distribution. The hybrid-trained student is the best of the three on every test set and has both the highest mean and the highest worst case.}
+\label{tab:mixture_acc}
+\end{table}
+
+\begin{table}[H]
+\centering
+{\small\renewcommand{\arraystretch}{1.25}
+\begin{tabularx}{\textwidth}{|X|r|r|r|r|r|}
+    \hline
+    \textbf{Trained on $\backslash$ tested on} & \textbf{Targeted} & \textbf{Random} & \textbf{Hybrid} & \textbf{Mean} & \textbf{Min} \\
+    \hhline{|=|=|=|=|=|=|}
+    Targeted & 86.10 & 94.09 & 91.57 & 90.59 & 86.10 \\ \hline
+    Random & 86.10 & 93.97 & 90.87 & 90.31 & 86.10 \\ \hline
+    Hybrid 50/50 & 86.10 & 93.67 & 91.00 & 90.26 & 86.10 \\ \hline
+\end{tabularx}}
+\caption{Reachable delivery (\%) of each student on each test distribution. All three deliver the same 1350 of 1568 reachable routes under targeted failures, so this metric does not resolve differences between the trained policies.}
+\label{tab:mixture_deliv}
+\end{table}
+
+The per-hop matrix supports the mixture hypothesis. The hybrid-trained student classifies 83.38\% of hops correctly under targeted failures, 82.69\% under random failures and 83.37\% under hybrid failures, beating the other two students on every test set. Its mean over the three regimes is 83.15\%, against 82.57\% for the random-trained and 81.86\% for the targeted-trained student; its worst case is 82.69\% against 82.02\% and 81.24\%. Pure targeted training does not produce a specialist: it is the weakest of the three everywhere, including on its own dataset, while pure random training sits between the two. Training on both failure types therefore gives a student that transfers better to either type, which is the pattern the mixture intuition predicts.
+
+End-to-end delivery is much less discriminating. All three students deliver exactly 1350 of 1568 reachable routes under targeted failures, and the remaining differences on random and hybrid failures are below 0.4~pp and are not ordered by per-hop accuracy. Across all three training sets, targeted test failures give the lowest reachable delivery (86.10\%) and the highest TTL exhaustion (18.33\%), random failures the highest delivery (93.67--94.09\%) and lowest TTL (9.17--9.44\%), and hybrid sits between: placement, not the learned policy, sets the end-to-end ceiling. Delivery is dominated by which routes remain physically connected once the failure set is placed, and that is the same for every student, so the matrix measures connectivity rather than policy quality. TTL exhaustion and hops per route follow the same pattern.
+
+Two caveats limit the conclusion. The hybrid-trained student also reached the highest validation accuracy during training, so part of its cross-dataset lead may reflect better convergence on a more diverse dataset rather than a distinct mixture mechanism. With three held-out snapshots and one seed, differences below about 0.5~pp should be read as indicative. The result supports the mixture hypothesis on per-hop decision quality.
+
+\clfig{plot_failure_mix_acc_deliv.png}{.45}{Training mixture comparison - per-hop accuracy and reachable delivery by test set}{fig:plot_failure_mix_acc_deliv}
+\clfig{plot_failure_mix_ttl_hops.png}{.45}{Training mixture comparison - TTL exceeded rate and hops per route by test set}{fig:plot_failure_mix_ttl_hops}
+\clfig{plot_failure_mix_summary.png}{.45}{Training mixture comparison - mean per-hop accuracy and reachable delivery across test sets}{fig:plot_failure_mix_summary}
 
 \section{ISL strategy}
 \todo[inline]{Tests}
