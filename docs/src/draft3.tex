@@ -2,15 +2,12 @@
 
 \section{Motivation and Context}
 
-\emph{Low Earth Orbit (LEO)} satellite constellations are becoming an increasingly attractive way to provide global broadband connectivity. A LEO satellite flies a few hundred kilometres above the Earth, so its signal travels a much shorter distance than that of a geostationary satellite. This reduces propagation delay and improves the link budget. The trade-off is coverage: each satellite observes only a small area of the Earth at any instant and completes an orbit in roughly 90 to 110 minutes. A global service therefore requires a large constellation, with satellites organised into multiple orbital planes. Commercial deployments such as Starlink \cite{ali2026starlink}, Kuiper and OneWeb have made such constellations a reality and have renewed interest in the networking problems that come with them.
+\emph{Low Earth Orbit (LEO)} satellite constellations are becoming an increasingly attractive way to provide global broadband connectivity. A LEO satellite flies a few hundred kilometres above the Earth, so its signal travels a much shorter distance than that of a geostationary satellite; this reduces propagation delay and improves the transmission. The trade-off is coverage: each satellite observes only a small area of the Earth at any instant and completes an orbit in roughly 90 to 110 minutes. A global service therefore requires a large constellation, with satellites organised into multiple orbital planes. Commercial deployments such as Starlink \cite{ali2026starlink} have made such constellations a reality and have renewed interest in the networking problems that come with them.
 
 The large number of satellites, together with their rapid movement, constitutes a challenge for routing. The links between satellites change continuously throughout an orbit, and the number of hops needed to reach a destination may increase or decrease as the topology evolves. Dedicated routing algorithms are therefore needed to operate efficiently and accurately in this environment \cite{cao2022dynamic}.
+On top of frequent link disconnections and physical topology changes, hardware failures also constitute a serious issue. Their unpredictable appearance can degrade connectivity and negatively affect the performance of the network.
 
-On top of frequent link disconnections and physical topology changes, hardware failures may also constitute a serious issue. Their unpredictable appearance can degrade connectivity and negatively affect the performance of the constellation.
-
-In recent years we have also witnessed the rise of Artificial Intelligence and its introduction into everyday life. It is a powerful tool that can automate processes that would otherwise be complex or time-consuming. It is therefore natural to ask whether such tools can be leveraged to devise more effective solutions to existing problems.
-
-This thesis uses Machine Learning as an alternative approach to the problem of routing in LEO satellite constellations.
+In recent years we have also witnessed the rise of Artificial Intelligence and its introduction into everyday life. It is a powerful tool that can automate processes that would otherwise be complex or time-consuming. It is therefore natural to ask whether such tools can be leveraged to devise more effective solutions to existing problems. This thesis uses Machine Learning as an alternative approach to the problem of routing in LEO satellite constellations.
 
 \section{Problem Statement}
 
@@ -20,14 +17,14 @@ A second constraint is the forwarding hardware. Satellite switches operate on sp
 
 A third constraint is the packet overhead. In the original Intelligent Packet architecture the routing model travels inside the packet header \cite{polverini2026intelligentPacketsEmbeddingMachineLearningModelsIntoNetworkPackets}; later variants relax this assumption and allow the model to be hosted by the router, so the model itself does not need to fit in the header. The per-hop features that the router cannot observe locally must still be carried, however, and the Maximum Transmission Unit (MTU) limits that payload. A compact model and a compact feature vector therefore remain desirable: they keep the per-packet overhead low and preserve the option of embedding the model in the header.
 
-The central problem of this thesis is therefore to obtain the routing quality of a global, graph-based policy while making each forwarding decision locally, in microseconds, from a compact feature vector that keeps the per-packet payload within the MTU.
+The central problem of this thesis is therefore to obtain the routing quality of a global, graph-based policy while making each forwarding decision locally, in microseconds, from a compact feature vector that keeps the per-packet payload \todo{check what actually is carried in the packet}within the MTU.
 
 \section{Research Objectives and Scope}
 
-The goal of this thesis is to design and evaluate an end-to-end Machine Learning routing architecture for LEO satellite networks. The work has four objectives:
+The goal of this thesis is to design and evaluate an end-to-end Machine Learning-based routing architecture for LEO satellite networks. The work has four objectives:
 \begin{itemize}
     \item design a pipeline that generates constellation snapshots, computes optimal next-hop labels with Dijkstra's algorithm, and trains routing models on the result;
-    \item train a graph-based teacher on the same per-hop feature vector as the student, and use teacher--student comparisons on matched inputs to quantify the routing value of the graph view;
+    \item train a graph-based teacher and a student on the same per-hop feature vector, and use teacher-student comparisons on matched inputs to quantify the routing value of the graph view;
     \item reduce the per-hop feature vector through feature tiering and the model size through quantization, so that the student fits the satellite compute budget and, if the model is embedded in the header, the model and its features stay within the MTU;
     \item evaluate the approach on per-hop decision accuracy, end-to-end packet delivery, path stretch against the Dijkstra oracles, and inference latency.
 \end{itemize}
@@ -51,12 +48,12 @@ The remainder of this thesis is organised as follows.
 
 \section{LEO Satellite Constellation Routing}
 
-\emph{Low Earth Orbit (LEO)} satellite constellations are becoming increasingly popular due to their ability to provide global coverage with high bandwidth and low latency. These satellites fly close to the Earth, quickly orbiting the planet. While this close proximity offers significant advantages in terms of signal strength and reduced transmission delay, it also presents unique challenges related to coverage continuity and inter-satellite link establishment. It is thus necessary to devise specialized dynamic routing strategies for this case \cite{cao2022dynamic,stock2022distributedOnDemandRoutingForLEOMegaConstellations}.
+\emph{Low Earth Orbit (LEO)} satellite constellations are becoming increasingly popular due to their ability to provide global coverage with high bandwidth and low latency. Their satellites fly close to the Earth, quickly orbiting the planet. While this close proximity offers significant advantages in terms of signal strength and reduced transmission delay, it also presents unique challenges related to coverage continuity and inter-satellite link establishment. It is thus necessary to devise specialized dynamic routing strategies for this case \cite{cao2022dynamic,stock2022distributedOnDemandRoutingForLEOMegaConstellations}.
 
 \clfig{leo_vs_meo.png}{.5}{Footprints of LEO (Low Earth Orbit) satellite versus MEO (Medium Earth Orbit) satellite.}{fig:leo_vs_meo}
 
 \subsection{Reference Frames}
-With respect to the Earth, we can define three separate reference frames: \emph{Earth-Centered Inertial (ECI)}, \emph{Earth-Centered, Earth-Fixed (ECEF)}, and \emph{Topocentric-Horizon}  \cite{weber_reference_frames}. We are mainly interested in the first two.
+With respect to the Earth, we can define three separate reference frames: \emph{Earth-Centered Inertial (ECI)}, \emph{Earth-Centered, Earth-Fixed (ECEF)}, and \emph{Topocentric-Horizon}  \cite{weber_reference_frames}. We'll take a look at the first two.
 
 The \emph{ECI frame} (figure \ref{fig:eci_frame}) is an inertial frame centered at the Earth's center. The $Z$ axis points towards the North Pole and the plane described by the $X$ and $Y$ axes is the equatorial plane. Since the frame is inertial, it is fixed in place.
 
@@ -64,7 +61,7 @@ The \emph{ECI frame} (figure \ref{fig:eci_frame}) is an inertial frame centered 
 
 The \emph{ECEF frame} (figure \ref{fig:ecef_frame}) is a non-inertial frame. The origin is still fixed at the Earth's center, but the axes rotate at the same rate as the surface of the Earth. The $z$ axis points toward the North Pole and the $x$ axis intersects the equator and the prime meridian.
 
-\clfig{ecef-to-eci.png}{.1}{The Earth-Centered, Earth-Fixed coordinate system is centered at the center of the Earth and rotates with the same angular velocity, such that the $x'$ axis always points through the intersection of the prime meridian and the equator. The angle betweem the $X$ axis in the ECI and the $x'$ axis in the ECEF is $\theta_G$.}{fig:ecef_frame}
+\clfig{ecef-to-eci.png}{.1}{The Earth-Centered, Earth-Fixed coordinate system is centered at the center of the Earth and rotates with the same angular velocity, such that the $x'$ axis always points through the intersection of the prime meridian and the equator. The angle between the $X$ axis in the ECI and the $x'$ axis in the ECEF is $\theta_G$.}{fig:ecef_frame}
 
 Every 24 hours, the ECEF and ECI are aligned. The ECEF frame is used throughout this work because it gives a common reference for satellites and ground stations.
 
@@ -78,25 +75,25 @@ A \emph{Walker Constellation} is an organized grid of circular satellite orbits 
 \end{itemize}
 Additionally, we can also include the altitude $h$ and the right ascension of the ascending node (RAAN).
 
-In a \emph{Walker Delta Constellation} satellites are uniformly distributed in space and spread evenly over 360° orbital planes. Given a satellite $j$ on plane $i$, the \emph{right ascension of the ascending node (RAAN)} and the \emph{mean anomaly} are described by the following formulas:
+In a \emph{Walker Delta Constellation} satellites are uniformly distributed in space and spread evenly over 360° orbital planes. Given a satellite $j$ on plane $i$, the \emph{right ascension of the ascending node (RAAN)} and the \emph{mean anomaly} are described by the following formulas, respectively:
 $$\Omega_{ij}=\frac{2\pi}{P}(i-1)$$
 $$M_{ij}=\frac{2\pi}{S}(j-1)+\frac{2\pi}{N}F(i-1)$$
 where $S=N/P$ is the number of satellites per plane.
 
 Each satellite follows a circular orbit, so its position is described by a reduced set of the six Keplerian elements \cite{stock2022distributedOnDemandRoutingForLEOMegaConstellations}: the semi-major axis $a$ (and therefore the altitude $h$) and the inclination $i$ are common to all satellites, while the RAAN $\Omega$ identifies the orbital plane and the mean anomaly $M$ identifies the satellite within that plane. For a circular orbit the argument of periapsis and the true anomaly are not uniquely defined, so the phase is expressed by the mean anomaly, as in the formulas above. The orbital radius is $a = R_E + h$, where $h$ is the altitude and $R_E = 6378.137$ km is the Earth's equatorial radius in the WGS84 reference system \cite{nima2000wgs84}.
 
-\clfig{sat_infrastructure.png}{.4}{The reference model: a constellation of satellites organized in circular obital planes. Each orbit has altitude $h_p$ and the $i$-th satellite's coordinates at time $t$ are denoted by $\mathbf{r}_i(t)$. The Euclidean distance between two satellites $i$ and $j$, at time $t$ is denoted by $d(i,j,t)=||\mathbf{r}_i(t)-\mathbf{r}_j(t)||$. In a similar fashion, the coordinates of a ground station at time $t$ are denoted by $\mathbf{r}_{GS}(t)$. $R_E$ represents the Earth's radius \cite{valente2025optimization}.}{fig:sat_infrastructure}
+\clfig{sat_infrastructure.png}{.4}{The reference model: a constellation of satellites organized in circular obital planes. Each orbit has altitude $h_p$ and the $i$-th satellite's coordinates at time $t$ are denoted by $\mathbf{r}_i(t)$. The Euclidean distance between two satellites $i$ and $j$ at time $t$ is denoted by $d(i,j,t)=||\mathbf{r}_i(t)-\mathbf{r}_j(t)||$. In a similar fashion, the coordinates of a ground station at time $t$ are denoted by $\mathbf{r}_{GS}(t)$. $R_E$ represents the Earth's radius \cite{valente2025optimization}.}{fig:sat_infrastructure}
 
 \subsection{Satellite Links}
 The constellation is connected by three kinds of links:
 \begin{itemize}
     \item \emph{intra-plane ISLs} join each satellite to its forward and backward neighbour in the same orbital plane;
     \item \emph{inter-plane ISLs} join satellites in adjacent planes;
-    \item \emph{ground-to-satellite links (GSLs)} join satellites to Earth stations.
+    \item \emph{ground-to-satellite links (GSLs)} join satellites to ground stations on the Earth's surface.
 \end{itemize}
 Intra-plane links are the most stable, because the relative geometry within a plane changes slowly. Inter-plane links are more dynamic: their length varies with latitude and each single link may be active for short amounts of time. GSLs are available only while the satellite is above the station's minimum elevation. Figure \ref{fig:link_types} shows the two inter-satellite types. The exact rules for forming inter-plane links and GSLs are configurable and are described in Chapter 3.
 
-\clfig{satellite_link_types.png}{.5}{Intra-plane and inter-plane inter-satellite links around one reference satellite in a LEO constellation. GSLs are not shown.}{fig:link_types}
+\clfigx{satellite_link_types.png}{.45}{Intra-plane and inter-plane inter-satellite links around one reference satellite in a LEO constellation. GSLs are not shown.}{fig:link_types}{h}
 
 Not every geometric neighbour is usable: a link is valid only if the straight segment between the two nodes clears the Earth. The simulator computes the point of the segment closest to the Earth's center. For positions $\mathbf{p}_1$ and $\mathbf{p}_2$, this point is $\mathbf{p}_1 + \lambda(\mathbf{p}_2-\mathbf{p}_1)$ with
 $$
@@ -104,22 +101,20 @@ $$
 $$
 If the distance of this point from the Earth's center is smaller than the Earth's radius plus an $80$ km atmospheric margin, the link is blocked. Together with the elevation mask for GSLs, this check makes the set of active neighbours change as the satellites move. Figure \ref{fig:line_of_sight} illustrates the two cases.
 
+\clfigx{line_of_sight.pdf}{.95}{Line-of-sight check, not to scale. The solid circle is the Earth of radius $R_E$ and the dashed circle the blocking radius $R_{\text{blockage}}=R_E+80$ km; the squares are the endpoints of a candidate link. (a) The segment stays outside $R_{\text{blockage}}$, so the link is usable: $\mathbf{p}^*$ is the point of the segment closest to the Earth's center, at fraction $\lambda$ of the displacement $\mathbf{d}$, and its distance from the center decides the check. (b) The segment passes closer to the center than $R_{\text{blockage}}$, so the link is blocked. Clamping $\lambda$ to $[0,1]$ keeps $\mathbf{p}^*$ on the segment when the perpendicular foot would fall outside it.}{fig:line_of_sight}{H}
+
 Links are weighted by their Euclidean length. Since the signal travels at the speed of light $c$, this weight is proportional to the propagation delay $d/c$, so a shortest path is also a minimum-delay path.
 
-\clfig{line_of_sight.pdf}{1.1}{Line-of-sight check, not to scale. The solid circle is the Earth of radius $R_E$ and the dashed circle the blocking radius $R_{\text{blockage}}=R_E+80$ km; the squares are the endpoints of a candidate link. (a) The segment stays outside $R_{\text{blockage}}$, so the link is usable: $\mathbf{p}^*$ is the point of the segment closest to the Earth's center, at fraction $\lambda$ of the displacement $\mathbf{d}$, and its distance from the center decides the check. (b) The segment passes closer to the center than $R_{\text{blockage}}$, so the link is blocked. Clamping $\lambda$ to $[0,1]$ keeps $\mathbf{p}^*$ on the segment when the perpendicular foot would fall outside it.}{fig:line_of_sight}
-
-
 \subsection{Traditional Routing Paradigms}
-Traditional routing provides three reference points for this work, although they
-are not mutually exclusive: they address path computation, time-varying topology,
+Traditional routing provides three non-mutually exclusive reference points for this work. They address path computation, time-varying topology,
 and forwarding state, respectively.
 
 \emph{Shortest-path-first (SPF)} routing computes a least-cost path over the current graph
 with Dijkstra's algorithm \cite{dijkstra1959note}. In a LEO constellation it is
 usually applied to a sequence of topology snapshots, and the route is recomputed
 when the snapshot changes or when a link fails. This is the baseline used here:
-the \emph{Global Oracle} is Dijkstra's algorithm on the complete snapshot, and the \emph{Local Oracle}
-repairs the path after each discovered failure.
+the \emph{Global Oracle} is Dijkstra's algorithm on the complete snapshot, inlcuding failures, while the \emph{Local Oracle}
+recomputes the path after each discovered failure.
 
 \emph{Contact Graph Routing (CGR)} targets delay-tolerant space networks, where links are
 intermittent and their availability is known in advance. It searches a time-expanded
@@ -147,16 +142,15 @@ GNNs have also been applied to routing in LEO mega-constellations. GRLR combines
 
 \section{Intelligent Packet Architecture (IPA)}
 
-Rather than relying on global routing tables or centralized controllers to recompute paths when links fail, the original \emph{Intelligent Packet Architecture (IPA)} design carries a compact Machine Learning model directly inside the packet header \cite{polverini2026intelligentPacketsEmbeddingMachineLearningModelsIntoNetworkPackets}. At each hop, the router would extract the carried weights, combine them with the local runtime state, and perform a forward inference to select the next egress port or drop the packet. This requires programmable data planes that can parse custom headers and execute a model at forwarding time, an execution model enabled by languages such as P4 \cite{bosshart2014p4}.
+Rather than relying on global routing tables or centralized controllers to recompute paths when links fail, the original \emph{Intelligent Packets Architecture (IPA)} design carries a compact Machine Learning model directly inside the packet header \cite{polverini2026intelligentPacketsEmbeddingMachineLearningModelsIntoNetworkPackets}. At each hop, the router would extract the carried weights, combine them with the local runtime state, and perform a forward inference to select the next egress port or drop the packet. This requires programmable data planes that can parse custom headers and execute a model at forwarding time, an execution model enabled by languages such as P4 \cite{bosshart2014p4}.
 
 The architecture separates what must be global from what can stay local. The policy is trained offline, while the per-hop decision uses the state observable at the router. Later variants of IPA relax the assumption that the model must travel with the packet: the model can instead be hosted and executed by the router. This work adopts that relaxed design, so the MTU does not bound the size of the student network. The MTU remains relevant because the per-hop features that the router cannot observe locally must still be carried, and because a small, quantizable student preserves the option of embedding the model in the header. Feature tiering therefore targets the carried features, while the student is sized for the per-hop compute budget rather than for the header.
 
 \section{Knowledge Distillation (KD)}\label{sec:kd_background}
 
-\emph{Knowledge Distillation (KD)} trains a compact student model to reproduce the behaviour of a larger teacher \cite{hinton2015distillingknowledgeneuralnetwork,gou2021knowledge}. The teacher is first trained on the complete task, here with access to the full topology graph. The student is then trained on the teacher's softened output distribution rather than only on the hard label. This addresses the trade-off between high-capacity graph routing intelligence and the hardware, packet-size and latency constraints of satellite on-board routers, whose per-hop decisions must execute in under one millisecond.
+\emph{Knowledge Distillation (KD)} trains a compact student model to learn from the behaviour of a larger teacher \cite{hinton2015distillingknowledgeneuralnetwork,gou2021knowledge}. The teacher is first trained on the complete task, here with access to the full topology graph. The student is then trained on the teacher's softened output distribution rather than only on the hard label. This addresses the trade-off between high-capacity graph routing intelligence and the hardware, packet-size and latency constraints of satellite on-board routers, whose per-hop decisions must execute in under one millisecond.
 
-A hard one-hot target, such as $[0,1,0,0,0,0,0,0]$ for port 1, only states which port was optimal at that timestep. It says nothing about the second-best port, about a port that leads to a slightly longer detour, or about a port that would create a loop. When a link fails, a student trained only on hard labels has no calibrated ranking for the remaining ports, so its fallback choice can be poor.
-
+A hard one-hot target, such as $[0,1,0,0,0,0,0,0]$ for port 1, only states which port was optimal at that timestep. It says nothing about the second-best port, about a port that leads to a slightly longer detour, or about a port that would create a loop. When a link fails, a student trained only on hard labels \todo{check if this assumption is true}has no calibrated ranking for the remaining ports, so its fallback choice can be poor.
 The teacher, a GCN trained with full graph visibility, instead outputs a temperature-scaled distribution over the eight ports:
 $$p_j^{(T)} = \frac{\exp(z_j^{\text{teacher}}/T)}{\sum_{k=0}^{7}\exp(z_k^{\text{teacher}}/T)},$$
 where $z_j^{\text{teacher}}$ is the teacher logit for port $j$ and $T>1$ is the distillation temperature. Raising $T$ flattens the distribution: the target port remains the most likely, but the other ports keep a visible probability, so their relative ordering can be learned. At $T=1$ the expression is the ordinary softmax. In this work, a default temperature of $T=1.5$ is used.
@@ -176,14 +170,12 @@ During distillation training (\texttt{ml\_model/training/distill\_student.py}), 
 $$\mathcal{L} = \alpha\, T^2\, D_{\mathrm{KL}}(p^{(T)} \,\|\, q^{(T)}) + (1-\alpha)\,\mathcal{L}_{\mathrm{CE}}(\mathbf{z}_S, y).$$
 \begin{itemize}
     \item $p^{(T)}$ and $q^{(T)}$ are the teacher and student distributions over the eight ports at temperature $T$. The teacher distribution is the expression above; the student distribution has the same form, with the student's logits in place of $z_j^{\text{teacher}}$.
-    \item $D_{\mathrm{KL}}(p^{(T)}\|q^{(T)}) = \sum_{j=0}^{7} p_j^{(T)}\log\bigl(p_j^{(T)}/q_j^{(T)}\bigr)$ is the Kullback--Leibler divergence between the two distributions \cite{hinton2015distillingknowledgeneuralnetwork,gou2021knowledge}. It is zero when they coincide and grows as the student moves probability away from the ports that the teacher considers likely, so it supervises the whole ranking and not only the best port.
-    \item $\mathbf{z}_S$ are the student's raw logits and $y \in \{0,\dots,7\}$ is the next hop of the Local Oracle path at the current node. $\mathcal{L}_{\mathrm{CE}}(\mathbf{z}_S, y) = -\log q_y$ is the cross-entropy, the negative log-probability that the student assigns to the oracle port at temperature $1$. It anchors the student to the correct answer.
-    \item $T$ is the distillation temperature. The $T^2$ factor restores the gradient magnitude that dividing the logits by $T$ removes, so a change of $T$ does not silently change the relative weight of the two terms.
-    \item $\alpha\in[0,1]$ is a mixing coefficient between the soft and hard terms: it decides how much of the gradient comes from the teacher rather than from the oracle label.
+    \item $D_{\mathrm{KL}}(p^{(T)}\|q^{(T)}) = \sum_{j=0}^{7} p_j^{(T)}\log\bigl(p_j^{(T)}/q_j^{(T)}\bigr)$ is the \emph{Kullback-Leibler divergence} between the two distributions \cite{hinton2015distillingknowledgeneuralnetwork,gou2021knowledge}. It is zero when they coincide and grows as the student moves probability away from the ports that the teacher considers likely, so it supervises the whole ranking and not only the best port.
+    \item $\mathbf{z}_S$ are the student's raw logits and $y \in \{0,\dots,7\}$ is the next hop of the Local Oracle path at the current node. $\mathcal{L}_{\mathrm{CE}}(\mathbf{z}_S, y) = -\log q_y$ is the \emph{cross-entropy}, the negative log-probability that the student assigns to the oracle port at temperature $1$. It anchors the student to the correct answer.
+    \item $T$ is the \emph{distillation temperature}. The $T^2$ factor restores the gradient magnitude that dividing the logits by $T$ removes, so a change of $T$ does not silently change the relative weight of the two terms.
+    \item $\alpha\in[0,1]$ is a \emph{mixing coefficient} between the soft and hard terms: it decides how much of the gradient comes from the teacher rather than from the oracle label.
 \end{itemize}
-With $\alpha=0$ the teacher is ignored and the student is trained as a supervised classifier on the oracle labels alone. With $\alpha=1$ the oracle port never appears in the loss and the student only imitates the teacher. Neither extreme is used: the KL term transfers the teacher's ranking over all eight ports, while the cross-entropy term keeps the objective tied to the ground truth and limits how much of the teacher's error the student can inherit.
-
-The default mixing weight is $\alpha=0.1$, so the two terms contribute $10\%$ and $90\%$ of the objective, respectively.
+With $\alpha=0$ the teacher is ignored and the student is trained as a supervised classifier on the oracle labels alone. With $\alpha=1$ the oracle port never appears in the loss and the student only imitates the teacher. Neither extreme is used: the KL term transfers the teacher's ranking over all eight ports, while the cross-entropy term keeps the objective tied to the ground truth and limits how much of the teacher's error the student can inherit. The default mixing weight used in this work is $\alpha=0.1$, so the two terms contribute $10\%$ and $90\%$ of the objective, respectively.
 
 Because the KL term trains the full distribution, distillation improves the student's ranking even where the hard label provides no signal: on the validation hops, agreement with the teacher rises from 90.95\% to 91.26\% and the KL divergence falls from 0.1394 to 0.1302. The effect is concentrated on near-ties: 33.1\% of the hops where the teacher was right and the hard-label student was wrong are corrected, almost always by adopting the teacher's port. It does not teach failure recovery.
 
@@ -194,6 +186,7 @@ The general pipeline of the work is described in \ref{fig:pipeline_schema}.
 We generate a dataset consisting of a satellite constellation and feed it to a ML model.
 We then train two ML models through a Teacher-Student Knowledge Distillation \cite{hinton2015distillingknowledgeneuralnetwork} framework. 
 The resulting Student model is converted and quantized \cite{jacob2018quantization,gholami2021survey}, making it ready for deployment.
+
 \begin{figure}[htbp]
     \centering
     \begin{tikzpicture}[
@@ -220,7 +213,6 @@ The resulting Student model is converted and quantized \cite{jacob2018quantizati
                 }
         ]
 
-        % Nodes
         \node [block] (step1) {
             \textbf{1. Global Topology Graph} (Walker Constellation)
             \begin{itemize}\setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}
@@ -270,9 +262,8 @@ The resulting Student model is converted and quantized \cite{jacob2018quantizati
     \caption{Model compression and deployment pipeline schema.}
     \label{fig:pipeline_schema}
 \end{figure}
-
+\newpage
 \section{Dataset Generation}
-
 The \texttt{generate\_dataset.py} script simulates a Walker Delta constellation and generates a dataset of training examples for the models.
 
 {\renewcommand{\arraystretch}{1.3}
@@ -291,7 +282,7 @@ The \texttt{generate\_dataset.py} script simulates a Walker Delta constellation 
     \hline
     \texttt{---step} & Timestep size (in seconds) & 60\\
     \hline
-    \texttt{---workers} & Number of parallel CPU worker processes & Auto\\
+    \texttt{---workers} & Number of parallel CPU worker processes to use for generation & Auto\\
     \hline
     \texttt{---save-routing-tables} & Save full Dijkstra next-hop routing tables in the dataset (takes a lot of space) & False\\
     \hhline{|=|=|=|}
@@ -313,7 +304,7 @@ The \texttt{generate\_dataset.py} script simulates a Walker Delta constellation 
     \hline
     \texttt{---num-rand-stations} & Number of random ground stations to generate (ignored if \texttt{---stations} is passed) & 6\\
     \hline
-    \texttt{---target--destination, ---target-dst} & Generate all routes towards one specific destination & None (random)\\
+    \texttt{---target--destination, ---target-dst} & Generate all routes towards one specific destination & None (all)\\
     \hhline{|=|=|=|}
     \texttt{---max-isl} & Maximum ISL distance in meters & 4500000 \\
     \hline
@@ -329,7 +320,7 @@ The \texttt{generate\_dataset.py} script simulates a Walker Delta constellation 
     \hline
     \texttt{---failure-strategy} & Strategy for link failure generation: \texttt{random}, \texttt{targeted} or \texttt{hybrid} & \texttt{hybrid}\\
     \hline
-    \texttt{---hybrid-ratio, ---hybrid-split} & Fraction of failures that are targeted in \textsl{hybrid} failure strategy & 0.5\\
+    \texttt{---hybrid-ratio, ---hybrid-split} & Fraction of failures that are targeted in \texttt{hybrid} failure strategy & 0.5\\
     \hline
     \caption{Command Line Arguments of the \texttt{generate\_dataset.py}. Obtained by running the script with the \texttt{---help} argument.}
     \label{tab:sat_generator_parameters}
@@ -352,21 +343,11 @@ The Generator creates a Walker constellation, allowing the tweaking of the follo
     \item inclination;
     \item altitude.
 \end{itemize}
+For global navigation
+constellations, the results in Guan 2020 \cite{guan2020optimalWalkerConstellationForGlobalNavigation} demonstrate that the optimal constellations with a near-polar Walker
+configuration need 264, 240, 210, 210, 200, 190 and 180 satellites with altitudes of 900, 1000, 1100, 1200,1300, 1400 and 1500 km, respectively. For broadband communications, commercial constellations at 550 km, such as Starlink Shell 1 \cite{ali2026starlink}, deploy 1,584 satellites (72 planes $\times$ 22 satellites at 53° inclination) because they enforce a much stricter minimum elevation angle ($\varepsilon$ = 25°) and prioritize high capacity/redundancy rather than bare minimum geometric visibility.
 
-By default, it generates a reference Walker Delta constellation with the following parameters: 960 satellites in 40 orbital planes, phasing 1, 53° inclination and 550 km altitude, mimicking the Starlink Shell 1 constellation at a reduced scale \cite{ali2026starlink}.
-
-\todo[inline]{Also need to decide how to include this part}
-
-\tbox{}{
-    For global navigation
-    constellations, the results in Guan 2020 \cite{guan2020optimalWalkerConstellationForGlobalNavigation} demonstrate that the optimal constellations with a near-polar Walker
-    configuration need 264, 240, 210, 210, 200, 190 and 180 satellites with altitudes of 900, 1000, 1100, 1200,
-    1300, 1400 and 1500 km, respectively. For global augmentation constellations at an altitude of 900 km,
-    for instance, 72, 91, and 108 satellites are required in order to achieve a global average of four, five and
-    six visible satellites for an elevation angle above 7 degrees with one Walker constellation.
-}
-
-Alternatively, it can generate a Walker constellation with randomized parameters for every run when the \texttt{---random-constellation} argument is passed in the command line.
+By default, the generator creates a reference Walker Delta constellation with the following parameters: 960 satellites in 40 orbital planes, phasing 1, 53° inclination and 550 km altitude, mimicking the Starlink Shell 1 constellation at a reduced scale. Alternatively, it can generate a Walker constellation with randomized parameters for every run when the \texttt{---random-constellation} argument is passed in the command line.
 
 \subsection{Network Topology}
 In regards to network topology, these are the configurable parameters:
@@ -400,7 +381,7 @@ Similarly, we can choose from 3 strategies for deciding how to form the GSL link
 \end{itemize}
 
 \subsection{Failures}
-To simulate failures, the Generator injects between 0 and $K$ (default: 200) random broken links at every $t$ seconds timestep. This helps the model learn how to route around broken links using backup ports. The configurable parameters are the following:
+To simulate failures, the generator injects between 0 and $K$ (default: 200) random broken links at every $t$ seconds timestep. This helps the model learn how to route around broken links using backup ports. The configurable parameters are the following:
 \begin{itemize}
     \item maximum number of failures;
     \item failure placement strategy;
@@ -413,7 +394,7 @@ There are 3 strategies for the placemnt of failures.
     \item \textbf{Targeted}: samples $K$ edges from edges lying on active shortest paths.
     \item \textbf{Hybrid}: default, splits $K$ into targeted and random part according to a specific ratio (default: 50\%).
 \end{itemize}
-Failures are per-timestep and deterministic when the seed set.
+Failures are per-timestep and deterministic when the seed is set.
 
 \subsection{Dataset features}
 For the dataset, we can choose these options:
@@ -424,9 +405,9 @@ For the dataset, we can choose these options:
     \item target destination.
 \end{itemize}
 
-For each run $X$, it exports two JSONL files:
+For each run $X$, the generator exports two JSONL files:
 \begin{itemize}
-    \item \texttt{topology\_runX.jsonl}: stores the nodes' ECEF cartesian coordinates, satellite orbital planes and edge connectivity lists.
+    \item \texttt{topology\_runX.jsonl}: stores the nodes' ECEF cartesian coordinates, satellite orbital planes and edge connectivity lists;
     \item \texttt{routing\_runX.jsonl}: stores the local Dijkstra shortest path decisions for every satellite pair at each timestep.
 \end{itemize}
 
@@ -437,16 +418,10 @@ The ground stations can be generated at random or can be loaded from a JSON file
 
 The training dataset is created by concatenating the routing decisions from multiple simulation runs.
 
-\todo[inline]{3D ECEF Coordinate representation of satellite positions $(x, y, z)$ and Ground Stations.}
-
 \section{Orbital Simulator}\label{sec:oracles}
-The routing is carried out by applying the Dijkstra algorithm to the final graph, comprehensive of failures. The algorithm has a nominal view of the entire topology, meaning it knows the position of all the satellites and ground stations, alongside their connecting links, at each timestep but it is not aware of failures in advance.
-
-When encountering a failure, the algorithm recomputes the shortest path on the residual graph obtained by removing the broken link. We can thus say that this is a local Dijkstra algorithm, since it needs to encounter a failure in order to discover it. In the remainder of this work, the shortest path computed on the complete snapshot with all failed links already removed is called the \emph{Global Oracle}, while this failure-by-failure repair is called the \emph{Local Oracle}.
+The routing is carried out by applying the Dijkstra algorithm to the final graph, comprehensive of failures. The algorithm has a nominal view of the entire topology, meaning it knows the position of all the satellites and ground stations, alongside their connecting links, at each timestep but it is not aware of failures in advance. When encountering a failure, the algorithm recomputes the shortest path on the residual graph obtained by removing the broken link. We can thus say that this is a local Dijkstra algorithm, since it needs to encounter a failure in order to discover it. In the remainder of this work, the algorithm computing the shortest path on the complete snapshot with all failed links already removed is called the \emph{Global Oracle}, while the one utilizing this failure-by-failure repair is called the \emph{Local Oracle}.
 
 The dataset can be visualized in an HTML file via the \texttt{demo.py} script. By inputing a source and a destination, we can also visualize the shortest path connecting the two positions obtained by running the Dijkstra algorithm on the dataset.
-
-\todo[inline]{Add max ISL, max failures, failure strategy, hybrid ratio parameters to script}
 
 \renewcommand{\arraystretch}{1.3}
 \begin{xltabular}{\textwidth}{|X|X|c|}
@@ -476,7 +451,7 @@ The dataset can be visualized in an HTML file via the \texttt{demo.py} script. B
     \hline
     \texttt{--s, ---step} & Simulation time step duration in seconds & 60 \\
     \hline
-    \texttt{---max-isl} & \underline{Maximum ISL distance in meters} & 4500000 \\
+    \texttt{---max-isl} & Maximum ISL distance in meters & 4500000 \\
     \hline
     \texttt{---min-elevation} & Minimum GSL elevation threshold in degrees & 25\\
     \hline
@@ -490,7 +465,7 @@ The dataset can be visualized in an HTML file via the \texttt{demo.py} script. B
     \hline
     \texttt{---failure-strategy} & Strategy for link failure generation: \texttt{random}, \texttt{targeted} or \texttt{hybrid} & \texttt{hybrid}\\
     \hline
-    \texttt{---hybrid-ratio, ---hybrid-split} & Fraction of failures that are targeted in \textsl{hybrid} failure strategy & 0.5\\
+    \texttt{---hybrid-ratio, ---hybrid-split} & Fraction of failures that are targeted in \texttt{hybrid} failure strategy & 0.5\\
     \hhline{|=|=|=|}
     \texttt{---load-dataset, ---load-dir} & Path to an existing dataset directory or topology file to load instead of generating a new simulation & None \\
     \hline
@@ -517,9 +492,7 @@ The dataset can be visualized in an HTML file via the \texttt{demo.py} script. B
 
 \section{Teacher Model: Graph Convolutional Network (GCN)}
 
-The teacher model is based on a Graph Convolutional Network (GCN) \cite{kipf2017semi}, an architecture that is capable of processing graph-structured data and learning routing policies from the connectivity of the network.
-
-The model is trained on full graph snapshots and observes the entire constellation's topology and multi-hop structure in a single forward pass. At every hop query it is also given the same per-hop feature vector that the student receives, so it can condition its decision on both the graph context and the local port state. Its supervision comes from the \emph{Local Oracle}: at each node the teacher is taught the next hop that the failure-by-failure repair selects, i.e.\ the behaviour of the reference algorithm as a router would experience it. The shortest path on the graph with all failed links already removed, the \emph{Global Oracle}, is used only as an evaluation reference and not as a training target.
+The teacher model is based on a Graph Convolutional Network (GCN) \cite{kipf2017semi}, an architecture that is capable of processing graph-structured data and learning routing policies from the connectivity of the network. The model is trained on full graph snapshots and observes the entire constellation's topology and multi-hop structure in a single forward pass. At every hop query it is also given the same per-hop feature vector that the student receives, so it can condition its decision on both the graph context and the local port state. Its supervision comes from the \emph{Local Oracle}: at each node the teacher is taught the next hop that the failure-by-failure repair selects, i.e.\ the behaviour of the reference algorithm as a router would experience it. The shortest path on the graph with all failed links already removed, the \emph{Global Oracle}, is used only as an evaluation reference and not as a training target.
 
 The network takes as input the full constellation topology graph obtained from the orbital simulator and calculates the optimal next hop for each packet query. Concretely, the input is:
 \begin{itemize}
@@ -534,13 +507,13 @@ The teacher model is defined in \texttt{ml\_model/src/model.py}. It is \todo{ins
 $$
 \bigl[\mathbf{h}_{\text{src}},\ \mathbf{h}_{\text{dst}},\ \Delta\mathbf{p},\ \lVert\Delta\mathbf{p}\rVert,\ \Delta\text{plane},\ \tilde{\mathbf{f}}\bigr],
 $$
-which concatenates the source and destination embeddings (256 each), the relative displacement (3), the relative distance (1), the relative orbital-plane distance (1) and the LayerNorm $\tilde{\mathbf{f}}$ of the 42 per-hop features, and is mapped to the 8 port logits by two linear layers.
+which concatenates the source and destination embeddings (256 each), the relative displacement (3), the relative distance (1), the relative orbital-plane distance (1) and the LayerNorm $\tilde{\mathbf{f}}$ of the 42 per-hop features, and is mapped to the 8 port logits by two linear layers. The specific architecture and number of parameters are summarized in Table \ref{tab:teacher_model_parameters}.
 % \begin{itemize}
 %     \item Stage 1: Input Projection - Maps the input features into the first layer through a linear combination.
 %     \item Stage 2: Neighbor Inspection - Uses 6 GCN layers to inspect the neighboring nodes, up to 6 hops away.
 %     \item Stage 3: Port Classification - Uses 2 linear combination layers to devise a probability for each possible output port.
 % \end{itemize}
-\todo[inline]{Add text to introduce the table}
+
 \begin{figure}[htbp]
     \centering
     \begin{tikzpicture}[
@@ -585,8 +558,8 @@ nodes, up to 6 hops away.
         \node [block, below=1.0cm of step2] (step3) {
             \centering
             \textbf{Stage 3. Port Classification}\\
-            Concatenates the source/destination embeddings, the five
-            relative-geometry values and the 42 per-hop features, then
+            Concatenates the src/dst embeddings, the 5
+            relative values and the 42 features, then
             maps the result to 8 port logits.
         };
 
@@ -599,6 +572,7 @@ nodes, up to 6 hops away.
     \caption{Teacher Model Diagram. The teacher comprises 9 layers divided in 3 stages and produces 8 logits corresponding to the 8 satellite ports.}
     \label{fig:teacher_diagram}
 \end{figure}
+\newpage
 
 {\renewcommand{\arraystretch}{1.3}
 \begin{xltabular}{\textwidth}{|X|l|X|X|X|}
@@ -611,15 +585,13 @@ nodes, up to 6 hops away.
         Stage 3: Hop-Feature LayerNorm & \texttt{LayerNorm(42)} & $42$ & $42$ & 84 \\ \hline
         Stage 3: Classifier Layer 1 & \texttt{Linear(559 $\rightarrow$ 256)} & $559 \times 256 = 143,104$ & $256$ & 143,360 \\ \hline
         Stage 3: Classifier Layer 2 & \texttt{Linear(256 $\rightarrow$ 8)} & $256 \times 8 = 2,048$ & $8$ & 2,056 \\ \hline
-        Total & & & & 545,116 parameters ($\sim$545.1 K) \\ \hline
+        Total & & & & 545,116 params ($\sim$545.1 K) \\ \hline
     \caption{Teacher Model Parameter Breakdown by Stage}
     \label{tab:teacher_model_parameters}
 \end{xltabular}}
 
 \subsection{Loss Function}
-The teacher treats next-hop selection as an 8-class classification problem. For each query it outputs one raw score (logit) $z_j$ per output port, and the port chosen by the Local Oracle is the target class $y \in \{0,\dots,7\}$.
-
-The softmax converts the scores into a probability distribution over the eight ports:
+The teacher treats next-hop selection as an 8-class classification problem. For each query it outputs one raw score (\emph{logit}) $z_j$ per output port, and the port chosen by the Local Oracle is the target class $y \in \{0,\dots,7\}$. The softmax converts the scores into a probability distribution over the eight ports:
 $$
 p_j = \frac{e^{z_j}}{\sum_{k=0}^{7} e^{z_k}}.
 $$
@@ -627,13 +599,11 @@ The cross-entropy loss is the negative log-probability assigned to the correct p
 $$
 \mathcal{L}_{\text{CE}} = -\log p_y.
 $$
-Minimising it pushes $p_y$ towards 1, i.e.\ it makes the oracle's port the most likely output.
-
-A snapshot contains $Q$ hop queries. PyTorch's \texttt{CrossEntropyLoss} with its default \texttt{reduction="mean"} averages the per-query loss:
+Minimising it pushes $p_y$ towards 1, i.e.\ it makes the oracle's port the most likely output.A snapshot contains $Q$ hop queries. PyTorch's \texttt{CrossEntropyLoss} with its default \texttt{reduction="mean"} averages the per-query loss:
 $$
 \mathcal{L} = \frac{1}{Q}\sum_{i=1}^{Q} -\log p_{i,y_i}.
 $$
-No class weights or label smoothing are used, so every query contributes equally. The implementation combines the softmax and logarithm for numerical stability. Cross-entropy is used because the output is a categorical choice, and the resulting probabilities are what the distillation stage later softens. Records whose oracle action is \texttt{DROP} are excluded, since the model has eight port outputs and no DROP class.
+No class weights or label smoothing are used, so every query contributes equally. The implementation combines the softmax and logarithm for numerical stability. Cross-entropy is used because the output is a categorical choice, and the resulting probabilities are what the distillation stage later softens. Records whose oracle action is DROP are excluded, since the model has eight port outputs and no DROP class.
 
 \section{Student Model: Lightweight Multilayer Perceptron (MLP)}\label{sec:student_model}
 In LEO satellite networks, routing decisions must be made in microseconds on
@@ -649,8 +619,7 @@ flooded to every satellite, and it returns a next-hop decision in microseconds.
 The teacher is given the same per-hop vector during training, concatenated to
 its graph-derived representation, so the two models are compared and distilled
 on identical local inputs. The model is defined in \texttt{ml\_model/src/student\_model.py}.
-
-The architecture is a 3-layer fully connected network $\texttt{fc1}\to\texttt{fc2}\to\texttt{fc3}$ (figure \ref{fig:student_diagram}). A single hidden layer is not enough as the model would struggle to resolve complex multi-link combinations (e.g., when the primary and secondary port are both simultaneously down, requiring a non-intuitive detour). On the flip side, adding too many layers would increase memory bandwidth and inference latency.
+The architecture is a 3-layer fully connected network $\texttt{fc1}\to\texttt{fc2}\to\texttt{fc3}$ (Figure \ref{fig:student_diagram}, Table \ref{tab:student_model_parameters}). A single hidden layer is not enough as the model would struggle to resolve complex multi-link combinations (e.g., when the primary and secondary port are both simultaneously down, requiring a non-intuitive detour). On the flip side, adding too many layers would increase memory bandwidth and inference latency.
 
 \begin{figure}[htbp]
     \centering
@@ -716,18 +685,17 @@ The architecture is a 3-layer fully connected network $\texttt{fc1}\to\texttt{fc
         FC 1 & \texttt{Linear(42 $\rightarrow$ 256)} & $42 \times 256 = 10,752$ & $256$ & 11,008 \\ \hline
         FC 2 & \texttt{Linear(256 $\rightarrow$ 128)} & $256 \times 128 = 32,768$ & $128$ & 32,896 \\ \hline
         FC 3 & \texttt{Linear(128 $\rightarrow$ 8)} & $128 \times 8 = 1,024$ & $8$ & 1,032 \\ \hline
-        Total & & & & 45,020 parameters ($\sim$45.0 K) \\ \hline
+        Total & & & & 45,020 params ($\sim$45.0 K) \\ \hline
     \caption{Student Model Parameter Breakdown}
     \label{tab:student_model_parameters}
 \end{xltabular}}
 
 For activation we use the ReLU function. This choice is made for hardware efficiency as, unlike GELU or Sigmoid, ReLU requires only a single comparision instruction, $\max(0,x)$ \cite{krizhevsky2012imagenet}.
-
 A very mild droput rate ($p = 0.05$) was introduced during training. High dropout ($p\ge0.2$) degraded routing precision on deterministic grid paths, while zero dropout caused the student to overfit to specific satellite IDs in the training set rather than learning generalized geometric navigation.
 
+\section{Feature Vector}
 At every satellite hop, the student model constructs and evaluates a 42-element input feature vector carrying the information described in table \ref{tab:features}. The 42 values are concatenated in a fixed order, the vector therefore has a constant width regardless of constellation size or node identity. The same vector is supplied to the teacher during training, where it is concatenated to the graph-derived pair representation; only the student evaluates it at inference.
-
-At inference the student receives only this vector. It has no graph, no adjacency matrix and no message passing: the model is a plain MLP that maps $\mathbb{R}^{42} \to \mathbb{R}^{8}$ in a single forward pass. The feature tiers in table \ref{tab:feature_tiers} shorten the vector to 33, 25 or 21 elements by dropping the optional spatial groups.
+At inference the student receives only this vector. It has no graph, no adjacency matrix and no message passing: the model is a plain MLP that maps $\mathbb{R}^{42} \to \mathbb{R}^{8}$ in a single forward pass. The feature tiers in Table \ref{tab:feature_tiers} shorten the vector to 33, 25 or 21 elements by dropping the optional spatial groups.
 
 {\renewcommand{\arraystretch}{1.3}
 \begin{xltabular}{\textwidth}{|X|c|X|}
@@ -760,7 +728,7 @@ At inference the student receives only this vector. It has no graph, no adjacenc
 The model outputs the probability distribution over the possible next hops. The outgoing port with the highest probability is selected as the next hop (classes 0 to 7: forward the packet to outgoing interface port 0 through 7).
 
 \subsection{Local Interface States}
-One slot per physical port. The order is canonical: neighbours are sorted lexicographically by node ID.
+One slot is used per physical port. The order is canonical: neighbours are sorted lexicographically by node ID.
 \begin{itemize}
     \item $1$: link is up.
     \item $0$: link is down or the port is unused.
@@ -777,7 +745,7 @@ $$
 The $+1$ distinguishes ``no ingress'' at the source ($-1 \to 0$) from port $0$ ($0 \to 1/9$). A valid port $p$ maps to $(p+1)/9$. The denominator is $9$ because the encoding has nine possible values: the eight ports and the no-ingress sentinel. The states are therefore spaced uniformly at $0, 1/9, \dots, 8/9$.
 
 \subsection{Current Node Features}
-Six values:
+Six values are taken into account:
 \begin{itemize}
     \item $x/\texttt{effective\_radius}$
     \item $y/\texttt{effective\_radius}$
@@ -789,7 +757,7 @@ Six values:
 
 The effective radius in the position terms is the scale used to normalize ECEF coordinates. By default it is 7,000 km, close to the 6,921 km orbital radius of the 550 km-altitude constellation, so coordinates lie roughly in $[-1,1]$. \todo{Check if scale normalization is mentioned}With \texttt{---normalize-scale} it is computed per snapshot as the largest node radius, making the representation scale-invariant.
 
-To let the model distinguish a satellite hop from a ground-station hop and understand where it sits in the constellation, some choices were made:
+To let the model distinguish a satellite hop from a ground-station hop and understand where it sits in the constellation, the following solutions were implemented:
 \begin{itemize}
     \item positions are ECEF coordinates normalized to roughly $[-1, 1]$, as explained above;
     \item \texttt{is\_satellite} is $1$ for a satellite and $0$ for a ground station;
@@ -798,7 +766,7 @@ To let the model distinguish a satellite hop from a ground-station hop and under
 \end{itemize}
 
 \subsection{Destination Node Features}
-Exactly the same six values, but for the destination. In the generated dataset the destination is sampled from all nodes, so it may be a ground station or a satellite; the end-to-end evaluation, however, uses ground-station-to-ground-station routes. The destination features are needed because the model requires its absolute position, node type and orbital indices, not only the relative direction.
+These are exactly the same six values as the current node features, but for the destination. In the generated dataset the destination is sampled from all nodes, so it may be a ground station or a satellite; the end-to-end evaluation, on the other hand, uses ground-station-to-ground-station routes. The destination features are needed because the model requires its absolute position, node type and orbital indices, not only the relative direction.
 
 \subsection{Relative Displacement}
 $$
@@ -826,7 +794,7 @@ Range is $[-1, 1]$:
 \end{itemize}
 Unused ports are set to $-1.0$. This is the main feature deciding which neighbor is geometrically promising.
 
-\cfig{port_cosines.pdf}{1.2}{Directional port cosines. For each outgoing port $p$, the feature is the cosine between the unit vector along the port direction $\hat{u}_p$ and the unit vector from the current node toward the destination $\hat{u}_t$. The port with the largest cosine, here $p_0$, is the most promising geometrically. Unused ports are set to $-1$.}
+\cfig{port_cosines.pdf}{1.0}{Directional port cosines. For each outgoing port $p$, the feature is the cosine between the unit vector along the port direction $\hat{u}_p$ and the unit vector from the current node toward the destination $\hat{u}_t$. The port with the largest cosine, here $p_0$, is the most promising geometrically. Unused ports are set to $-1$.}
 
 \subsection{Port Distance Progress}
 For each port:
