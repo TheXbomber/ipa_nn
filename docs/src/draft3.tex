@@ -1271,8 +1271,7 @@ Both models fail almost exclusively by TTL exhaustion rather than by physical dr
 \clfig{plot_teach_vs_stud_deliv.png}{.5}{Teacher vs Student per-hop reachable delivery rate}{fig:plot_teach_vs_stud_deliv}
 \clfig{plot_teach_vs_stud_stretch.png}{.45}{Teacher vs Student global/local path stretch}{fig:plot_teach_vs_stud_stretch}
 \clfig{plot_teach_vs_stud_drop_ttl.png}{.45}{Teacher vs Student physical packet drop rate and TTL expiration rate}{fig:plot_teach_vs_stud_drop_ttl}
-\todo[inline]{Remove model invocations as models are evaluated on full IPA}
-\clfig{plot_teach_vs_stud_invoc.png}{.45}{Teacher vs Student average model invocations per hop and total model invocations}{fig:plot_teach_vs_stud_invoc}
+\clfig{plot_teach_vs_stud_invoc.png}{.45}{Teacher vs Student average number of hops per route and total number of hops}{fig:plot_teach_vs_stud_invoc}
 
 \section{Inference Latency}
 \label{sec:latency_results}
@@ -1304,9 +1303,10 @@ Graph teachers are not entered in table \ref{tab:latency}. A full-snapshot GCN f
 Finally, these are desktop x86 measurements, not flight-processor measurements. The arithmetic cost of one hop can be projected from the roughly 44,600 multiply-accumulate operations of the student: at one MAC per cycle this corresponds to about 44.6k cycles, or 223 $\mu$s at 200 MHz, 111 $\mu$s at 400 MHz and 45 $\mu$s at 1 GHz. The projection is an upper bound, since it assumes one MAC per cycle and ignores memory stalls, vectorisation and quantized kernels. A deployment figure must be measured on the target core, but even this conservative estimate remains within the 1 ms per-hop budget.
 
 \section{Impact of Feature Tiering}
+\todo[inline]{Add comment}
 \clfig{plot_features_acc_lat.png}{.45}{Feature tiers comparison - per-hop accuracy and isolated latency (INT8)}{fig:plot_features_acc_lat}
 \clfig{plot_features_deliv.png}{.5}{Feature tiers comparison - reachable delivery rate}{fig:plot_features_deliv}
-\clfig{plot_features_invoc.png}{.45}{Feature tiers comparison - average model invocations per hop and total model invocations}{fig:plot_features_invoc}
+\clfig{plot_features_invoc.png}{.45}{Feature tiers comparison - average number of hops per route and total number of hops}{fig:plot_features_invoc}
 \clfig{plot_features_str.png}{.45}{Feature tiers comparison - average path stretch}{fig:plot_features_str}
 \clfig{plot_features_drop_ttl.png}{.45}{Feature tiers comparison - physical packet drop rate and TTL expiration rate}{fig:plot_features_drop_ttl}
 
@@ -1317,7 +1317,7 @@ To reduce the size of the model, we can make several choices:
     \item quantization for weights and activations.
 \end{itemize}
 
-\todo[inline]{MTU header payload savings vs. accuracy tradeoff.}
+\todo[inline]{Decide what to do with this section}
 In \cite{polverini2026intelligentPacketsEmbeddingMachineLearningModelsIntoNetworkPackets}, evaluation is carried over a GÉANT network with 22 nodes and routers are identified using one-hot categorical IDs, totaling 39 features for 22 nodes. If we were to do the same with our \todo{Update to reflect constellation size}64-satellite constellation, we would increse the number of features to 138, thus also increasing packet header size to the point where it violates the MTU.
 
 The solution is to replace static one-hot IDs with normalized Cartesian coordinates and orbital indices, starting from 21 features in the Compact tier (table \ref{tab:feature_tiers}), keeping the header size small.
@@ -1329,9 +1329,10 @@ ONNX Runtime (ORT) is a lightweight execution engine optimized for low latency a
 Insert \texttt{model\_parametes\_sizes.md} here.
 
 \section{Impact of Number of Neurons}
+\todo[inline]{Add comment}
 \clfig{plot_hidden_dim_acc_lat.png}{.45}{Hidden dimension comparison - per-hop accuracy and isolated latency (INT8)}{fig:plot_hidden_dim_acc_lat}
 \clfig{plot_hidden_dim_deliv.png}{.5}{Hidden dimension comparison - reachable delivery rate}{fig:plot_hidden_dim_deliv}
-\clfig{plot_hidden_dim_invoc.png}{.45}{Hidden dimension comparison - average model invocations per hop and total model invocations}{fig:plot_hidden_dim_invoc}
+\clfig{plot_hidden_dim_invoc.png}{.45}{Hidden dimension comparison - average number of hops per route and total number of hops}{fig:plot_hidden_dim_invoc}
 \clfig{plot_hidden_dim_str.png}{.45}{Hidden dimension comparison - average path stretch}{fig:plot_hidden_dim_str}
 \clfig{plot_hidden_dim_drop_ttl.png}{.45}{Hidden dimension comparison - physical packet drop rate and TTL expiration rate}{fig:plot_hidden_dim_drop_ttl}
 
@@ -1360,7 +1361,7 @@ Per-hop accuracy declines gradually, but the end-to-end cost is concentrated bet
 Global and local stretch are computed only on delivered routes. At 200 failures the surviving routes are the easier ones, so differences in stretch understate the end-to-end penalty.
 
 \clfig{plot_max_fail_acc_deliv.png}{.45}{Failure count comparison - per-hop accuracy and reachable delivery rate}{fig:plot_max_fail_acc_deliv}
-\clfig{plot_max_fail_invoc.png}{.45}{Failure count comparison - average model invocations per hop and total model invocations}{fig:plot_max_fail_invoc}
+\clfig{plot_max_fail_invoc.png}{.45}{Failure count comparison - average number of hops per route and total number of hops}{fig:plot_max_fail_invoc}
 \clfig{plot_max_fail_str.png}{.45}{Failure count comparison - average path stretch}{fig:plot_max_fail_str}
 \clfig{plot_max_fail_drop_ttl.png}{.45}{Failure count comparison - physical packet drop rate and TTL expiration rate}{fig:plot_max_fail_drop_ttl}
 
@@ -1390,9 +1391,6 @@ The improvement comes from avoiding model calls rather than from faster inferenc
 \clfig{plot_routing_mode_str.png}{.45}{Routing mode comparison - global and local path stretch}{fig:plot_routing_mode_str}
 \clfig{plot_routing_mode_ttl.png}{.5}{Routing mode comparison - TTL exceeded rate}{fig:plot_routing_mode_ttl}
 
-\section{Destination-based training}
-\todo[inline]{tests}
-
 \section{Loop Handling}
 The same 256-hidden-unit, 42-feature INT8 student trained on the 960~s dataset was evaluated on the same 15 validation snapshots under the loop-handling modes, with the same protocol as Section~\ref{sec:routing_modes}: seed 42, full IPA, TTL 100, at most 500 routes per snapshot, giving 7500 routes. The stateless modes \texttt{off} and \texttt{observe} use identical routing; \texttt{observe} only adds loop bookkeeping and reporting, so it is run once and its routing metrics reproduce the \texttt{off} report exactly. The \texttt{avoid} mode subtracts a visited-node penalty from the logits, and \texttt{terminate} additionally ends the route when a node is revisited.
 
@@ -1416,13 +1414,13 @@ The same 256-hidden-unit, 42-feature INT8 student trained on the 960~s dataset w
 
 Without path history, 78 of the 7500 routes (1.04\%) enter a cycle and run until the TTL expires. The visited-node penalty removes every one of them: delivery rises from 98.96\% to 100.00\%, the walk shortens from 11.46 to 10.63 hops per route, and TTL exhaustion disappears. The small rise in global stretch (1.113 to 1.120) is expected, because the recovered routes now reach the destination instead of being counted as failures, and they take a detour. \texttt{Avoid} and \texttt{terminate} produce identical results: once the penalty removes all loops, the termination rule never fires on this dataset.
 
-The two modes can nevertheless diverge. The penalty exempts the ingress port, so at a node whose only selectable interface is the link back to the previous hop, the conditional port mask leaves that U-turn open and the penalty does not apply. A pair of nodes in that situation can keep bouncing: the second revisit of a node triggers the loop rule, so \texttt{terminate} ends the route as a loop after a handful of invocations while \texttt{avoid} keeps walking until the TTL expires. Both outcomes are failures, so delivery is unchanged; what differs is failure attribution and wasted inference. The 960~s dataset contains no such dead-end pair, which is why the two rows coincide.
+The two modes can nevertheless diverge. The penalty exempts the ingress port, so at a node whose only selectable interface is the link back to the previous hop, the conditional port mask leaves that U-turn open and the penalty does not apply. A pair of nodes in that situation can keep bouncing: the second revisit of a node triggers the loop rule, so \texttt{terminate} ends the route as a loop after a handful of hops while \texttt{avoid} keeps walking until the TTL expires. Both outcomes are failures, so delivery is unchanged; what differs is failure attribution and wasted inference. The 960~s dataset contains no such dead-end pair, which is why the two rows coincide.
 
 Loop handling is a deployment safeguard rather than a learned behaviour. It is applied to the logits outside the model, so per-hop accuracy is unchanged, and the recovery does not depend on the student. The trade-off is state: \texttt{avoid} requires the router to carry the visited set, whereas the stateless mode needs nothing beyond the current packet header. The penalty therefore belongs with the port mask in the data plane, and it can be enabled when the loop rate justifies the extra state.
 
 \clfig{plot_loop_mode_deliv.png}{.45}{Loop mode comparison - reachable delivery rate and per-hop accuracy}{fig:plot_loop_mode_deliv}
 \clfig{plot_loop_mode_loop_ttl.png}{.45}{Loop mode comparison - routing loop rate and TTL exceeded rate}{fig:plot_loop_mode_loop_ttl}
-\clfig{plot_loop_mode_invoc.png}{.45}{Loop mode comparison - model invocations per route and total invocations}{fig:plot_loop_mode_invoc}
+\clfig{plot_loop_mode_invoc.png}{.45}{Loop mode comparison - number of hops per route and total hops}{fig:plot_loop_mode_invoc}
 \clfig{plot_loop_mode_str.png}{.45}{Loop mode comparison - global and local path stretch}{fig:plot_loop_mode_str}
 
 The divergence is observable on a failure-heavy dataset. The protocol was repeated on the targeted-failure dataset with the 360-satellite hybrid-trained INT8 student (Section~\ref{sec:failures_strat_tests}), where failures are drawn from active shortest paths and produce many more dead ends. All 1800 routes over three validation snapshots are evaluated.
@@ -1432,7 +1430,7 @@ The divergence is observable on a failure-heavy dataset. The protocol was repeat
 {\small\renewcommand{\arraystretch}{1.25}
 \begin{tabularx}{\textwidth}{|X|r|r|r|r|r|}
     \hline
-    \textbf{Loop mode} & \textbf{Deliv. (\%)} & \textbf{Loop (\%)} & \textbf{TTL (\%)} & \textbf{Invocations} & \textbf{Hp/rt} \\
+    \textbf{Loop mode} & \textbf{Deliv. (\%)} & \textbf{Loop (\%)} & \textbf{TTL (\%)} & \textbf{Hops} & \textbf{Hops/rt} \\
     \hhline{|=|=|=|=|=|=|}
     Observe (stateless) & 86.10 & 18.33 & 18.33 & 49,446 & 27.47 \\ \hline
     Avoid & 99.87 & 2.78 & 6.33 & 34,458 & 19.14 \\ \hline
@@ -1442,10 +1440,10 @@ The divergence is observable on a failure-heavy dataset. The protocol was repeat
 \label{tab:loop_modes_targeted}
 \end{table}
 
-On this dataset the stateless mode loops on 330 routes (18.33\%) and all 330 exhaust the TTL. The visited-node penalty removes most of them: 50 loop events remain (2.78\%), delivery rises from 86.10\% to 99.87\% and invocations fall from 49,446 to 34,458 (27.47 to 19.14 per route). Those 50 loops are the dead-end case described above, where every selectable port is an ingress link and the penalty is exempt. Here \texttt{terminate} does differ: it ends those routes at the second revisit, cutting TTL exhaustion from 114 routes (6.33\%) to 65 (3.61\%) and invocations to 32,386 (17.99 per route), while delivery falls by one route (99.87\% to 99.81\%) because one looping route escapes and succeeds under \texttt{avoid}. Termination therefore saves work and attributes the failure to a loop, but it is not strictly better for delivery. Global stretch rises from 1.298 in the stateless mode to about 1.483 once the long detours are completed.
+On this dataset the stateless mode loops on 330 routes (18.33\%) and all 330 exhaust the TTL. The visited-node penalty removes most of them: 50 loop events remain (2.78\%), delivery rises from 86.10\% to 99.87\% and the number of hops falls from 49,446 to 34,458 (27.47 to 19.14 per route). Those 50 loops are the dead-end case described above, where every selectable port is an ingress link and the penalty is exempt. Here \texttt{terminate} does differ: it ends those routes at the second revisit, cutting TTL exhaustion from 114 routes (6.33\%) to 65 (3.61\%) and hops to 32,386 (17.99 per route), while delivery falls by one route (99.87\% to 99.81\%) because one looping route escapes and succeeds under \texttt{avoid}. Termination therefore saves work and attributes the failure to a loop, but it is not strictly better for delivery. Global stretch rises from 1.298 in the stateless mode to about 1.483 once the long detours are completed.
 
 \clfig{plot_loop_mode_targeted_deliv.png}{.45}{Targeted-failure loop modes - reachable delivery rate and TTL exceeded rate}{fig:plot_loop_mode_targeted_deliv}
-\clfig{plot_loop_mode_targeted_loop.png}{.45}{Targeted-failure loop modes - routing loop rate and total model invocations}{fig:plot_loop_mode_targeted_loop}
+\clfig{plot_loop_mode_targeted_loop.png}{.45}{Targeted-failure loop modes - routing loop rate and total number of hops}{fig:plot_loop_mode_targeted_loop}
 
 \section{Impact of failures strategy}
 \label{sec:failures_strat_tests}
@@ -1542,16 +1540,16 @@ The four topologies have similar link density, so the comparison is about which 
     Furthest & 71.01 & 70.91 & 72.51 & 68.72 & 28.61 & 37.75 & 1.783 \\ \hline
     Grid & 83.49 & 83.34 & 75.68 & 68.11 & 26.56 & 33.78 & 1.170 \\ \hline
 \end{tabularx}}
-\caption{In-distribution routing results for the four INT8 students, one per ISL strategy. Each student is evaluated only on the topology it trained on. Val., per-hop, reachable delivery, overall delivery and TTL are percentages; hops is model invocations per route and local str. is path stretch against the Local Oracle. Reachable delivery is successful over physically reachable routes; overall delivery is over all 1800 routes.}
+\caption{In-distribution routing results for the four INT8 students, one per ISL strategy. Each student is evaluated only on the topology it trained on. Val., per-hop, reachable delivery, overall delivery and TTL are percentages; hops is the number of hops per route and local str. is path stretch against the Local Oracle. Reachable delivery is successful over physically reachable routes; overall delivery is over all 1800 routes.}
 \label{tab:isl_results}
 \end{table}
 
-Per-hop accuracy and end-to-end delivery rank the strategies differently. Adjacent-plane is the most accurate student (85.49\%), followed by Grid (83.34\%) and Closest (82.63\%); Furthest is far behind at 70.91\%. On delivery the order reverses: Closest completes 90.74\% of physically reachable routes (78.94\% of all routes), whereas Adjacent-plane, Furthest and Grid complete only 72.51--75.68\% (67.11--68.72\% overall). Closest also has by far the lowest TTL exhaustion (14.39\% against 26.56--28.61\%) and the fewest invocations per route (23.43 against 33.78--37.75). Against the Local Oracle, Adjacent-plane has the lowest stretch (1.127), followed by Closest (1.168) and Grid (1.170); Furthest is an outlier at 1.783. The three leading strategies are within 0.043x; Figure~\ref{fig:plot_isl_str} shows that the same ordering holds against the Global Oracle. Physical drops are small in every case (2.67--6.67\%), so TTL exhaustion, not link loss, is the dominant failure mode.
+Per-hop accuracy and end-to-end delivery rank the strategies differently. Adjacent-plane is the most accurate student (85.49\%), followed by Grid (83.34\%) and Closest (82.63\%); Furthest is far behind at 70.91\%. On delivery the order reverses: Closest completes 90.74\% of physically reachable routes (78.94\% of all routes), whereas Adjacent-plane, Furthest and Grid complete only 72.51--75.68\% (67.11--68.72\% overall). Closest also has by far the lowest TTL exhaustion (14.39\% against 26.56--28.61\%) and the fewest hops per route (23.43 against 33.78--37.75). Against the Local Oracle, Adjacent-plane has the lowest stretch (1.127), followed by Closest (1.168) and Grid (1.170); Furthest is an outlier at 1.783. The three leading strategies are within 0.043x; Figure~\ref{fig:plot_isl_str} shows that the same ordering holds against the Global Oracle. Physical packet drop rate is small in every case (2.67--6.67\%, Figure~\ref{fig:plot_isl_ttl_drop}), so TTL exhaustion, not link loss, is the dominant failure mode.
 
 \clfig{plot_isl_acc_deliv.png}{.45}{ISL strategy comparison - per-hop accuracy and reachable delivery rate}{fig:plot_isl_acc_deliv}
 \clfig{plot_isl_str.png}{.45}{ISL strategy comparison - path stretch against the Global and Local Oracle}{fig:plot_isl_str}
 
-The discrepancy follows from what per-hop accuracy measures. It scores agreement with the Local Oracle of each topology, so it is not a common benchmark across strategies: a regular topology can present easier local decisions without making the end-to-end policy more effective. The delivery columns show the consequence. Adjacent-plane and Grid have more reachable pairs than Closest, but their policies exhaust the TTL on about a quarter of all routes and take 34--35 invocations per route; Closest has fewer reachable pairs, yet it completes almost all of them in 23 invocations. Furthest combines the highest reachability with the worst end-to-end result: its long inter-plane links make the oracle paths long, and the learned policy stretches them to 1.78 times the Local Oracle distance (2.27 times the Global Oracle shortest path, Figure~\ref{fig:plot_isl_str}).
+The discrepancy follows from what per-hop accuracy measures. It scores agreement with the Local Oracle of each topology, so it is not a common benchmark across strategies: a regular topology can present easier local decisions without making the end-to-end policy more effective. The delivery columns show the consequence. Adjacent-plane and Grid have more reachable pairs than Closest, but their policies exhaust the TTL on about a quarter of all routes and take 34--35 hops per route; Closest has fewer reachable pairs, yet it completes almost all of them in 23 hops. Furthest combines the highest reachability with the worst end-to-end result: its long inter-plane links make the oracle paths long, and the learned policy stretches them to 1.78 times the Local Oracle distance (2.27 times the Global Oracle shortest path, Figure~\ref{fig:plot_isl_str}).
 
 \begin{table}[H]
 \centering
@@ -1568,11 +1566,15 @@ The discrepancy follows from what per-hop accuracy measures. It scores agreement
 \label{tab:isl_deltas}
 \end{table}
 
-\clfig{plot_isl_ttl_hops.png}{.45}{ISL strategy comparison - TTL exceeded rate and average model invocations per route}{fig:plot_isl_ttl_hops}
+\clfig{plot_isl_ttl_drop.png}{.45}{ISL strategy comparison - TTL exceeded rate and physical packet drop rate}{fig:plot_isl_ttl_drop}
+\clfig{plot_isl_hops.png}{.45}{ISL strategy comparison - average number of hops per route and total number of hops}{fig:plot_isl_hops}
 
 The practical conclusion is that Closest is the right default. It does not maximise per-hop accuracy or physical reachability, but it gives the best end-to-end delivery, the lowest TTL loss and the shortest paths. Adjacent-plane is the best choice if per-hop decision quality or a higher connected-pair fraction is the priority, but it pays for that with a 13.2~pp increase in TTL exhaustion and 11.7 more average hops per route. Grid is a middle ground and Furthest is not competitive.
 
 Two caveats apply. The Closest configuration is the same dataset used in Section~\ref{sec:failures_strat_tests}; the student in that section reached 83.37\% per-hop accuracy and 91.00\% reachable delivery on the same validation split, so the 0.7~pp per-hop difference here is run-to-run optimisation variance rather than a topology effect. Teacher validation accuracy is 83.16\% for Closest, 88.05\% for Adjacent-plane, 70.07\% for Furthest and 84.68\% for Grid; the student is within 2.6~pp of its teacher on every strategy except Furthest, where it is 0.94~pp above it. Distillation therefore remains stable across topologies. With three validation snapshots and one seed the absolute values are indicative, but the Closest-versus-others delivery gap is at least 15~pp and is the robust result.
+
+\section{Destination-based training}
+\todo[inline]{tests}
 
 \chapter{Discussion}
 
