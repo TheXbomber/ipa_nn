@@ -19,6 +19,7 @@ __pycache__/
 *.jsonl
 *.html
 test_results/*.md
+test_results/*.json
 
 # Models
 *.pt

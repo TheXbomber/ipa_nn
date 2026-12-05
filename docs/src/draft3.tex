@@ -113,7 +113,7 @@ and forwarding state, respectively.
 with Dijkstra's algorithm \cite{dijkstra1959note}. In a LEO constellation it is
 usually applied to a sequence of topology snapshots, and the route is recomputed
 when the snapshot changes or when a link fails. This is the baseline used here:
-the \emph{Global Oracle} is Dijkstra's algorithm on the complete snapshot, inlcuding failures, while the \emph{Local Oracle}
+the \emph{Global Oracle} is Dijkstra's algorithm on the complete snapshot, including failures, while the \emph{Local Oracle}
 recomputes the path after each discovered failure.
 
 \emph{Contact Graph Routing (CGR)} targets delay-tolerant space networks, where links are
@@ -979,9 +979,11 @@ The student is trained by \texttt{distill\_student.py}. The teacher is frozen; o
 
 The \texttt{verify\_routing.py} script is the comprehensive evaluation and validation tool of the project. It measures the performance of a trained model checkpoint on two distinct levels:
 \begin{itemize}
-    \item \emph{per-hop accuracy}: accuracy of the single-hop routing decision, compared against the optimal path computed by Dijkstra's algorithm on the same snapshot of the topology graph;
+    \item \emph{per-hop accuracy}: accuracy of the single-hop routing decision, compared against the next hop of the Local Oracle path on the same snapshot;
     \item \emph{end-to-end packet behaviour}: several metrics defining the behaviour of the packet as it travels to the destination.
 \end{itemize}
+
+The two reference paths are not interchangeable. The \emph{Local Oracle} repairs the shortest path failure by failure, so it only uses information that a router can acquire while forwarding; it supplies the supervision labels for the teacher and the student and is the reference for per-hop accuracy. The \emph{Global Oracle} runs Dijkstra once on the snapshot with every failed link already removed; it is an offline lower bound that a deployable router cannot obtain, so it is used only for evaluation, as the reference for global path stretch and path match. Where both are reported, the global stretch measures how close the walk is to the best possible path, while the local stretch measures how far it detours from the path it was trained to follow; the difference between them is the detour that failure-by-failure repair itself incurs. Stretch and path match are computed only on routes that reach the destination.
 
 Table \ref{tab:metrics}\todo{Update table metrics and values} summarizes the metrics that are evaluated.
 {\renewcommand{\arraystretch}{1.3}
@@ -1004,9 +1006,9 @@ Table \ref{tab:metrics}\todo{Update table metrics and values} summarizes the met
         \hline
         Average Model Invocations & Average number of hops per route in which the model was used to predict an output port \\
         \hline
-        Average Path Stretch (Global Oracle) & Ratio of actual path length vs. optimal shortest path length, evaluated agains the global Dijkstra algorithm \\
+        Average Path Stretch (Global Oracle) & Ratio of actual path length vs. optimal shortest path length, evaluated against the global Dijkstra algorithm \\
         \hline
-        Average Path Stretch (Local Oracle) & Ratio of actual path length vs. optimal shortest path length, evaluated agains the local Dijkstra algorithm \\
+        Average Path Stretch (Local Oracle) & Ratio of actual path length vs. optimal shortest path length, evaluated against the local Dijkstra algorithm \\
         \hline
         Path Match (Global Oracle) & Fraction of physically reachable routes whose full node sequence exactly equals the global Dijkstra path\\
         \hline
@@ -1423,7 +1425,7 @@ Loop handling is a deployment safeguard rather than a learned behaviour. It is a
 \clfig{plot_loop_mode_invoc.png}{.45}{Loop mode comparison - model invocations per route and total invocations}{fig:plot_loop_mode_invoc}
 \clfig{plot_loop_mode_str.png}{.45}{Loop mode comparison - global and local path stretch}{fig:plot_loop_mode_str}
 
-The divergence is observable on a failure-heavy dataset. The protocol was repeated on the targeted-failure dataset with the 360-satellite hybrid-trained INT8 student (Section~\ref{sec:training_mixture}), where failures are drawn from active shortest paths and produce many more dead ends. All 1800 routes over three validation snapshots are evaluated.
+The divergence is observable on a failure-heavy dataset. The protocol was repeated on the targeted-failure dataset with the 360-satellite hybrid-trained INT8 student (Section~\ref{sec:failures_strat_tests}), where failures are drawn from active shortest paths and produce many more dead ends. All 1800 routes over three validation snapshots are evaluated.
 
 \begin{table}[H]
 \centering
@@ -1445,8 +1447,8 @@ On this dataset the stateless mode loops on 330 routes (18.33\%) and all 330 exh
 \clfig{plot_loop_mode_targeted_deliv.png}{.45}{Targeted-failure loop modes - reachable delivery rate and TTL exceeded rate}{fig:plot_loop_mode_targeted_deliv}
 \clfig{plot_loop_mode_targeted_loop.png}{.45}{Targeted-failure loop modes - routing loop rate and total model invocations}{fig:plot_loop_mode_targeted_loop}
 
-\section{Training Mixture}
-\label{sec:training_mixture}
+\section{Impact of failures strategy}
+\label{sec:failures_strat_tests}
 We generated three matched datasets that differ only in how up to 200 failures are placed: \emph{targeted} failures sample edges from the active ground-station shortest paths, \emph{random} failures sample uniformly over all edges, and \emph{hybrid} splits the failures 50/50. The constellation is a Walker Delta of 360 satellites in 18 planes, phasing 1, inclination 53$^\circ$, altitude 550~km, with 25 fixed ground stations and 12 snapshots per dataset (two runs of 1800~s sampled every 300~s). The per-snapshot failure count is drawn uniformly from 0 to 200 and is identical across the three datasets, and the topology and edge sets are identical, so the comparison is matched.
 
 Whether training on a mixture of failure types produces a better policy than training on either type alone is a separate question from which test-time distribution is harder. The intuition is that failures placed on active paths repeatedly break the preferred next hop and therefore teach recovery, while uniformly scattered failures teach robustness; a mixture should combine the two.
@@ -1493,8 +1495,84 @@ Two caveats limit the conclusion. The hybrid-trained student also reached the hi
 \clfig{plot_failure_mix_ttl_hops.png}{.45}{Training mixture comparison - TTL exceeded rate and hops per route by test set}{fig:plot_failure_mix_ttl_hops}
 \clfig{plot_failure_mix_summary.png}{.45}{Training mixture comparison - mean per-hop accuracy and reachable delivery across test sets}{fig:plot_failure_mix_summary}
 
-\section{ISL strategy}
-\todo[inline]{Tests}
+\section{Inter-Plane ISL Strategy}
+\label{sec:isl_strategy}
+The inter-plane link rule changes the graph that the router sees, so it is a topology-level design choice rather than a property of the learned policy. Four matched datasets were generated for this comparison:
+\begin{itemize}
+    \item \emph{Closest} - each satellite connects to its nearest line-of-sight satellites in any other plane;
+    \item \emph{Closest on Adjacent Planes} - chooses the nearest neighbor in the next plane and previous plane;
+    \item \emph{Furthest} - the same matching rule as closest, but selecting the farthest eligible satellites;
+    \item \emph{Grid} - satellite $s$ in plane $p$ connects to satellite $s$ in plane $p+1$.
+\end{itemize} 
+The constellation is the same Walker Delta used in Section~\ref{sec:failures_strat_tests}: 360 satellites in 18 planes, phasing 1, inclination 53$^\circ$, altitude 550~km, 25 fixed ground stations, and 12 snapshots from two runs of 1800 s sampled every 300 s. Hybrid failures with the same per-snapshot counts (0-200, average 122.7 on the validation snapshots) are used in every dataset. The node set, the underlying intra-plane edge set, the GSL edge set and the failure count are identical; the inter-plane rule is the only structural difference. Because the hybrid process draws half of its failures from the active ground-station shortest paths, the specific failed edges differ between strategies even though their number is fixed.
+
+One teacher and one student were trained per strategy with the same settings as Section~\ref{sec:failures_strat_tests}: 256 hidden units, 42 features, seed 42, $\alpha=0.1$, $T=1.5$, and early-stopping patience 50. Each quantized INT8 student was then evaluated in distribution on the three validation snapshots, with seed 42, full IPA routing mode, loop handling off, a TTL of 100 and all 1800 routes. Per-hop accuracy is scored against the Local Oracle, the same target used for training. Path stretch in Table~\ref{tab:isl_topology} and Table~\ref{tab:isl_results} is measured against the Local Oracle, the failure-by-failure path the student was taught to reproduce; Figure~\ref{fig:plot_isl_str} additionally compares stretch against the Global Oracle, the shortest path on the snapshot with all failed links removed.
+
+\begin{table}[H]
+\centering
+{\scriptsize\renewcommand{\arraystretch}{1.25}\setlength{\tabcolsep}{3pt}
+\begin{tabularx}{\textwidth}{|X|r|r|r|r|r|r|r|}
+    \hline
+    \textbf{Strategy} & \textbf{Inter ISLs} & \textbf{GSLs} & \textbf{Sat. deg.} & \textbf{Comps} & \textbf{GS reach.} & \textbf{Local hops} & \textbf{Local km} \\
+    \hhline{|=|=|=|=|=|=|=|=|}
+    Closest & 307.0 & 51.3 & 3.51 & 3.00 & 87.00 & 10.46 & 14,830 \\ \hline
+    Adjacent plane & 309.7 & 50.0 & 3.53 & 2.33 & 89.56 & 11.98 & 17,939 \\ \hline
+    Furthest & 312.3 & 49.0 & 3.51 & 2.67 & 94.78 & 10.15 & 25,209 \\ \hline
+    Grid & 309.7 & 48.0 & 3.54 & 2.67 & 90.00 & 11.31 & 20,181 \\ \hline
+\end{tabularx}}
+\caption{Topology on the three validation snapshots, with failed edges removed. The underlying intra-plane and GSL edge sets and the failure count (122.7 per snapshot) are identical across strategies; failed edges differ because targeted failures follow each topology's active paths. \emph{"Sat deg."} is the average degree of satellites, i.e., the average number of links it is connected to. \emph{"GS reach."} is the percentage of ground-station pairs with a physical path; local-oracle hops and distance (km) are the average Local Oracle values for those pairs.}
+\label{tab:isl_topology}
+\end{table}
+
+The local-oracle columns use the same rule as the Local Oracle in Table~\ref{tab:metrics}: shortest paths are recomputed failure by failure on the full snapshot, other ground stations are blocked as relays, the walk may revisit nodes, and only pairs whose walk reaches the destination are counted.
+
+The four topologies have similar link density, so the comparison is about which edges exist rather than how many. "Closest" minimises inter-plane link length and produces the shortest local-oracle paths (14,830~km), but it also has the lowest physical reachability (87.00\%). Furthest does the opposite: it reaches 94.78\% of ground-station pairs with the fewest local-oracle hops (10.15), but its paths are the longest (25,209~km). "Adjacent-plane" and "Grid" lie between the two extremes.
+
+\clfig{plot_isl_topology.png}{.45}{ISL strategy comparison - active inter-plane ISLs and physical ground-station-pair reachability}{fig:plot_isl_topology}
+
+\begin{table}[H]
+\centering
+{\scriptsize\renewcommand{\arraystretch}{1.25}\setlength{\tabcolsep}{3pt}
+\begin{tabularx}{\textwidth}{|X|r|r|r|r|r|r|r|}
+    \hline
+    \textbf{Strategy} & \textbf{Val.} & \textbf{Per-hop} & \textbf{Reach.} & \textbf{Overall} & \textbf{TTL} & \textbf{Hops} & \textbf{Local str.} \\
+    \hhline{|=|=|=|=|=|=|=|=|}
+    Closest & 82.65 & 82.63 & 90.74 & 78.94 & 14.39 & 23.43 & 1.168 \\ \hline
+    Adjacent plane & 85.48 & 85.49 & 74.94 & 67.11 & 27.56 & 35.17 & 1.127 \\ \hline
+    Furthest & 71.01 & 70.91 & 72.51 & 68.72 & 28.61 & 37.75 & 1.783 \\ \hline
+    Grid & 83.49 & 83.34 & 75.68 & 68.11 & 26.56 & 33.78 & 1.170 \\ \hline
+\end{tabularx}}
+\caption{In-distribution routing results for the four INT8 students, one per ISL strategy. Each student is evaluated only on the topology it trained on. Val., per-hop, reachable delivery, overall delivery and TTL are percentages; hops is model invocations per route and local str. is path stretch against the Local Oracle. Reachable delivery is successful over physically reachable routes; overall delivery is over all 1800 routes.}
+\label{tab:isl_results}
+\end{table}
+
+Per-hop accuracy and end-to-end delivery rank the strategies differently. Adjacent-plane is the most accurate student (85.49\%), followed by Grid (83.34\%) and Closest (82.63\%); Furthest is far behind at 70.91\%. On delivery the order reverses: Closest completes 90.74\% of physically reachable routes (78.94\% of all routes), whereas Adjacent-plane, Furthest and Grid complete only 72.51--75.68\% (67.11--68.72\% overall). Closest also has by far the lowest TTL exhaustion (14.39\% against 26.56--28.61\%) and the fewest invocations per route (23.43 against 33.78--37.75). Against the Local Oracle, Adjacent-plane has the lowest stretch (1.127), followed by Closest (1.168) and Grid (1.170); Furthest is an outlier at 1.783. The three leading strategies are within 0.043x; Figure~\ref{fig:plot_isl_str} shows that the same ordering holds against the Global Oracle. Physical drops are small in every case (2.67--6.67\%), so TTL exhaustion, not link loss, is the dominant failure mode.
+
+\clfig{plot_isl_acc_deliv.png}{.45}{ISL strategy comparison - per-hop accuracy and reachable delivery rate}{fig:plot_isl_acc_deliv}
+\clfig{plot_isl_str.png}{.45}{ISL strategy comparison - path stretch against the Global and Local Oracle}{fig:plot_isl_str}
+
+The discrepancy follows from what per-hop accuracy measures. It scores agreement with the Local Oracle of each topology, so it is not a common benchmark across strategies: a regular topology can present easier local decisions without making the end-to-end policy more effective. The delivery columns show the consequence. Adjacent-plane and Grid have more reachable pairs than Closest, but their policies exhaust the TTL on about a quarter of all routes and take 34--35 invocations per route; Closest has fewer reachable pairs, yet it completes almost all of them in 23 invocations. Furthest combines the highest reachability with the worst end-to-end result: its long inter-plane links make the oracle paths long, and the learned policy stretches them to 1.78 times the Local Oracle distance (2.27 times the Global Oracle shortest path, Figure~\ref{fig:plot_isl_str}).
+
+\begin{table}[H]
+\centering
+{\footnotesize\renewcommand{\arraystretch}{1.25}
+\begin{tabularx}{\textwidth}{|X|r|r|r|r|}
+    \hline
+    \textbf{Strategy (vs closest)} & \textbf{$\Delta$ per-hop} & \textbf{$\Delta$ deliv.} & \textbf{$\Delta$ TTL} & \textbf{$\Delta$ hops/route} \\
+    \hhline{|=|=|=|=|=|}
+    Adjacent plane & +2.86 & -15.80 & +13.17 & +11.74 \\ \hline
+    Furthest & -11.72 & -18.23 & +14.22 & +14.32 \\ \hline
+    Grid & +0.71 & -15.06 & +12.17 & +10.35 \\ \hline
+\end{tabularx}}
+\caption{Change relative to the closest strategy; all columns are percentage points except hops/route. The strategies that improve per-hop accuracy lose 15--18~pp of reachable delivery and add 12--14~pp of TTL exhaustion.}
+\label{tab:isl_deltas}
+\end{table}
+
+\clfig{plot_isl_ttl_hops.png}{.45}{ISL strategy comparison - TTL exceeded rate and average model invocations per route}{fig:plot_isl_ttl_hops}
+
+The practical conclusion is that Closest is the right default. It does not maximise per-hop accuracy or physical reachability, but it gives the best end-to-end delivery, the lowest TTL loss and the shortest paths. Adjacent-plane is the best choice if per-hop decision quality or a higher connected-pair fraction is the priority, but it pays for that with a 13.2~pp increase in TTL exhaustion and 11.7 more average hops per route. Grid is a middle ground and Furthest is not competitive.
+
+Two caveats apply. The Closest configuration is the same dataset used in Section~\ref{sec:failures_strat_tests}; the student in that section reached 83.37\% per-hop accuracy and 91.00\% reachable delivery on the same validation split, so the 0.7~pp per-hop difference here is run-to-run optimisation variance rather than a topology effect. Teacher validation accuracy is 83.16\% for Closest, 88.05\% for Adjacent-plane, 70.07\% for Furthest and 84.68\% for Grid; the student is within 2.6~pp of its teacher on every strategy except Furthest, where it is 0.94~pp above it. Distillation therefore remains stable across topologies. With three validation snapshots and one seed the absolute values are indicative, but the Closest-versus-others delivery gap is at least 15~pp and is the robust result.
 
 \chapter{Discussion}
 
