@@ -229,9 +229,11 @@
 %\rhead{}
 
 \begin{abstract}
-	LEO satellite constellations require fast, fault-tolerant hop-by-hop routing under dynamic link failures. Graph Convolutional Networks (GCNs) offer superior routing quality by processing global network topology, but their computational complexity is quite high and difficult to execute onboard a small satellite, while also slowing down the routing process.
-	This thesis proposes a solution based on a Teacher-Student Knowledge Distillation framework that trains a lightweight Multilayer Perceptron (MLP) Student using soft outputs from a heavier GCN Teacher.
-	\todo[inline]{Insert results here}
+	LEO satellite constellations require fast, fault-tolerant hop-by-hop routing under continuous topology changes and link failures. Graph Convolutional Networks (GCNs) achieve high routing quality by processing the global network topology, but their cost is incompatible with per-hop execution on a space-grade router, while a purely local model does not inherit the global view that makes the GCN accurate.
+
+	This thesis develops and evaluates a teacher-student knowledge-distillation architecture for this problem. A GCN teacher and a lightweight Multilayer Perceptron (MLP) student are trained on the same 42-element per-hop feature vector, built from the current satellite, its immediate neighbours and the destination, so that the comparison isolates the value of the graph view. The student is exported to ONNX and dynamically quantized to INT8 for deployment. Evaluation uses a synthetic Walker Delta constellation and Dijkstra-based global and local oracles.
+
+	On matched inputs the teacher reaches 89.59\% per-hop accuracy and 99.59\% delivery, while the 49.2~KB INT8 student reaches 87.83\% and 98.96\% at about 8~$\mu$s per hop and is 43.5 times smaller. Distillation with $\alpha=0.1$ and $T=1.5$ improves per-hop accuracy by 0.26~pp (paired $t=8.77$) by transferring the teacher's ranking on near-tied ports, but leaves delivery unchanged because failure recovery is enforced outside the model by the port mask. The thesis further quantifies the cost of feature tiering and hidden width, compares full IPA with PIF routing modes, evaluates stateless and stateful loop handling, and studies failure-injection strategies and inter-plane ISL rules on smaller constellations. Across these experiments most of the graph policy is reproducible from local state, with a small but consistent residual advantage for the global view.
 \end{abstract}
 
 \tableofcontents

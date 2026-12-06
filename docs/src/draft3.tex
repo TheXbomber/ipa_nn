@@ -17,7 +17,7 @@ A second constraint is the forwarding hardware. Satellite switches operate on sp
 
 A third constraint is the packet overhead. In the original Intelligent Packet architecture the routing model travels inside the packet header \cite{polverini2026intelligentPacketsEmbeddingMachineLearningModelsIntoNetworkPackets}; later variants relax this assumption and allow the model to be hosted by the router, so the model itself does not need to fit in the header. The per-hop features that the router cannot observe locally must still be carried, however, and the Maximum Transmission Unit (MTU) limits that payload. A compact model and a compact feature vector therefore remain desirable: they keep the per-packet overhead low and preserve the option of embedding the model in the header.
 
-The central problem of this thesis is therefore to obtain the routing quality of a global, graph-based policy while making each forwarding decision locally, in microseconds, from a compact feature vector that keeps the per-packet payload \todo{check what actually is carried in the packet}within the MTU.
+The central problem of this thesis is therefore to obtain the routing quality of a global, graph-based policy while making each forwarding decision locally, in microseconds, from a compact feature vector that keeps the per-packet payload within the MTU.
 
 \section{Research Objectives and Scope}
 
@@ -503,7 +503,7 @@ The network takes as input the full constellation topology graph obtained from t
 \end{itemize}
 With $|V| \approx 985$ nodes the full snapshot has a graph diameter of about 14 hops.
 
-The teacher model is defined in \texttt{ml\_model/src/model.py}. It is \todo{insert size comparison table} larger than the student model and operates on the full graph. It comprises 9 layers mapped over 3 stages, as shown in figure \ref{fig:teacher_diagram}. After projecting the 6 node features to 256 dimensions, six GCN layers propagate information along the edges. Each layer therefore extends the receptive field by one hop, so a single forward pass aggregates information from at most a 6-hop neighbourhood; this is not an unbounded global receptive field, and nodes farther than 6 hops contribute only indirectly through the stacked layers. The final decision is produced from a 559-dimensional representation,
+The teacher model is defined in \texttt{ml\_model/src/model.py}. It is larger than the student model and operates on the full graph. It comprises 9 layers mapped over 3 stages, as shown in figure \ref{fig:teacher_diagram}. After projecting the 6 node features to 256 dimensions, six GCN layers propagate information along the edges. Each layer therefore extends the receptive field by one hop, so a single forward pass aggregates information from at most a 6-hop neighbourhood; this is not an unbounded global receptive field, and nodes farther than 6 hops contribute only indirectly through the stacked layers. The final decision is produced from a 559-dimensional representation,
 $$
 \bigl[\mathbf{h}_{\text{src}},\ \mathbf{h}_{\text{dst}},\ \Delta\mathbf{p},\ \lVert\Delta\mathbf{p}\rVert,\ \Delta\text{plane},\ \tilde{\mathbf{f}}\bigr],
 $$
