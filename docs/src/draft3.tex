@@ -150,7 +150,7 @@ The architecture separates what must be global from what can stay local. The pol
 
 \emph{Knowledge Distillation (KD)} trains a compact student model to learn from the behaviour of a larger teacher \cite{hinton2015distillingknowledgeneuralnetwork,gou2021knowledge}. The teacher is first trained on the complete task, here with access to the full topology graph. The student is then trained on the teacher's softened output distribution rather than only on the hard label. This addresses the trade-off between high-capacity graph routing intelligence and the hardware, packet-size and latency constraints of satellite on-board routers, whose per-hop decisions must execute in under one millisecond.
 
-A hard one-hot target, such as $[0,1,0,0,0,0,0,0]$ for port 1, only states which port was optimal at that timestep. It says nothing about the second-best port, about a port that leads to a slightly longer detour, or about a port that would create a loop. When a link fails, a student trained only on hard labels \todo{check if this assumption is true}has no calibrated ranking for the remaining ports, so its fallback choice can be poor.
+A hard one-hot target, such as $[0,1,0,0,0,0,0,0]$ for port 1, only states which port was optimal at that timestep. It says nothing about the second-best port, about a port that leads to a slightly longer detour, or about a port that would create a loop. A student trained only on hard labels still assigns a probability to every port through the softmax, but only the target port is supervised. Cross-entropy pushes the other logits down in proportion to their predicted probability, so the model learns how often each port is the optimal choice in similar states, not how good each port is as a fallback when the optimal one is unavailable. The ranking among the remaining ports is therefore weak and poorly calibrated for fallback decisions, and when the best port is unavailable the choice can be poor.
 The teacher, a GCN trained with full graph visibility, instead outputs a temperature-scaled distribution over the eight ports:
 $$p_j^{(T)} = \frac{\exp(z_j^{\text{teacher}}/T)}{\sum_{k=0}^{7}\exp(z_k^{\text{teacher}}/T)},$$
 where $z_j^{\text{teacher}}$ is the teacher logit for port $j$ and $T>1$ is the distillation temperature. Raising $T$ flattens the distribution: the target port remains the most likely, but the other ports keep a visible probability, so their relative ordering can be learned. At $T=1$ the expression is the ordinary softmax. In this work, a default temperature of $T=1.5$ is used.
@@ -164,7 +164,7 @@ where $z_j^{\text{teacher}}$ is the teacher logit for port $j$ and $T>1$ is the 
     \end{align*}
 }
 
-These soft probabilities encode \emph{dark knowledge}: the relative quality and ranking of all outgoing ports, not only the identity of the best one.
+These soft probabilities encode \emph{dark knowledge}: the relative quality and ranking of all outgoing ports, not only the identity of the best one. Distillation therefore provides explicit supervision for the fallback ports that a one-hot target leaves unspecified.
 
 During distillation training (\texttt{ml\_model/training/distill\_student.py}), the student is optimised with a combined loss:
 $$\mathcal{L} = \alpha\, T^2\, D_{\mathrm{KL}}(p^{(T)} \,\|\, q^{(T)}) + (1-\alpha)\,\mathcal{L}_{\mathrm{CE}}(\mathbf{z}_S, y).$$
@@ -177,7 +177,7 @@ $$\mathcal{L} = \alpha\, T^2\, D_{\mathrm{KL}}(p^{(T)} \,\|\, q^{(T)}) + (1-\alp
 \end{itemize}
 With $\alpha=0$ the teacher is ignored and the student is trained as a supervised classifier on the oracle labels alone. With $\alpha=1$ the oracle port never appears in the loss and the student only imitates the teacher. Neither extreme is used: the KL term transfers the teacher's ranking over all eight ports, while the cross-entropy term keeps the objective tied to the ground truth and limits how much of the teacher's error the student can inherit. The default mixing weight used in this work is $\alpha=0.1$, so the two terms contribute $10\%$ and $90\%$ of the objective, respectively.
 
-Because the KL term trains the full distribution, distillation improves the student's ranking even where the hard label provides no signal: on the validation hops, agreement with the teacher rises from 90.95\% to 91.26\% and the KL divergence falls from 0.1394 to 0.1302. The effect is concentrated on near-ties: 33.1\% of the hops where the teacher was right and the hard-label student was wrong are corrected, almost always by adopting the teacher's port. It does not teach failure recovery.
+Because the KL term trains the full distribution, distillation improves the student's ranking even where the hard label provides no signal: on the validation hops, agreement with the teacher rises from 90.95\% to 91.26\% and the KL divergence falls from 0.1394 to 0.1302. The effect is concentrated on near-ties: 33.1\% of the hops where the teacher was right and the hard-label student was wrong are corrected, almost always by adopting the teacher's port. It does not teach failure recovery, which in this system is enforced outside the model by the port mask, so the better fallback ranking does not by itself improve end-to-end delivery.
 
 \chapter{System Architecture and Methodology}
 
@@ -266,7 +266,7 @@ The resulting Student model is converted and quantized \cite{jacob2018quantizati
 \section{Dataset Generation}
 The \texttt{generate\_dataset.py} script simulates a Walker Delta constellation and generates a dataset of training examples for the models.
 
-{\renewcommand{\arraystretch}{1.3}
+{\footnotesize\renewcommand{\arraystretch}{1.25}
 \begin{xltabular}{\textwidth}{|X|X|c|}
     \hline
     \textbf{Parameter} & \textbf{Description} & \textbf{Default} \\
@@ -423,7 +423,7 @@ The routing is carried out by applying the Dijkstra algorithm to the final graph
 
 The dataset can be visualized in an HTML file via the \texttt{demo.py} script. By inputing a source and a destination, we can also visualize the shortest path connecting the two positions obtained by running the Dijkstra algorithm on the dataset.
 
-\renewcommand{\arraystretch}{1.3}
+{\footnotesize\renewcommand{\arraystretch}{1.25}
 \begin{xltabular}{\textwidth}{|X|X|c|}
     \hline
     \textbf{Parameter} & \textbf{Description} & \textbf{Default} \\
@@ -477,7 +477,7 @@ The dataset can be visualized in an HTML file via the \texttt{demo.py} script. B
     \hline
     \caption{Command Line Arguments of the \texttt{demo.py} script. Obtained from running it with the \texttt{---help} flag.}
     \label{tab:demo_parameters}
-\end{xltabular}
+\end{xltabular}}
 
 \tbox{Example usages of \texttt{demo.py}}{
     Default demo (100 sats, 5 planes) with HTML visualization:\\
@@ -574,7 +574,7 @@ nodes, up to 6 hops away.
 \end{figure}
 \newpage
 
-{\renewcommand{\arraystretch}{1.3}
+{\footnotesize\renewcommand{\arraystretch}{1.25}
 \begin{xltabular}{\textwidth}{|X|l|X|X|X|}
     \hline
         \textbf{Stage / Layer} & \textbf{Architecture} & \textbf{Weights} & \textbf{Biases} & \textbf{Total} \\ \hhline{|=|=|=|=|=|}
@@ -676,7 +676,7 @@ The architecture is a 3-layer fully connected network $\texttt{fc1}\to\texttt{fc
     \label{fig:student_diagram}
 \end{figure}
 
-{\renewcommand{\arraystretch}{1.3}
+{\footnotesize\renewcommand{\arraystretch}{1.25}
 \begin{xltabular}{\textwidth}{|X|l|X|c|X|}
     \hline
         \textbf{Layer} & \textbf{Architecture} & \textbf{Weights} & \textbf{Biases} & \textbf{Total Parameters} \\ \hhline{|=|=|=|=|=|}
@@ -693,11 +693,15 @@ The architecture is a 3-layer fully connected network $\texttt{fc1}\to\texttt{fc
 For activation we use the ReLU function. This choice is made for hardware efficiency as, unlike GELU or Sigmoid, ReLU requires only a single comparision instruction, $\max(0,x)$ \cite{krizhevsky2012imagenet}.
 A very mild droput rate ($p = 0.05$) was introduced during training. High dropout ($p\ge0.2$) degraded routing precision on deterministic grid paths, while zero dropout caused the student to overfit to specific satellite IDs in the training set rather than learning generalized geometric navigation.
 
-\section{Feature Vector}
-At every satellite hop, the student model constructs and evaluates a 42-element input feature vector carrying the information described in table \ref{tab:features}. The 42 values are concatenated in a fixed order, the vector therefore has a constant width regardless of constellation size or node identity. The same vector is supplied to the teacher during training, where it is concatenated to the graph-derived pair representation; only the student evaluates it at inference.
-At inference the student receives only this vector. It has no graph, no adjacency matrix and no message passing: the model is a plain MLP that maps $\mathbb{R}^{42} \to \mathbb{R}^{8}$ in a single forward pass. The feature tiers in Table \ref{tab:feature_tiers} shorten the vector to 33, 25 or 21 elements by dropping the optional spatial groups.
+The student can be made smaller along three independent axes: the number of input features (Section~\ref{sec:feature_vector}), the width of the hidden layers, and the numeric precision of the weights (Section~\ref{sec:onnx_quant}). The first two are architectural choices made before training; the third is a post-training transformation of the exported artifact. Sections~\ref{sec:feature_tiers} and~\ref{sec:hidden_dim} measure the accuracy, latency and size cost of the first two.
 
-{\renewcommand{\arraystretch}{1.3}
+\section{Feature Vector}\label{sec:feature_vector}
+At every satellite hop, the student model constructs and evaluates a 42-element input feature vector carrying the information described in Table \ref{tab:features}. The 42 values are concatenated in a fixed order, the vector therefore has a constant width regardless of constellation size or node identity. The same vector is supplied to the teacher during training, where it is concatenated to the graph-derived pair representation;
+At inference the student receives only this vector. It has no graph, no adjacency matrix and no message passing: the model is a plain MLP that maps $\mathbb{R}^{42} \to \mathbb{R}^{8}$ in a single forward pass. The feature tiers in Table \ref{tab:feature_tiers} shorten the vector to 33, 25 or 21 elements by dropping the optional spatial groups. The model outputs the probability distribution over the possible next hops. The outgoing port with the highest probability is selected as the next hop (classes 0 to 7: forward the packet to outgoing interface port 0 through 7).
+
+The choice of node representation is what keeps the vector independent of constellation size. A one-hot encoding of node identity, as used in \cite{polverini2026intelligentPacketsEmbeddingMachineLearningModelsIntoNetworkPackets}, grows with the number of nodes: that evaluation identifies 22 routers with one-hot IDs and needs 39 features in total, whereas applying the same encoding to a constellation of hundreds of satellites would make the input width grow with the constellation and dominate the vector. Replacing the one-hot IDs with normalized Cartesian coordinates and orbital indices keeps the width fixed. Because the model then learns 3D geometric relationships instead of memorizing node numbers, the policy is node-invariant: it works identically for any number of satellites, and the input dimension is independent of the constellation size.
+
+{\footnotesize\renewcommand{\arraystretch}{1.25}
 \begin{xltabular}{\textwidth}{|X|c|X|}
         \hline
         \textbf{Feature}                           & \textbf{Subset Size} & \textbf{Description}                                                                                                                                                                                                  \\
@@ -724,8 +728,6 @@ At inference the student receives only this vector. It has no graph, no adjacenc
     \caption{Feature Set Description. The input vector for the Student model is formed by a subset of these features.}
     \label{tab:features}
 \end{xltabular}}
-
-The model outputs the probability distribution over the possible next hops. The outgoing port with the highest probability is selected as the next hop (classes 0 to 7: forward the packet to outgoing interface port 0 through 7).
 
 \subsection{Local Interface States}
 One slot is used per physical port. The order is canonical: neighbours are sorted lexicographically by node ID.
@@ -755,7 +757,7 @@ Six values are taken into account:
     \item $\texttt{sat\_idx}/\texttt{max\_sat\_idx}$
 \end{itemize}
 
-The effective radius in the position terms is the scale used to normalize ECEF coordinates. By default it is 7,000 km, close to the 6,921 km orbital radius of the 550 km-altitude constellation, so coordinates lie roughly in $[-1,1]$. \todo{Check if scale normalization is mentioned}With \texttt{---normalize-scale} it is computed per snapshot as the largest node radius, making the representation scale-invariant.
+The effective radius in the position terms is the scale used to normalize ECEF coordinates. By default it is 7,000 km, close to the 6,921 km orbital radius of the 550 km-altitude constellation, so coordinates lie roughly in $[-1,1]$. When passing \texttt{---normalize-scale} to the training script it is instead computed per snapshot as the largest node radius, making the representation scale-invariant.
 
 To let the model distinguish a satellite hop from a ground-station hop and understand where it sits in the constellation, the following solutions were implemented:
 \begin{itemize}
@@ -819,7 +821,7 @@ This is $0$ when both nodes are in the same plane, and grows as the destination 
 
 \subsection{Feature Tiers}
 The \texttt{distill\_student.py} script allows the user to choose between 4 feature tiers for the input vector, as described in table \ref{tab:feature_tiers}.
-{\renewcommand{\arraystretch}{1.3}
+{\footnotesize\renewcommand{\arraystretch}{1.25}
 \begin{xltabular}{\textwidth}{|c|c|X|X|}
     \hline
         \textbf{Tier} & \textbf{Input Dim} & \textbf{Included Features} & \textbf{Tradeoff / Purpose (Incremental)} \\ \hhline{|=|=|=|=|}
@@ -875,6 +877,16 @@ where $\mathcal{L}_{\text{soft}} = T^2 D_{\mathrm{KL}}(p^{(T)}\|q^{(T)})$ is the
 
 The default is $\alpha=0.1$, set through the \texttt{---alpha} flag, i.e. $10\%$ of the weight on the teacher distribution and $90\%$ on the hard label.
 
+\section{ONNX Export and Quantization}\label{sec:onnx_quant}
+
+Training produces a PyTorch checkpoint, but a router does not execute PyTorch. Deployment uses the Open Neural Network Exchange (ONNX) format \cite{bai2019onnx} together with the ONNX Runtime inference engine \cite{onnxruntime}. ONNX is an open, framework-independent representation of a trained model as a computation graph: the nodes are typed operators and the edges are tensors, so the same artifact can be executed by different runtimes without the framework that produced it. Exporting the student removes the Python and PyTorch runtime from the per-hop path, which is what makes the microsecond-scale decisions reported in Section~\ref{sec:latency_results} possible on a CPU.
+
+The export is performed by \texttt{ml\_model/training/export\_onnx.py}. The script loads the student checkpoint, infers the input width, hidden dimension and number of ports from the weights, and exports the network with \texttt{torch.onnx.export} at opset 17 with constant folding. The batch dimension is declared dynamic, so the same graph can serve a single hop or a batch. The result is an FP32 ONNX file (\texttt{.onnx}).
+
+The FP32 artifact is then quantized to eight-bit integers (INT8). Quantization replaces the 32-bit floating-point weights with 8-bit integers and stores a scale and, where applicable, a zero point for each tensor, so a weight consumes one byte instead of four. This work uses \emph{dynamic post-training quantization} (\texttt{quantize\_dynamic} with \texttt{QuantType.QInt8}): the weights are quantized ahead of time, while the activations are quantized on the fly at run time from the observed range of each batch. Because the activation ranges are measured during inference, dynamic quantization needs neither a calibration dataset nor retraining, unlike static quantization, which fixes the activation scales from a representative sample \cite{jacob2018quantization,krishnamoorthi2018quantizing,gholami2021survey}. The output is the \texttt{\_quant.onnx} artifact used for every student evaluation in this thesis.
+
+Quantization trades a small amount of numerical precision for a fourfold reduction in the weight footprint, from 32 to 8 bits per weight, and on hardware with integer kernels it can also reduce the arithmetic cost. For the small batch-1 MLP used here the runtime overhead dominates, so the measured benefit is the artifact size rather than the latency (Section~\ref{sec:latency_results}). The accuracy cost is bounded and measured on the same validation routes, and the quantized artifact is the deployed model throughout the evaluation.
+
 \chapter{Implementation and Simulation Platform}
 
 \section{Software and Hardware Environment}
@@ -886,7 +898,7 @@ Model training was executed locally with an NVIDIA GPU implementing NVIDIA CUDA 
 
 Topology construction, Dijkstra's algorithm and path analysis use the NetworkX library \cite{hagberg2008networkx}. 
 
-Deployment uses ONNX Runtime as the inference engine \cite{onnxruntime}, with models exported from PyTorch and quantized as described later in this chapter.
+Deployment uses ONNX Runtime as the inference engine \cite{onnxruntime}, with models exported from PyTorch and quantized as described in Section~\ref{sec:onnx_quant}.
 
 \section{Training Scripts}
 The teacher is trained by \texttt{train\_teacher.py}, which builds the PyG snapshots from one or more dataset directories, applies the 80/20 snapshot split and optimises the eight-port classifier with cross-entropy. The per-hop features are fed to the classifier by default, so the teacher sees both the graph and the same local vector as the student. Table~\ref{tab:train_teacher_parameters} lists its arguments.
@@ -974,19 +986,15 @@ The student is trained by \texttt{distill\_student.py}. The teacher is frozen; o
 }
 
 \section{Automated Evaluation Pipeline}
-
-\todo[inline]{Batch evaluation suite across per-hop accuracy and end-to-end packet walk simulations (\texttt{eval\_all.py}/\texttt{verify\_routing.py}).}
-
 The \texttt{verify\_routing.py} script is the comprehensive evaluation and validation tool of the project. It measures the performance of a trained model checkpoint on two distinct levels:
 \begin{itemize}
     \item \emph{per-hop accuracy}: accuracy of the single-hop routing decision, compared against the next hop of the Local Oracle path on the same snapshot;
     \item \emph{end-to-end packet behaviour}: several metrics defining the behaviour of the packet as it travels to the destination.
 \end{itemize}
 
-The two reference paths are not interchangeable. The \emph{Local Oracle} repairs the shortest path failure by failure, so it only uses information that a router can acquire while forwarding; it supplies the supervision labels for the teacher and the student and is the reference for per-hop accuracy. The \emph{Global Oracle} runs Dijkstra once on the snapshot with every failed link already removed; it is an offline lower bound that a deployable router cannot obtain, so it is used only for evaluation, as the reference for global path stretch and path match. Where both are reported, the global stretch measures how close the walk is to the best possible path, while the local stretch measures how far it detours from the path it was trained to follow; the difference between them is the detour that failure-by-failure repair itself incurs. Stretch and path match are computed only on routes that reach the destination.
+The two reference paths are not interchangeable. The \emph{Local Oracle} repairs the shortest path failure by failure, so it only uses information that a router can acquire while forwarding; it supplies the supervision labels for the teacher and the student and is the reference for per-hop accuracy. The \emph{Global Oracle} runs Dijkstra once on the snapshot with every failed link already removed; it is an offline lower bound that a deployable router cannot obtain, so it is used only for evaluation, as the reference for global path stretch and path match. Where both are reported, the global stretch measures how close the walk is to the best possible path, while the local stretch measures how far it detours from the path it was trained to follow; the difference between them is the detour that failure-by-failure repair itself incurs. Stretch and path match are computed only on routes that reach the destination. Table \ref{tab:metrics} summarizes the evaluated metrics.
 
-Table \ref{tab:metrics}\todo{Update table metrics and values} summarizes the metrics that are evaluated.
-{\renewcommand{\arraystretch}{1.3}
+{\footnotesize\renewcommand{\arraystretch}{1.25}
 \begin{xltabular}{\textwidth}{|X|X|}
         \hline
         \textbf{Metric}             & \textbf{Description} \\
@@ -1020,13 +1028,13 @@ Table \ref{tab:metrics}\todo{Update table metrics and values} summarizes the met
         \hline
         TTL Exceeded Rate           & Packets exceeding max TTL without reaching destination \\
         \hline
-    \caption{Key Metrics Calculated Key Metrics Calculated by the \texttt{eval\_all.py} and \texttt{verify\_routing.py} scripts.}
+    \caption{Key Metrics Calculated by the \texttt{eval\_all.py} and \texttt{verify\_routing.py} scripts.}
     \label{tab:metrics}
 \end{xltabular}}
 
-It is possible to evaluate multiple model checkpoints at once by using the\\\texttt{eval\_all.py} script. This script produces a table comparing the selected metrics, which can be exported to a markdown file. Table \ref{tab:eval_all_parameters} summarizes the command line arguments of the script. The \texttt{verify\_routing.py} script uses almost the same arguments.
+It is possible to evaluate multiple model checkpoints at once by using the\\\texttt{eval\_all.py} script. This script produces a table comparing the selected metrics, which can be exported to a markdown file. Table \ref{tab:eval_all_parameters} summarizes the command line arguments of the script. The \texttt{verify\_routing.py} script uses the same arguments except for the ones related to model selection and filtering due to the fact that it can evaluate only a single model at a time.
 
-{\renewcommand{\arraystretch}{1.3}
+{\footnotesize\renewcommand{\arraystretch}{1.25}
 \begin{xltabular}{\textwidth}{|X|X|c|}
     \hline
     \textbf{Parameter} & \textbf{Description} & \textbf{Default} \\
@@ -1110,7 +1118,7 @@ The in-situ call time remains available through \texttt{---report-call-time}, bu
 \section{3D Interactive Routing Simulator}
 The Interactive Simulator defined in\\\texttt{satellite\_simulator/interactive\_simulator.py} provides a real-time step-by-step packet walk visualization featuring the model's computed port probabilities, the chosen path, the isolated model latency, the in-situ per-hop call time and other metrics. It runs on a given dataset and model and computes a single source-to-destination path.
 
-{\renewcommand{\arraystretch}{1.3}
+{\footnotesize\renewcommand{\arraystretch}{1.25}
 \begin{xltabular}{\textwidth}{|X|X|c|}
         \hline
         \textbf{Parameter} & \textbf{Description} & \textbf{Default} \\
@@ -1247,10 +1255,10 @@ The \texttt{off} and \texttt{observe} modes are therefore strictly stateless, wh
 \chapter{Experimental Evaluation and Results}
 
 \section{Teacher vs. Student Performance Comparison}
-We compare the teacher and the student on the same 15-snapshot validation split of \texttt{data\_960s\_200f\_5400\_300\_hybrid\_closest}. The dataset is generated from a Walker Delta constellation of 960 satellites in 40 orbital planes, phasing parameter 1, at an inclination of 53$^\circ$ and an altitude of 550~km, with 25 fixed ground stations. Link failures are placed by the hybrid strategy (50\% targeted, 50\% random), with up to 200 simultaneous failures per snapshot drawn uniformly from 0 to 200 (mean 92.8 over the 72 snapshots). Each run covers 5400~s of orbit sampled every 300~s, giving 72 snapshots over four runs. The 80/20 snapshot split leaves 15 snapshots for validation, and 500 routes per snapshot give 7500 evaluated routes. Both models use full IPA routing with loop handling off and a TTL of 100. The teacher is the 6-layer GCN with 256 hidden units; the student is the 256-hidden-unit MLP over the 42-element vector, evaluated as its dynamic INT8 ONNX artifact.
+We compare the teacher and the student on the same 15-snapshot validation split. The dataset is generated from a Walker Delta constellation of 960 satellites in 40 orbital planes, phasing parameter 1, at an inclination of 53$^\circ$ and an altitude of 550~km, with 25 fixed ground stations. Link failures are placed by the hybrid strategy (50\% targeted, 50\% random), with up to 200 simultaneous failures per snapshot drawn uniformly from 0 to 200 (mean 92.8 over the 72 snapshots). Each run covers 5400~s of orbit sampled every 300~s, giving 72 snapshots over four runs. The 80/20 snapshot split leaves 15 snapshots for validation, and 500 routes per snapshot give 7500 evaluated routes. Both models use full IPA routing with loop handling off and a TTL of 100. The teacher is the 6-layer GCN with 256 hidden units; the student is the 256-hidden-unit MLP over the 42-element vector, evaluated as its dynamic INT8 ONNX artifact.
 
-{\small\renewcommand{\arraystretch}{1.25}
-\begin{xltabular}{\textwidth}{|X|r|r|r|r|r|}
+{\footnotesize\renewcommand{\arraystretch}{1.25}
+\begin{xltabular}{\textwidth}{|X|c|c|c|c|c|}
     \hline
     \textbf{Model} & \textbf{Size (KB)} & \textbf{Per-hop (\%)} & \textbf{Deliv. (\%)} & \textbf{Hops/route} & \textbf{TTL (\%)} \\
     \hhline{|=|=|=|=|=|=|}
@@ -1278,9 +1286,9 @@ Both models fail almost exclusively by TTL exhaustion rather than by physical dr
 \todo[inline]{Check this section}
 Table \ref{tab:latency} reports the isolated latency of the three student artifacts measured on the same machine, together with the in-situ call time from a packet-walk evaluation with one snapshot and 100 routes on CPU. The student is the 42-feature, 256-hidden-unit MLP, with 45,020 parameters; the teacher used as the accuracy reference has 545,116 parameters.
 
-{\renewcommand{\arraystretch}{1.3}
+{\footnotesize\renewcommand{\arraystretch}{1.25}
 \setlength{\tabcolsep}{4pt}
-\begin{xltabular}{\textwidth}{|X|l|r|r|r|r|}
+\begin{xltabular}{\textwidth}{|X|c|c|c|c|c|}
     \hline
     \textbf{Artifact} & \textbf{Precision} & \textbf{Median ($\mu$s)} & \textbf{p95 ($\mu$s)} & \textbf{In-situ ($\mu$s)} & \textbf{Size (KB)} \\
     \hhline{|=|=|=|=|=|=|}
@@ -1288,60 +1296,54 @@ Table \ref{tab:latency} reports the isolated latency of the three student artifa
     PyTorch \texttt{.pt}       & FP32 & 26.41 & 32.65 & 76.64 & 179.7 \\ \hline
     ONNX \texttt{.onnx}        & FP32 & 7.94  & 9.85  & 39.38 & 176.8 \\ \hline
     ONNX \texttt{\_quant.onnx} & INT8 & 8.23  & 10.35 & 43.06 & 49.2  \\ \hline
-    \caption{Isolated and in-situ latency of the student router. Isolated values (Median, p95) are batch-1 forward passes on CPU with one thread, after warm-up; the in-situ values come from the packet-walk evaluator and are diagnostic only.}
+    \caption{Isolated and in-situ latency of the student router (sample). Isolated values (Median, p95) are batch-1 forward passes on CPU with one thread, after warm-up; the in-situ values come from the packet-walk evaluator and are diagnostic only.}
     \label{tab:latency}
 \end{xltabular}}
 
-Exporting the trained network to ONNX reduces the median latency from 26.41 $\mu$s to 7.94 $\mu$s, a factor of about 3.3 in this run. The dedicated 3000-call benchmark, which measures each backend in contiguous blocks, gives 28.6 $\mu$s and 8.1 $\mu$s, i.e.\ a factor of about 3.5. Quantization to INT8 does not lower the batch-1 latency further (8.23 $\mu$s against 7.94 $\mu$s): at this size the forward pass is dominated by runtime and memory overhead rather than by arithmetic throughput. Its benefit is the artifact size, 49.2 KB against 176.8 KB for FP32 ONNX (27.8\%), while per-hop accuracy moves from 83.52\% to 83.28\%, a degradation of 0.24 percentage points.
+Exporting the trained network to ONNX reduces the median latency from 26.41 $\mu$s to 7.94 $\mu$s, a factor of about 3.3 in this run. The dedicated 3000-call benchmark, which measures each backend in contiguous blocks, gives 28.6 $\mu$s and 8.1 $\mu$s, i.e.\ a factor of about 3.5, as shown in Figure \ref{fig:onnx_quant_plot}. Quantization to INT8 does not lower the batch-1 latency further (8.23 $\mu$s against 7.94 $\mu$s): at this size the forward pass is dominated by runtime and memory overhead rather than by arithmetic throughput. Its benefit is the artifact size, 49.2 KB against 176.8 KB for FP32 ONNX (27.8\%), while per-hop accuracy moves from 83.52\% to 83.28\%, a degradation of 0.24 percentage points.
 
-\todo[inline]{Add graphs}
+\clfig{plot_onnx_quantization}{.53}{Comparison of median p95 latency and file size of the same student model in PyTorch format and quantized and unquantized ONNX format. 3000-call benchmark.}{fig:onnx_quant_plot}
 
 The in-situ values are 2.9, 5.0 and 5.2 times the isolated medians for PyTorch, ONNX FP32 and ONNX INT8. The gap is not additional arithmetic inside the timer: both measurements time the same model call. It comes from cold caches (the evaluator rebuilds the feature vector between hops, evicting the weights), from tensor conversions in the ONNX wrapper, and from scheduler and allocator noise. On the GPU path the effect is much larger: with PyTorch on the GPU, the in-situ call time is 392.23 $\mu$s against 27.70 $\mu$s isolated, a factor of 14.2. For a network this small, that call is dominated by kernel launch and synchronisation rather than by compute. The in-situ number is therefore reported only as a diagnostic of a particular evaluation run.
 
-Graph teachers are not entered in table \ref{tab:latency}. A full-snapshot GCN forward produces embeddings for all nodes at once and is not comparable to a single MLP hop decision; its cost is amortised over every query made on that snapshot and would need a separate graph-specific protocol.
+The graph-based teachers are not entered in Table \ref{tab:latency}. A full-snapshot GCN forward produces embeddings for all nodes at once and is not comparable to a single MLP hop decision; its cost is amortised over every query made on that snapshot and would need a separate graph-specific protocol.
 
-Finally, these are desktop x86 measurements, not flight-processor measurements. The arithmetic cost of one hop can be projected from the roughly 44,600 multiply-accumulate operations of the student: at one MAC per cycle this corresponds to about 44.6k cycles, or 223 $\mu$s at 200 MHz, 111 $\mu$s at 400 MHz and 45 $\mu$s at 1 GHz. The projection is an upper bound, since it assumes one MAC per cycle and ignores memory stalls, vectorisation and quantized kernels. A deployment figure must be measured on the target core, but even this conservative estimate remains within the 1 ms per-hop budget.
+Finally, it should be noted that these are desktop x86 measurements, not flight-processor measurements. A deployment figure must be measured on the target core, but even a conservative estimate should remain within a 1 ms per-hop budget.
 
-\section{Impact of Feature Tiering}
-\todo[inline]{Add comment}
+\section{Impact of Feature Tiering}\label{sec:feature_tiers}
+
+The input vector can be shortened by dropping optional spatial groups, as defined by the four tiers of Table~\ref{tab:feature_tiers}: Compact (21), Relative (25), Full (33) and Enhanced (42). Four students with the same 256-hidden-unit architecture were trained on the same 960-satellite dataset and evaluated as INT8 ONNX artifacts on the same 15 validation snapshots, with seed 42, full IPA routing mode, loop handling off, a TTL of 100 and 500 routes per snapshot (7500 routes in total). Latency is the isolated batch-1 median on a single CPU thread after 200 warm-up and 2000 timed calls.
+
 \clfig{plot_features_acc_lat.png}{.45}{Feature tiers comparison - per-hop accuracy and isolated latency (INT8)}{fig:plot_features_acc_lat}
 \clfig{plot_features_deliv.png}{.5}{Feature tiers comparison - reachable delivery rate}{fig:plot_features_deliv}
 \clfig{plot_features_invoc.png}{.45}{Feature tiers comparison - average number of hops per route and total number of hops}{fig:plot_features_invoc}
 \clfig{plot_features_str.png}{.45}{Feature tiers comparison - average path stretch}{fig:plot_features_str}
 \clfig{plot_features_drop_ttl.png}{.45}{Feature tiers comparison - physical packet drop rate and TTL expiration rate}{fig:plot_features_drop_ttl}
 
-To reduce the size of the model, we can make several choices:
-\begin{itemize}
-    \item changing the number of input features;
-    \item changing the hidden dimension of either model;
-    \item quantization for weights and activations.
-\end{itemize}
+The results fall into two regimes. Without the port-cosine group, the Compact (21) and Relative (25) tiers collapse: per-hop accuracy is 70.57\% and 71.87\%, reachable delivery 81.79\% and 79.33\%, TTL exhaustion 18.21\% and 20.67\%, global path stretch 2.983x and 2.956x, and the average route takes 36.84 and 38.14 hops. Adding the eight port cosines in the Full tier (33) recovers almost all of the performance: per-hop accuracy rises by 13.3--14.6~pp to 85.21\%, delivery reaches 98.93\%, TTL exhaustion falls to 1.07\%, stretch to 1.143x and the route to 11.66 hops. The Enhanced tier (42) adds the per-port distance progress and the relative orbital-plane distance and is best on every routing metric: 87.83\% per-hop accuracy, 98.96\% reachable delivery, 1.113x global stretch and 11.46 hops per route. The last step is worth 2.62~pp of per-hop accuracy but only 0.03~pp of delivery.
 
-\todo[inline]{Decide what to do with this section}
-In \cite{polverini2026intelligentPacketsEmbeddingMachineLearningModelsIntoNetworkPackets}, evaluation is carried over a GÉANT network with 22 nodes and routers are identified using one-hot categorical IDs, totaling 39 features for 22 nodes. If we were to do the same with our \todo{Update to reflect constellation size}64-satellite constellation, we would increse the number of features to 138, thus also increasing packet header size to the point where it violates the MTU.
+Latency does not follow the feature count: the four artifacts decide in 8.14--8.50~$\mu$s, a spread within run-to-run noise, because the forward pass at this size is dominated by runtime overhead rather than by the first-layer arithmetic. The artifact grows only from 43.7~KB to 49.2~KB, since the input width changes only the first layer while the hidden layers hold most of the parameters. Physical drops are zero in every tier, so dropping the geometric features costs TTL exhaustion and path length rather than dead-end drops. The port cosines are therefore essential and the Full tier is the minimum viable configuration; the Enhanced tier buys a further 2.6~pp of per-hop accuracy at negligible size and latency cost.
 
-The solution is to replace static one-hot IDs with normalized Cartesian coordinates and orbital indices, starting from 21 features in the Compact tier (table \ref{tab:feature_tiers}), keeping the header size small.
+\section{Impact of Number of Neurons}\label{sec:hidden_dim}
 
-Another key advantage is that the model learns 3D geometric spatial relationships instead of memorizing specific node numbers. This makes the model fully node-invariant: it works identically across any number of satellites, keeping the input dimension independent of the constellation size.
+The hidden width controls the capacity of the MLP. Four students with the full 42-feature input and 32, 64, 128 and 256 hidden units were trained on the same dataset and evaluated with the same protocol and the same 7500 validation routes as Section~\ref{sec:feature_tiers}.
 
-ONNX Runtime (ORT) is a lightweight execution engine optimized for low latency and minimal memory overhead. Exporting to ONNX allows running dynamic weight quantization, shrinking 32-bit floating point weights down to 8-bit integers \cite{jacob2018quantization,gholami2021survey}. The quantized artifact is 49.2 KB, against 176.8 KB for the FP32 ONNX export (27.8\%), with a per-hop accuracy change of 0.24 percentage points.
-
-Insert \texttt{model\_parametes\_sizes.md} here.
-
-\section{Impact of Number of Neurons}
-\todo[inline]{Add comment}
 \clfig{plot_hidden_dim_acc_lat.png}{.45}{Hidden dimension comparison - per-hop accuracy and isolated latency (INT8)}{fig:plot_hidden_dim_acc_lat}
 \clfig{plot_hidden_dim_deliv.png}{.5}{Hidden dimension comparison - reachable delivery rate}{fig:plot_hidden_dim_deliv}
 \clfig{plot_hidden_dim_invoc.png}{.45}{Hidden dimension comparison - average number of hops per route and total number of hops}{fig:plot_hidden_dim_invoc}
 \clfig{plot_hidden_dim_str.png}{.45}{Hidden dimension comparison - average path stretch}{fig:plot_hidden_dim_str}
 \clfig{plot_hidden_dim_drop_ttl.png}{.45}{Hidden dimension comparison - physical packet drop rate and TTL expiration rate}{fig:plot_hidden_dim_drop_ttl}
 
+Per-hop accuracy rises monotonically with width, from 83.25\% at 32 units to 87.83\% at 256, a gain of 4.58~pp. End-to-end metrics saturate earlier. Reachable delivery is 97.99\%, 98.28\%, 98.97\% and 98.96\%: the 128-unit model already matches the 256-unit one, and the 32-unit model loses only about one percentage point. Global stretch improves from 1.166x to 1.113x, the average route shortens from 13.04 to 11.46 hops and TTL exhaustion falls from 2.01\% to 1.04\%; physical drops are zero at every width.
+
+The cost is size. The INT8 artifact grows from 6.3~KB at 32 units to 9.4, 18.6 and 49.2~KB, because the second layer scales with the square of the width. Isolated latency, however, stays between 7.01 and 9.04~$\mu$s with no monotonic trend: the 256-unit model is the slowest, but only by about 2~$\mu$s over the smallest one, and the runtime overhead dominates the arithmetic. The returns therefore diminish sharply beyond 128 units: doubling the width to 256 adds 1.35~pp of per-hop accuracy but no delivery, at 2.6 times the artifact size. The 256-unit model is retained as the default for its accuracy margin; the 128-unit model is the better compromise when memory is tight.
+
 \section{Robustness Under Severe Link Failures}
 
 A single teacher and a single student were trained on the 200-failure dataset and then evaluated on all three failure levels, so the comparison measures transfer to milder regimes rather than retraining per regime. The dataset is a Walker Delta constellation of 360 satellites in 18 orbital planes, phasing parameter 1, inclination 53$^\circ$, altitude 550~km, with 25 fixed ground stations and failures placed by the hybrid strategy with a 50\% split. Each dataset has 12 snapshots of a 1800~s orbit sampled every 300~s; the 80/20 split with seed 42 leaves 3 validation snapshots per dataset. Routes were simulated with full IPA, loop handling off, a TTL of 100 and no route cap, giving 1658 routes at 50 failures, 1658 at 100 failures and 1566 at 200 failures. Both models use 42 per-hop features and 256 hidden units; the teacher is the 6-layer GCN and the student is the MLP evaluated as its dynamic INT8 ONNX artifact.
 
-{\small\renewcommand{\arraystretch}{1.25}
-\begin{xltabular}{\textwidth}{|r|X|r|r|r|r|}
+{\footnotesize\renewcommand{\arraystretch}{1.25}
+\begin{xltabular}{\textwidth}{|c|X|c|c|c|c|}
     \hline
     \textbf{Failures} & \textbf{Model} & \textbf{Per-hop (\%)} & \textbf{Deliv. (\%)} & \textbf{TTL (\%)} & \textbf{Drops (\%)} \\
     \hhline{|=|=|=|=|=|=|}
@@ -1369,8 +1371,8 @@ Global and local stretch are computed only on delivered routes. At 200 failures 
 \label{sec:routing_modes}
 The same 256-hidden-unit, 42-feature INT8 student trained on the 960~s dataset was evaluated on the same 15 validation snapshots under all three routing modes. The protocol is unchanged: seed 42, loop handling off, TTL 100, at most 500 routes per snapshot, giving 7500 routes. Per-hop accuracy is 87.83\% in every mode because it is measured on the same held-out hops before the walk begins; the modes differ only in how often the model is invoked.
 
-{\small\renewcommand{\arraystretch}{1.25}
-\begin{xltabular}{\textwidth}{|X|r|r|r|r|r|}
+{\footnotesize\renewcommand{\arraystretch}{1.25}
+\begin{xltabular}{\textwidth}{|X|c|c|c|c|c|}
     \hline
     \textbf{Routing mode} & \textbf{Deliv. (\%)} & \textbf{Hops/route} & \textbf{Global str.} & \textbf{Total invocs} & \textbf{TTL (\%)} \\
     \hhline{|=|=|=|=|=|=|}
@@ -1396,8 +1398,8 @@ The same 256-hidden-unit, 42-feature INT8 student trained on the 960~s dataset w
 
 \begin{table}[H]
 \centering
-{\small\renewcommand{\arraystretch}{1.25}
-\begin{tabularx}{\textwidth}{|X|r|r|r|}
+{\footnotesize\renewcommand{\arraystretch}{1.25}
+\begin{tabularx}{\textwidth}{|X|c|c|c|}
     \hline
     \textbf{Metric} & \textbf{Observe} & \textbf{Avoid} & \textbf{Terminate} \\
     \hhline{|=|=|=|=|}
@@ -1427,8 +1429,8 @@ The divergence is observable on a failure-heavy dataset. The protocol was repeat
 
 \begin{table}[H]
 \centering
-{\small\renewcommand{\arraystretch}{1.25}
-\begin{tabularx}{\textwidth}{|X|r|r|r|r|r|}
+{\footnotesize\renewcommand{\arraystretch}{1.25}
+\begin{tabularx}{\textwidth}{|X|c|c|c|c|c|}
     \hline
     \textbf{Loop mode} & \textbf{Deliv. (\%)} & \textbf{Loop (\%)} & \textbf{TTL (\%)} & \textbf{Hops} & \textbf{Hops/rt} \\
     \hhline{|=|=|=|=|=|=|}
@@ -1455,8 +1457,8 @@ To test this, three teachers and three students were trained with identical sett
 
 \begin{table}[H]
 \centering
-{\small\renewcommand{\arraystretch}{1.25}
-\begin{tabularx}{\textwidth}{|X|r|r|r|r|r|}
+{\footnotesize\renewcommand{\arraystretch}{1.25}
+\begin{tabularx}{\textwidth}{|X|c|c|c|c|c|}
     \hline
     \textbf{Trained on $\backslash$ tested on} & \textbf{Targeted} & \textbf{Random} & \textbf{Hybrid} & \textbf{Mean} & \textbf{Min} \\
     \hhline{|=|=|=|=|=|=|}
@@ -1470,8 +1472,8 @@ To test this, three teachers and three students were trained with identical sett
 
 \begin{table}[H]
 \centering
-{\small\renewcommand{\arraystretch}{1.25}
-\begin{tabularx}{\textwidth}{|X|r|r|r|r|r|}
+{\footnotesize\renewcommand{\arraystretch}{1.25}
+\begin{tabularx}{\textwidth}{|X|c|c|c|c|c|}
     \hline
     \textbf{Trained on $\backslash$ tested on} & \textbf{Targeted} & \textbf{Random} & \textbf{Hybrid} & \textbf{Mean} & \textbf{Min} \\
     \hhline{|=|=|=|=|=|=|}
@@ -1530,8 +1532,8 @@ The four topologies have similar link density, so the comparison is about which 
 
 \begin{table}[H]
 \centering
-{\scriptsize\renewcommand{\arraystretch}{1.25}\setlength{\tabcolsep}{3pt}
-\begin{tabularx}{\textwidth}{|X|r|r|r|r|r|r|r|}
+{\footnotesize\renewcommand{\arraystretch}{1.25}
+\begin{tabularx}{\textwidth}{|X|c|c|c|c|c|c|c|}
     \hline
     \textbf{Strategy} & \textbf{Val.} & \textbf{Per-hop} & \textbf{Reach.} & \textbf{Overall} & \textbf{TTL} & \textbf{Hops} & \textbf{Local str.} \\
     \hhline{|=|=|=|=|=|=|=|=|}
@@ -1554,7 +1556,7 @@ The discrepancy follows from what per-hop accuracy measures. It scores agreement
 \begin{table}[H]
 \centering
 {\footnotesize\renewcommand{\arraystretch}{1.25}
-\begin{tabularx}{\textwidth}{|X|r|r|r|r|}
+\begin{tabularx}{\textwidth}{|X|c|c|c|c|}
     \hline
     \textbf{Strategy (vs closest)} & \textbf{$\Delta$ per-hop} & \textbf{$\Delta$ deliv.} & \textbf{$\Delta$ TTL} & \textbf{$\Delta$ hops/route} \\
     \hhline{|=|=|=|=|=|}
