@@ -1576,7 +1576,54 @@ The practical conclusion is that Closest is the right default. It does not maxim
 Two caveats apply. The Closest configuration is the same dataset used in Section~\ref{sec:failures_strat_tests}; the student in that section reached 83.37\% per-hop accuracy and 91.00\% reachable delivery on the same validation split, so the 0.7~pp per-hop difference here is run-to-run optimisation variance rather than a topology effect. Teacher validation accuracy is 83.16\% for Closest, 88.05\% for Adjacent-plane, 70.07\% for Furthest and 84.68\% for Grid; the student is within 2.6~pp of its teacher on every strategy except Furthest, where it is 0.94~pp above it. Distillation therefore remains stable across topologies. With three validation snapshots and one seed the absolute values are indicative, but the Closest-versus-others delivery gap is at least 15~pp and is the robust result.
 
 \section{Destination-based training}
-\todo[inline]{tests}
+\label{sec:destination_training}
+The routing policy is trained on many destinations, but an operator may know in advance which destination a flow will use. This section asks whether a model trained on a single destination is better at that destination than the general model. The experiment uses the same 360-satellite, 18-plane, 12-snapshot setting as Sections~\ref{sec:failures_strat_tests} and~\ref{sec:isl_strategy}, with Sydney and Tokyo as the two destinations.
+
+The two single-destination label sets were replayed on the general graphs rather than generated separately: the topology files are byte-identical and the failed-edge sets are unchanged, so only the destination of the local hop records differs. The general set contains 456,416 hop records over the 12 snapshots, the Sydney set 48,118 and the Tokyo set 51,699. In the general set each source is paired with ten destinations sampled per snapshot, so it contains 1,218 hop labels for 112 source-to-Sydney routes and 1,364 for 116 source-to-Tokyo routes; each single-destination set pairs every source with the target, giving 4,608 routes per target. One teacher and one student were trained on each set with the same settings as the previous sections: a 6-layer GCN with hop features, 256 hidden units, 42 features, seed 42, $\alpha=0.1$, $T=1.5$ and early-stopping patience 50. The students were evaluated as INT8 ONNX artifacts. Validation accuracy is 83.36\% for the general teacher and 83.32\% for its student, 88.78\% and 85.78\% for Sydney, and 87.19\% and 85.08\% for Tokyo.
+
+Evaluation is in distribution on the three validation snapshots, with seed 42, full IPA, loop handling off and a TTL of 100. Three test sets are used: the Sydney replay (24 ground-station routes per snapshot, 72 in total, 67 of them physically reachable), the Tokyo replay (the same counts) and the full $25\times24$ ground-station matrix on the general dataset (1800 routes, 1566 reachable). Physical drops are identical for every model within a test set (5 of 72 on the target sets, 120 of 1800 on the all-pairs matrix), so all delivery differences are TTL exhaustion rather than connectivity.
+
+\begin{table}[H]
+\centering
+{\footnotesize\renewcommand{\arraystretch}{1.25}
+\begin{tabularx}{\textwidth}{|X|c|c|c|c|c|}
+    \hline
+    \textbf{Trained on $\backslash$ tested on} & \textbf{Sydney} & \textbf{Tokyo} & \textbf{All pairs} & \textbf{Mean} & \textbf{Min} \\
+    \hhline{|=|=|=|=|=|=|}
+    General & 84.65 & 84.18 & 83.28 & 84.04 & 83.28 \\ \hline
+    Sydney & \textbf{85.80} & 70.11 & 70.50 & 75.47 & 70.11 \\ \hline
+    Tokyo & 75.50 & \textbf{85.59} & 71.41 & 77.50 & 71.41 \\ \hline
+\end{tabularx}}
+\caption{Per-hop accuracy (\%) of each student on each test set. The diagonal is the specialist's own destination; all entries are measured on the held-out snapshots.}
+\label{tab:destination_acc}
+\end{table}
+
+The diagonal of Table~\ref{tab:destination_acc} shows the combined effect of training on the target destination and of the larger target-specific training set. The specialists' accuracy at their own destination is 1.15~pp (Sydney) and 1.41~pp (Tokyo) above the general student. The gain is small but positive at both destinations. Off the diagonal the specialists collapse: the Sydney model reaches 70.11\% on Tokyo routes and the Tokyo model 75.50\% on Sydney routes, both far below the general model. On the all-pairs matrix the specialists lose 12.8 and 11.9~pp. Their mean accuracy over the three test sets is 75.47\% and 77.50\%, against 84.04\% for the general model, and their worst case is 70.11\% and 71.41\% against 83.28\%.
+
+\begin{table}[H]
+\centering
+{\footnotesize\renewcommand{\arraystretch}{1.25}
+\begin{tabularx}{\textwidth}{|X|c|c|c|c|c|}
+    \hline
+    \textbf{Trained on $\backslash$ tested on} & \textbf{Sydney} & \textbf{Tokyo} & \textbf{All pairs} & \textbf{Mean} & \textbf{Min} \\
+    \hhline{|=|=|=|=|=|=|}
+    General & \textbf{97.01} & 77.61 & \textbf{90.74} & 88.45 & 77.61 \\ \hline
+    Sydney & 94.03 & 73.13 & 79.25 & 82.14 & 73.13 \\ \hline
+    Tokyo & 82.09 & \textbf{79.10} & 81.16 & 80.78 & 79.10 \\ \hline
+\end{tabularx}}
+\caption{Reachable delivery (\%) of each student on each test set. Physical drops are identical for every model within a test set, so the differences are TTL exhaustion.}
+\label{tab:destination_deliv}
+\end{table}
+
+End-to-end delivery does not follow the per-hop gain reliably (Table~\ref{tab:destination_deliv}). On Sydney routes the specialist delivers 2.98~pp fewer packets (94.03\% vs 97.01\%) because it takes 2.69 more hops per route (18.08 vs 15.39) at essentially the same stretch (global 1.249 vs 1.245, local 1.153 vs 1.149); the extra hops double TTL exhaustion from 2.78\% to 5.56\%. It therefore trades per-hop accuracy for a longer walk made of shorter links. The Tokyo specialist behaves in the opposite way: it takes 1.02 fewer hops per route (28.76 vs 29.78) and raises global and local stretch (1.324 vs 1.286 and 1.151 vs 1.086), which lowers TTL exhaustion from 20.83\% to 19.44\% and improves delivery by 1.49~pp (79.10\% vs 77.61\%). The sign of the end-to-end effect is therefore destination-dependent even when the per-hop gain is positive.
+
+On the all-pairs matrix both specialists are clearly worse: delivery falls from 90.74\% to 79.25\% for Sydney and 81.16\% for Tokyo, global stretch rises from 1.285$\times$ to 1.635$\times$ and 1.506$\times$, local stretch from 1.162$\times$ to 1.482$\times$ and 1.366$\times$, and TTL exhaustion from 14.39\% to 24.39\% and 22.72\%. The general student is the best of the three students on Sydney routes and on all pairs, and within 1.5~pp of the best student on Tokyo.
+
+Two caveats limit the comparison. The specialists see about nine times fewer hop records overall than the general student (48,000--52,000 against 456,000), so part of the off-target loss is consistent with a data-regime effect: training on all destinations is itself the cheapest way to obtain the missing labels. The own-destination gain, on the other hand, is obtained with about forty times more target-specific labels (4,608 routes per target against 112--116), which makes it an optimistic estimate of the value of specialisation rather than a like-for-like data comparison. And with three validation snapshots and one seed, the 1.1--1.4~pp own-destination gains are of the same order as run-to-run variation and should be read as indicative, whereas the 9--15~pp all-pairs and cross-destination gaps are the robust result. The practical conclusion is that destination-specific training is only defensible when the destination is fixed in advance; even then, it does not reliably improve delivery, and its accuracy gain is small. The general model remains the better single operating point.
+
+\clfig{plot_destination_acc_deliv.png}{.45}{Destination-based training - per-hop accuracy and reachable delivery by test set}{fig:plot_destination_acc_deliv}
+\clfig{plot_destination_ttl_hops.png}{.45}{Destination-based training - TTL exceeded rate and hops per route by test set}{fig:plot_destination_ttl_hops}
+\clfig{plot_destination_str.png}{.45}{Destination-based training - global and local path stretch by test set}{fig:plot_destination_str}
 
 \chapter{Discussion}
 
@@ -1603,7 +1650,8 @@ Each satellite posseses only 8 ports. Four of them are reserved for ISL links, t
 \begin{itemize}
     \item a matched-input teacher--student benchmark on the same 7500 validation routes, showing that a 49.2~KB INT8 student retains 98.0\% of the teacher's per-hop accuracy and 99.4\% of its delivery at approximately 8~$\mu$s per hop;
     \item a distributional analysis showing that distillation transfers port ranking on near-ties (+0.26~pp, $t=8.77$) but not delivery, because failure recovery is mask-driven rather than learned;
-    \item an evaluation of feature tiers, hidden dimensions, routing modes and failure regimes, together with an end-to-end simulator and automated evaluation suite.
+    \item an evaluation of feature tiers, hidden dimensions, routing modes, failure regimes and inter-plane ISL strategies, together with an end-to-end simulator and automated evaluation suite;
+    \item an evaluation of destination-specific training, showing that a single-destination student gains about 1.2--1.4~pp of per-hop accuracy at its target, does not reliably improve delivery and loses 9--15~pp of per-hop accuracy elsewhere, so the mixed-destination student remains the best single operating point.
 \end{itemize}
 
 The central finding is that most of a graph-based routing policy is reproducible from local state, but not all of it. The teacher retains a small but consistent advantage in accuracy and delivery, while the student offers a deployable 49.2~KB INT8 artifact with microsecond inference. Distillation is a useful but limited mechanism: it sharpens the ordering of near-tied ports without changing end-to-end delivery.
