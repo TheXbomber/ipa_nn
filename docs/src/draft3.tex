@@ -13,7 +13,7 @@ In recent years we have also witnessed the rise of Artificial Intelligence and i
 
 Traditional routing protocols were designed for networks whose topology changes slowly. Link-state protocols such as OSPF and IS-IS flood topology updates to every router, and each router rebuilds a forwarding table from the resulting view of the network. In a LEO constellation, links appear and disappear on a timescale of seconds, and a single link failure can invalidate many paths at once. The resulting flood of updates consumes bandwidth and processing time, and the network may still be converging while the topology has already changed again \cite{cao2022dynamic,stock2022distributedOnDemandRoutingForLEOMegaConstellations}. A forwarding decision must instead be produced locally, within the per-hop budget, from the state available at the router.
 
-A second constraint is the forwarding hardware. Satellite switches operate on space-grade processors with limited compute, memory and energy, and a per-hop decision must complete well below one millisecond to avoid queueing delay. A Graph Neural Network (GNN) can exploit the full constellation graph and produce near-optimal next hops, but a full-graph forward pass requires the complete topology and message passing over all nodes, which is too expensive to repeat at every hop. A small local model is cheap enough, but it observes only the current node and its neighbours, so it does not automatically inherit the global view that makes the GNN accurate.
+A second constraint is the forwarding hardware. Satellite switches operate on space-grade processors with limited compute, memory and energy, and a per-hop decision must complete well below one millisecond to avoid queueing delay. A Graph Neural Network (GNN) can exploit the full constellation graph and produce near-optimal next hops, but a full-graph forward pass requires the complete topology and message passing over all nodes, which is too expensive to repeat at every hop. A small local model is cheap enough, but it observes only the current node and its neighbors, so it does not automatically inherit the global view that makes the GNN accurate.
 
 A third constraint is the packet overhead. In the original Intelligent Packet architecture the routing model travels inside the packet header \cite{polverini2026intelligentPacketsEmbeddingMachineLearningModelsIntoNetworkPackets}; later variants relax this assumption and allow the model to be hosted by the router, so the model itself does not need to fit in the header. The per-hop features that the router cannot observe locally must still be carried, however, and the Maximum Transmission Unit (MTU) limits that payload. A compact model and a compact feature vector therefore remain desirable: they keep the per-packet overhead low and preserve the option of embedding the model in the header.
 
@@ -87,7 +87,7 @@ Each satellite follows a circular orbit, so its position is described by a reduc
 \subsection{Satellite Links}
 The constellation is connected by three kinds of links:
 \begin{itemize}
-    \item \emph{intra-plane ISLs} join each satellite to its forward and backward neighbour in the same orbital plane;
+    \item \emph{intra-plane ISLs} join each satellite to its forward and backward neighbor in the same orbital plane;
     \item \emph{inter-plane ISLs} join satellites in adjacent planes;
     \item \emph{ground-to-satellite links (GSLs)} join satellites to ground stations on the Earth's surface.
 \end{itemize}
@@ -95,11 +95,11 @@ Intra-plane links are the most stable, because the relative geometry within a pl
 
 \clfigx{satellite_link_types.png}{.45}{Intra-plane and inter-plane inter-satellite links around one reference satellite in a LEO constellation. GSLs are not shown.}{fig:link_types}{h}
 
-Not every geometric neighbour is usable: a link is valid only if the straight segment between the two nodes clears the Earth. The simulator computes the point of the segment closest to the Earth's center. For positions $\mathbf{p}_1$ and $\mathbf{p}_2$, this point is $\mathbf{p}_1 + \lambda(\mathbf{p}_2-\mathbf{p}_1)$ with
+Not every geometric neighbor is usable: a link is valid only if the straight segment between the two nodes clears the Earth. The simulator computes the point of the segment closest to the Earth's center. For positions $\mathbf{p}_1$ and $\mathbf{p}_2$, this point is $\mathbf{p}_1 + \lambda(\mathbf{p}_2-\mathbf{p}_1)$ with
 $$
 \lambda = \min\!\left(1, \max\!\left(0, -\frac{\mathbf{p}_1 \cdot (\mathbf{p}_2-\mathbf{p}_1)}{|\mathbf{p}_2-\mathbf{p}_1|^2}\right)\right).
 $$
-If the distance of this point from the Earth's center is smaller than the Earth's radius plus an $80$ km atmospheric margin, the link is blocked. Together with the elevation mask for GSLs, this check makes the set of active neighbours change as the satellites move. Figure \ref{fig:line_of_sight} illustrates the two cases.
+If the distance of this point from the Earth's center is smaller than the Earth's radius plus an $80$ km atmospheric margin, the link is blocked. Together with the elevation mask for GSLs, this check makes the set of active neighbors change as the satellites move. Figure \ref{fig:line_of_sight} illustrates the two cases.
 
 \clfigx{line_of_sight.pdf}{.95}{Line-of-sight check, not to scale. The solid circle is the Earth of radius $R_E$ and the dashed circle the blocking radius $R_{\text{blockage}}=R_E+80$ km; the squares are the endpoints of a candidate link. (a) The segment stays outside $R_{\text{blockage}}$, so the link is usable: $\mathbf{p}^*$ is the point of the segment closest to the Earth's center, at fraction $\lambda$ of the displacement $\mathbf{d}$, and its distance from the center decides the check. (b) The segment passes closer to the center than $R_{\text{blockage}}$, so the link is blocked. Clamping $\lambda$ to $[0,1]$ keeps $\mathbf{p}^*$ on the segment when the perpendicular foot would fall outside it.}{fig:line_of_sight}{H}
 
@@ -136,7 +136,7 @@ next hop from local state.
 
 Classical routing algorithms compute a path by searching the graph. A data-driven alternative is to learn the decision from examples: Dijkstra's algorithm provides exact next-hop labels for each snapshot, and a model is trained to reproduce them. At inference time the model replaces the search with a fixed number of arithmetic operations. This is a form of neural algorithmic reasoning in which a network learns to imitate an algorithm rather than being programmed with it. The main risk is generalisation: a model trained on a limited set of topologies may behave poorly on unseen ones, so the training distribution and the input representation matter as much as the architecture.
 
-\emph{Graph Neural Networks (GNNs)} generalise deep learning to graph-structured data by repeatedly aggregating messages along the edges \cite{wu2021comprehensive}. Two variants are relevant here: \emph{Graph Convolutional Networks (GCNs)} apply a first-order spectral approximation of this aggregation \cite{kipf2017semi}; \emph{GraphSAGE} learns inductive node representations from sampled fixed-size neighbourhoods \cite{hamilton2017inductive}. The teacher used in this work is a GCN.
+\emph{Graph Neural Networks (GNNs)} generalise deep learning to graph-structured data by repeatedly aggregating messages along the edges \cite{wu2021comprehensive}. Two variants are relevant here: \emph{Graph Convolutional Networks (GCNs)} apply a first-order spectral approximation of this aggregation \cite{kipf2017semi}; \emph{GraphSAGE} learns inductive node representations from sampled fixed-size neighborhoods \cite{hamilton2017inductive}. The teacher used in this work is a GCN.
 
 GNNs have also been applied to routing in LEO mega-constellations. GRLR combines a GNN with reinforcement learning \cite{zhang2025grlr}, and Shi et al.\ couple a GNN with a deep Q-network \cite{shi2024lowearth}.
 
@@ -503,7 +503,7 @@ The network takes as input the full constellation topology graph obtained from t
 \end{itemize}
 With $|V| \approx 985$ nodes the full snapshot has a graph diameter of about 14 hops.
 
-The teacher model is defined in \texttt{ml\_model/src/model.py}. It is larger than the student model and operates on the full graph. It comprises 9 layers mapped over 3 stages, as shown in figure \ref{fig:teacher_diagram}. After projecting the 6 node features to 256 dimensions, six GCN layers propagate information along the edges. Each layer therefore extends the receptive field by one hop, so a single forward pass aggregates information from at most a 6-hop neighbourhood; this is not an unbounded global receptive field, and nodes farther than 6 hops contribute only indirectly through the stacked layers. The final decision is produced from a 559-dimensional representation,
+The teacher model is defined in \texttt{ml\_model/src/model.py}. It is larger than the student model and operates on the full graph. It comprises 9 layers mapped over 3 stages, as shown in figure \ref{fig:teacher_diagram}. After projecting the 6 node features to 256 dimensions, six GCN layers propagate information along the edges. Each layer therefore extends the receptive field by one hop, so a single forward pass aggregates information from at most a 6-hop neighborhood; this is not an unbounded global receptive field, and nodes farther than 6 hops contribute only indirectly through the stacked layers. The final decision is produced from a 559-dimensional representation,
 $$
 \bigl[\mathbf{h}_{\text{src}},\ \mathbf{h}_{\text{dst}},\ \Delta\mathbf{p},\ \lVert\Delta\mathbf{p}\rVert,\ \Delta\text{plane},\ \tilde{\mathbf{f}}\bigr],
 $$
@@ -614,7 +614,7 @@ link-state routing maintains by flooding topology updates to every node.
 The Student model is a lightweight MLP distilled from the teacher. At inference
 it uses only the state available at the current satellite: interface status, its
 own position, the destination position and the geometry of its immediate
-neighbours. It therefore does not require the constellation-wide topology to be
+neighbors. It therefore does not require the constellation-wide topology to be
 flooded to every satellite, and it returns a next-hop decision in microseconds.
 The teacher is given the same per-hop vector during training, concatenated to
 its graph-derived representation, so the two models are compared and distilled
@@ -730,7 +730,7 @@ The choice of node representation is what keeps the vector independent of conste
 \end{xltabular}}
 
 \subsection{Local Interface States}
-One slot is used per physical port. The order is canonical: neighbours are sorted lexicographically by node ID.
+One slot is used per physical port. The order is canonical: neighbors are sorted lexicographically by node ID.
 \begin{itemize}
     \item $1$: link is up.
     \item $0$: link is down or the port is unused.
@@ -784,7 +784,7 @@ $$
 This is the chord distance between the two nodes in normalized ECEF coordinates: the length of the straight segment joining their 3D positions. It is not the geodesic surface distance, i.e. the length of the shortest arc along the Earth's surface. For satellite links the chord is the line-of-sight propagation path, whereas the geodesic ignores altitude and follows the surface. For two ground stations the chord passes through the Earth and is only a relative-distance cue. The value is divided by the effective radius and is therefore dimensionless.
 
 \subsection{Directional Port Cosines}
-For each port $p$, with neighbour position $n_p$:
+For each port $p$, with neighbor position $n_p$:
 $$
 \cos_p = \text{unit}(n_p - \text{curr}) \cdot \text{unit}(dst - \text{curr})
 $$
@@ -803,7 +803,7 @@ For each port:
 $$
 \texttt{progress\_p} = \frac{\texttt{d\_curr} - \texttt{d\_nbr\_p}}{\texttt{d\_curr}}
 $$
-where \texttt{d\_curr} is the current-node-to-destination distance and \texttt{d\_nbr\_p} is the neighbour-to-destination distance.
+where \texttt{d\_curr} is the current-node-to-destination distance and \texttt{d\_nbr\_p} is the neighbor-to-destination distance.
 
 \begin{itemize}
     \item Positive: taking that port moves closer to the destination.
@@ -817,7 +817,7 @@ This adds information that the cosine lacks: two ports can have similar directio
 $$
 \frac{|\texttt{plane\_dst} - \texttt{plane\_curr}|}{\texttt{max\_plane}}
 $$
-This is $0$ when both nodes are in the same plane, and grows as the destination moves to another orbital plane. It is also $0$ when either endpoint is a ground station. It helps the model choose between intra-plane and inter-plane neighbours.
+This is $0$ when both nodes are in the same plane, and grows as the destination moves to another orbital plane. It is also $0$ when either endpoint is a ground station. It helps the model choose between intra-plane and inter-plane neighbors.
 
 \subsection{Feature Tiers}
 The \texttt{distill\_student.py} script allows the user to choose between 4 feature tiers for the input vector, as described in table \ref{tab:feature_tiers}.
@@ -1633,15 +1633,56 @@ The teacher and the student receive the same 42-feature input, so the comparison
 The mechanism is ranking transfer on near-ties. On the hops it corrects, the student adopts the teacher's port; on the hops it breaks, the teacher's port is usually the student's second choice. It does not transfer the graph context or the recovery policy: the latter is implemented outside the model by the port mask, which is why no soft-target weight can teach it. 
 
 \section{Limitations}
-Due to the simulative scope of this work, several design choices have been made that impose some structural limitations.
+The scope of this work is simulation-based, and several design choices impose structural limitations on how far the results can be generalised.
 
-Each satellite posseses only 8 ports. Four of them are reserved for ISL links, the other four are used for GSL links. A maximum of 8 links can be established for each satellite.
+\subsection{Synthetic topology assumptions}
+The constellation, the ground segment and the failures are all synthetic.
+Orbits are idealised circular Keplerian trajectories sampled at a fixed
+300~s cadence: perturbations such as atmospheric drag are not modelled, and the 25 ground stations form a fixed
+set rather than a traffic-weighted population. A link exists only because
+of geometric visibility (an ISL when two satellites are within 4500~km
+with line of sight, a GSL when a station sees a satellite above
+25$^\circ$) so acquisition, pointing, atmospheric attenuation,
+interference, handover and other features are not taken into account, and failures are drawn by
+the generator rather than observed on a real
+system. The absolute accuracy, delivery and stretch values should therefore
+be read as properties of this generator, not as predictions for an
+operational constellation. The model comparisons use identical topologies
+and failure sets but, in a real scenario, these
+could change if the topology statistics, the failure process or the
+ground-station layout changed.
 
-\todo[inline]{Synthetic topology assumption vs. real-world orbital ephemeris.}
+\subsection{Links and ports}
+Each satellite has at most eight links: two intra-plane neighbors, up to
+two inter-plane neighbors and the remaining ports for ground stations.
+This is a deliberately constrained switch; it limits the number of
+alternative next hops available when a link fails, particularly where the
+inter-plane topology is sparse. The port mask and the loop-handling rules are built around this
+layout, and the failure-recovery results in particular depend on how many
+spare ports remain once the nominal path is removed. A real satellite may
+carry more optical terminals, allocate its ports differently between ISLs
+and GSLs, or reconfigure them in orbit; any of these changes the action
+space and would require retraining and re-evaluating the policy.
 
-\todo[inline]{Fixed 8-port satellite switch degree constraint.}
-
-\todo[inline]{Testing evironment and assumptions}
+\subsection{Test environment and assumptions}
+The deployment claims rest on a simulator and a host-side benchmark.
+Latency is measured on a desktop x86 CPU with a single thread, with the
+INT8 model executed by ONNX Runtime; a flight processor, a different
+runtime or a real-time operating system will give different absolute
+times, so the $8~\mu$s median is an order-of-magnitude indication rather
+than a flight measurement. The forwarding plane is abstracted: the
+simulator models topology, failures and forwarding decisions, but does not recreate
+queues, link capacity, bandwidth management, energy or thermal limits, and
+no background traffic is generated, so congestion and the interaction
+between routing and transport are outside the evaluation. The training
+protocol uses a single seed (42) and an 80/20 snapshot split, and the
+destination study validates on three snapshots, so run-to-run variation is
+only partially characterised and differences of a few tenths of a percentage
+point should not be over-interpreted. Finally, the labels come
+from the Local Oracle, while the Global Oracle used for stretch is an
+offline lower bound that no router can obtain; the reported Local Oracle stretch
+therefore includes the detour that failure-by-failure repair inherently
+incurs.
 
 \chapter{Conclusion and Future Work}
 
