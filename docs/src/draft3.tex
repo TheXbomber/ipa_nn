@@ -1627,10 +1627,12 @@ Two caveats limit the comparison. The specialists see about nine times fewer hop
 
 \chapter{Discussion}
 
-\section{What Distillation Transfers}
+\section{Distillation and the Limits of Local Routing}
 The teacher and the student receive the same 42-feature input, so the comparison isolates the value of the graph view. The teacher is 1.76~pp more accurate per hop and delivers 0.63~pp more routes, but the student is 43.5 times smaller and decides a hop in about 8~$\mu$s. Distillation explains only a small part of the remaining gap: relative to an $\alpha=0$ student, $\alpha=0.1$, $T=1.5$ improves per-hop accuracy by 0.26~pp (paired $t=8.77$ over 44 snapshots) while leaving delivery unchanged.
 
-The mechanism is ranking transfer on near-ties. On the hops it corrects, the student adopts the teacher's port; on the hops it breaks, the teacher's port is usually the student's second choice. It does not transfer the graph context or the recovery policy: the latter is implemented outside the model by the port mask, which is why no soft-target weight can teach it. 
+The mechanism is ranking transfer on near-ties. On the hops it corrects, the student adopts the teacher's port; on the hops it breaks, the teacher's port is usually the student's second choice. It does not transfer the graph context or the recovery policy: the latter is implemented outside the model by the port mask, which is why no soft-target weight can teach it.
+
+The same pattern appears outside distillation. In the failure-strategy comparison the hybrid-trained student has the best mean per-hop accuracy (83.15\% against 82.57\% and 81.86\%), yet all three students deliver exactly the same 1350 of 1568 reachable routes under targeted failures and differ by less than 0.4~pp elsewhere. In the ISL comparison the Adjacent-plane student is 2.86~pp more accurate per hop than the Closest student but loses 15.8~pp of reachable delivery and adds 13.2~pp of TTL exhaustion. The destination study repeats the separation: a specialist gains 1.1--1.4~pp at its target without a reliable delivery gain and loses 9--15~pp elsewhere. Per-hop accuracy is therefore a necessary but not a sufficient measure of a routing policy; delivery is governed by graph structure, the TTL budget and the forwarding rules, which the local classifier does not control. Distillation cannot close the residual gap for the same reason: it improves the ranking the student sees, not the conditions under which the packet is forwarded.
 
 \section{Limitations}
 The scope of this work is simulation-based, and several design choices impose structural limitations on how far the results can be generalised.
@@ -1688,6 +1690,8 @@ incurs.
 
 \section{Key Contributions Summary}
 
+This thesis set out to design and evaluate a local, learned routing policy for LEO constellations. The contributions below cover the teacher--student benchmark, what distillation transfers, the experimental evaluation of the design space, and destination-specific training:
+
 \begin{itemize}
     \item a matched-input teacher--student benchmark on the same 7500 validation routes, showing that a 49.2~KB INT8 student retains 98.0\% of the teacher's per-hop accuracy and 99.4\% of its delivery at approximately 8~$\mu$s per hop;
     \item a distributional analysis showing that distillation transfers port ranking on near-ties (+0.26~pp, $t=8.77$) but not delivery, because failure recovery is mask-driven rather than learned;
@@ -1697,12 +1701,14 @@ incurs.
 
 The central finding is that most of a graph-based routing policy is reproducible from local state, but not all of it. The teacher retains a small but consistent advantage in accuracy and delivery, while the student offers a deployable 49.2~KB INT8 artifact with microsecond inference. Distillation is a useful but limited mechanism: it sharpens the ordering of near-tied ports without changing end-to-end delivery.
 
-\section{Future Work Directions}\todo{Check all these or remove}
+\section{Future Work Directions}
 
-Distillation may yield larger improvements by changing the type of model or under specific conditions. Future work should target the residual graph-dependent decisions directly, rather than assuming that a larger soft-target weight will close a gap the loss never supervised.
+The results suggest two complementary future lines of work: improving the policy and widening the conditions under which it is evaluated. In both cases, a gain in per-hop accuracy matters only if it survives the data plane.
 
-\todo[inline]{Hardware deployment on FPGA/ASIC satellite switch testbeds.}
+\subsection{Improving the current approach}
 
-\todo[inline]{Extension to dynamic traffic congestion aware routing (QoS / Buffer occupancy features).}
+The most direct target to improve is the residual graph gap. The student could receive a compact summary of its one- or two-hop neighborhood, or be trained to match the teacher's intermediate representation rather than only its output ranking. Recovery is the second target. Failure recovery and loop handling currently sit outside the model, so they are invisible to distillation and could be learned or jointly optimised with the next-hop decision. The training objective is the third: a delivery-aware or cost-sensitive loss and fine-tuning a general student on a target distribution would align training with end-to-end performance.
 
-\todo[inline]{Multi-teacher distillation combining delay-optimized and energy-optimized teacher models.}
+\subsection{Expanding the scope}
+
+The evaluation is simulation-based, so the best extension for this work is realism. Buffer occupancy is a natural additional feature and would connect routing to transport performance. Scale and topology can be a second aspect to focus on: using larger and multi-shell constellations, with topology and policy optimised jointly rather than treating the ISL rule as fixed. Finally, the methodology and deployment should be strengthened with multi-seed runs, held-out topologies, stronger baselines, and an appopriate testbed that measures worst-case latency, energy and fail-safe behaviour.
