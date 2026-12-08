@@ -10,6 +10,10 @@
 \setlength{\headheight}{15pt}
 \usepackage{titlesec}
 \usepackage{float}
+\setlength{\intextsep}{6pt plus 2pt minus 2pt}
+\setlength{\textfloatsep}{6pt plus 2pt minus 2pt}
+\setlength{\abovecaptionskip}{5pt}
+\setlength{\belowcaptionskip}{0pt}
 \usepackage{wrapfig}
 \usepackage{amsthm}     %theorem
 \newtheorem*{theorem*}{Theorem}
@@ -111,6 +115,25 @@
 		\includegraphics[scale=#2]{img/#1}
 		\caption{#3}
 		\label{#4}
+	\end{figure}
+	\noindent
+}
+\newcommand{\cltwofig}[7]{
+	\begin{figure}[H]
+		\centering
+		\subfloat[#2\label{#3}]{\includegraphics[width=.48\textwidth]{img/#1}}
+		\hfill
+		\subfloat[#5\label{#6}]{\includegraphics[width=.48\textwidth]{img/#4}}
+		\caption{#7}
+	\end{figure}
+	\noindent
+}
+\newcommand{\clwidefig}[3]{
+	\begin{figure}[H]
+		\centering
+		\includegraphics[width=\textwidth]{img/#1}
+		\caption{#2}
+		\label{#3}
 	\end{figure}
 	\noindent
 }
@@ -237,6 +260,36 @@
 \end{abstract}
 
 \tableofcontents
+\listoffigures
+\listoftables
+
+\chapter*{Acronyms}
+\addcontentsline{toc}{chapter}{Acronyms}
+\begin{tabularx}{\textwidth}{@{}lX@{}}
+    \hline
+    \textbf{Acronym} & \textbf{Meaning} \\
+    \hline
+    CGR   & Contact Graph Routing \\
+    ECEF  & Earth-Centered, Earth-Fixed \\
+    ECI   & Earth-Centered Inertial \\
+    GCN   & Graph Convolutional Network \\
+    GNN   & Graph Neural Network \\
+    GS    & Ground Station \\
+    GSL   & Ground-to-Satellite Link \\
+    IPA   & Intelligent Packet Architecture \\
+    ISL   & Inter-Satellite Link \\
+    KD    & Knowledge Distillation \\
+    LEO   & Low Earth Orbit \\
+    MEO   & Medium Earth Orbit \\
+    MLP   & Multilayer Perceptron \\
+    MTU   & Maximum Transmission Unit \\
+    ONNX  & Open Neural Network Exchange \\
+    RAAN  & Right Ascension of the Ascending Node \\
+    SPF   & Shortest-Path-First \\
+    SR    & Segment Routing \\
+    TTL   & Time To Live \\
+    \hline
+\end{tabularx}
 
 \mainmatter
 \include{draft3}
