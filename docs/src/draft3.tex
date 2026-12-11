@@ -503,7 +503,7 @@ $$
 $$
 No class weights or label smoothing are used, so every query contributes equally. The implementation combines the softmax and logarithm for numerical stability. Cross-entropy is used because the output is a categorical choice, and the resulting probabilities are what the distillation stage later softens. Records whose oracle action is DROP are excluded, since the model has eight port outputs and no DROP class.
 
-\section{Student Model: Lightweight Multilayer Perceptron (MLP)}\label{sec:student_model}
+\section{Student Model: Lightweight MLP}\label{sec:student_model}
 In LEO satellite networks, routing decisions must be made in microseconds on
 space-grade processors with limited cache \cite{cao2022dynamic}. The model must
 therefore avoid depending on a global link-state database, which traditional
@@ -862,7 +862,7 @@ The two reference paths are not interchangeable. The \emph{Local Oracle} repairs
     \label{tab:metrics}
 \end{xltabular}}
 
-It is possible to evaluate multiple model checkpoints at once by using the\\\texttt{eval\_all.py} script. This script produces a table comparing the selected metrics, which can be exported to a markdown file. Table~\ref{tab:eval_all_parameters} in Appendix~\ref{app:cli} summarizes the command-line arguments of the script. The \texttt{verify\_routing.py} script uses the same arguments except for the ones related to model selection and filtering due to the fact that it can evaluate only a single model at a time.
+It is possible to evaluate multiple model checkpoints at once by using the\\\texttt{eval\_all.py} script. This script runs \texttt{verify\_routing.py} for each model and produces a table comparing the selected metrics, which can be exported to a markdown file. Table~\ref{tab:eval_all_parameters} in Appendix~\ref{app:cli} summarizes the command-line arguments of the script. The \texttt{verify\_routing.py} script evaluates a single model at a time, so it has no model-selection or filtering options; its command-line arguments are listed in Table~\ref{tab:verify_routing_parameters} in Appendix~\ref{app:cli}.
 
 
 \subsection{Isolated Inference Latency}
@@ -1736,6 +1736,52 @@ This appendix collects the command-line arguments of the scripts described in Ch
     \hline
     \caption{Command-Line Arguments of the \texttt{eval\_all.py} script. Obtained by running the script with the \texttt{---help} argument.}
     \label{tab:eval_all_parameters}
+\end{xltabular}}
+
+\section{verify\_routing.py}
+
+{\footnotesize\renewcommand{\arraystretch}{1.25}
+\begin{xltabular}{\textwidth}{|X|X|c|}
+    \hline
+    \textbf{Parameter} & \textbf{Description} & \textbf{Default} \\
+    \hhline{|=|=|=|}
+    \endhead
+    \texttt{---help, -h} & Show the help message and exit & - \\
+    \hhline{|=|=|=|}
+    \texttt{---model, ---model-path, -m} & Path to the student MLP checkpoint (\texttt{.pt}) & - \\
+    \hline
+    \texttt{---dir, ---data, ---dataset, ---dataset-dir, -d} & Space-separated dataset directories or files to evaluate & - \\
+    \hline
+    \texttt{---num-snaps} & Maximum number of snapshots to evaluate & All \\
+    \hline
+    \texttt{---eval-all, ---no-split} & Evaluate every snapshot instead of a random 80/20 validation subset & False \\
+    \hline
+    \texttt{---no-cache} & Disable the PyG disk cache and re-parse the raw JSONL files & False \\
+    \hhline{|=|=|=|}
+    \texttt{---routing-mode, ---mode} & Routing mode: \texttt{loose\_pif}, \texttt{strict\_pif} or \texttt{full\_ipa} & \texttt{loose\_pif} \\
+    \hline
+    \texttt{---max-hops, ---ttl} & Maximum TTL/hops for the packet walk & 100 \\
+    \hline
+    \texttt{---target-destination, ---target-dst} & Evaluate all routes towards one specific destination node & None \\
+    \hline
+    \texttt{---loop-mode} & Loop handling: \texttt{off}, \texttt{observe}, \texttt{avoid} or \texttt{terminate} & \texttt{off} \\
+    \hline
+    \texttt{---mask-dead-ports, ---no-mask-dead-ports} & Enable or disable switch interface masking for dead links & True \\
+    \hhline{|=|=|=|}
+    \texttt{---seed} & Seed for the random 80/20 validation split & None \\
+    \hline
+    \texttt{---max-routes} & Maximum routes per snapshot to simulate (0 = all) & 100 \\
+    \hline
+    \texttt{---only-model-routes, ---eval-model-only} & Only evaluate routes where the model decision was used at least once & False \\
+    \hline
+    \texttt{---eval-path-match, ---eval-path-matches, ---path-match} & Compute exact path match against the Global and Local Oracles (path stretch is always computed) & False \\
+    \hline
+    \texttt{---normalize-scale} & Use scale-invariant normalised features & False \\
+    \hline
+    \texttt{---latency-device} & Device for inference: \texttt{auto} (GPU if available) or \texttt{cpu} & \texttt{auto} \\
+    \hline
+    \caption{Command-Line Arguments of the \texttt{verify\_routing.py} script. Obtained by running the script with the \texttt{---help} argument.}
+    \label{tab:verify_routing_parameters}
 \end{xltabular}}
 
 \section{interactive\_simulator.py}
