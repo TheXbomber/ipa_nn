@@ -1396,10 +1396,10 @@ The mechanism is ranking transfer on near-ties. On the hops it corrects, the stu
 
 The same pattern appears outside distillation. In the failure-strategy comparison the hybrid-trained student has the best mean per-hop accuracy (83.15\% against 82.57\% and 81.86\%), yet all three students deliver exactly the same 1350 of 1568 reachable routes under targeted failures and differ by less than 0.4~pp elsewhere. In the ISL comparison the Adjacent-plane student is 2.86~pp more accurate per hop than the Closest student but loses 15.8~pp of reachable delivery and adds 13.2~pp of TTL exhaustion. The destination study repeats the separation: a specialist gains 1.1--1.4~pp at its target without a reliable delivery gain and loses 9--15~pp elsewhere. Per-hop accuracy is therefore a necessary but not a sufficient measure of a routing policy; delivery is governed by graph structure, the TTL budget and the forwarding rules, which the local classifier does not control. Distillation cannot close the residual gap for the same reason: it improves the ranking the student sees, not the conditions under which the packet is forwarded.
 
-\section{Limitations}
+\section{Design Choices and Limitations}
 The scope of this work is simulation-based, and several design choices impose structural limitations on how far the results can be generalised.
 
-\subsection{Synthetic topology assumptions}
+\subsection{Synthetic Topology Assumptions}
 The constellation, the ground segment and the failures are all synthetic.
 Orbits are idealised circular Keplerian trajectories sampled at a fixed
 300~s cadence: perturbations such as atmospheric drag are not modelled, and the 25 ground stations form a fixed
@@ -1416,7 +1416,7 @@ and failure sets but, in a real scenario, these
 could change if the topology statistics, the failure process or the
 ground-station layout changed.
 
-\subsection{Links and ports}
+\subsection{Links and Ports}
 Each satellite has at most eight links: two intra-plane neighbours, up to
 two inter-plane neighbours and the remaining ports for ground stations.
 This is a deliberately constrained switch; it limits the number of
@@ -1428,7 +1428,7 @@ carry more optical terminals, allocate its ports differently between ISLs
 and GSLs, or reconfigure them in orbit; any of these changes the action
 space and would require retraining and re-evaluating the policy.
 
-\subsection{Test environment and assumptions}
+\subsection{Test Environment and Assumptions}
 The deployment claims rest on a simulator and a host-side benchmark.
 Latency is measured on a desktop x86 CPU with a single thread, with the
 INT8 model executed by ONNX Runtime; a flight processor, a different
