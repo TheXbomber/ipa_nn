@@ -51,7 +51,7 @@
 \date{}
 \author{Alessandro Rocchi}
 \IDnumber{1892929}
-\course{Engineering in Computer Science and Artificial Intelligence}
+\course{Engineering in Computer Science}
 \courseorganizer{Facoltà di Ingegneria dell'Informazione, Informatica e Statistica}
 \AcademicYear{2025/2026}
 \advisor{Prof. Marco Polverini}
@@ -252,11 +252,11 @@
 %\rhead{}
 
 \begin{abstract}
-	LEO satellite constellations require fast, fault-tolerant hop-by-hop routing under continuous topology changes and link failures. Graph Convolutional Networks (GCNs) achieve high routing quality by processing the global network topology, but their cost is incompatible with per-hop execution on a space-grade router, while a purely local model does not inherit the global view that makes the GCN accurate.
+	In recent times, there has been a push for the usage of Low Earth Orbit (LEO) satellite constellations. LEO constellations require fast, fault-tolerant hop-by-hop routing under continuous topology changes and link failures. Classical routing is not efficient at achieving these results, as such, the usage of Machine Learning can be employed to obtain better results. Graph Convolutional Networks (GCNs) achieve high routing quality by processing the global network topology, but their cost is incompatible with per-hop execution on a space-grade router, while a purely local model does not inherit the global view that makes the GCN accurate.
 
-	This thesis develops and evaluates a teacher-student knowledge-distillation architecture for this problem. A GCN teacher and a lightweight Multilayer Perceptron (MLP) student are trained on the same 42-element per-hop feature vector, built from the current satellite, its immediate neighbours and the destination, so that the comparison isolates the value of the graph view. The student is exported to ONNX and dynamically quantized to INT8 for deployment. Evaluation uses a synthetic Walker Delta constellation and Dijkstra-based global and local oracles.
+	This thesis develops and evaluates a teacher-student Knowledge Distillation architecture for this problem. A GCN teacher and a lightweight Multilayer Perceptron (MLP) student are trained on the same 42-element per-hop feature vector, built from the current satellite, its immediate neighbours and the destination, so that the comparison isolates the value of the graph view. The student is exported to ONNX and dynamically quantized to INT8 for deployment. Evaluation uses a synthetic Walker Delta constellation and Dijkstra-based global and local oracles deployed in a simulated environment.
 
-	On matched inputs the teacher reaches 89.59\% per-hop accuracy and 99.59\% delivery, while the 49.2~KB INT8 student reaches 87.83\% and 98.96\% at about 8~$\mu$s per hop and is 43.5 times smaller. Distillation with $\alpha=0.1$ and $T=1.5$ improves per-hop accuracy by 0.26~pp by transferring the teacher's ranking on near-tied ports, but leaves delivery unchanged because failure recovery is enforced outside the model by the port mask. The thesis further quantifies the cost of feature tiering and hidden width, compares full IPA with PIF routing modes, evaluates stateless and stateful loop handling, and studies failure-injection strategies, inter-plane ISL rules and destination specialisation on smaller constellations. Across these experiments most of the graph policy is reproducible from local state, with a small but consistent residual advantage for the global view.
+	On matched inputs the teacher reaches 89.59\% per-hop accuracy and 99.59\% delivery, while the 49.2~KB INT8 student reaches 87.83\% and 98.96\% at about 8~$\mu$s per hop and is 43.5 times smaller. Distillation with $\alpha=0.1$ and $T=1.5$ improves per-hop accuracy by 0.26~pp by transferring the teacher's ranking on near-tied ports, but leaves delivery unchanged because failure recovery is enforced outside the model by the port mask. The thesis further quantifies the cost of feature tiering and hidden width, compares different routing modes, evaluates stateless and stateful loop handling, and studies failure-injection strategies, inter-plane ISL rules and destination specialisation on smaller constellations. Across these experiments most of the graph policy is reproducible from local state, with a small but consistent residual advantage for the global view.
 \end{abstract}
 
 \tableofcontents
