@@ -961,7 +961,7 @@ If the model's top predicted interface is down, the packet is sent out through t
 \subsection{Port Masking}
 While the satellite router architecture allocates up to 8 physical interface ports (4 ISLs + 4 GSLs) to handle peak gateway density, average active link utilization per hop is lower. The unused ports are dynamically masked via data-plane state vectors.
 
-Furthermore, the logit corresponding to the ingress port is removed when at least one other usable port exists, so the packet never immediately bounces back out the port it arrived from while a forward alternative is available. When the ingress port is the only usable port, it is kept selectable and the packet may U-turn out of the dead end. We call this conditional \emph{Split-Horizon Rule}.
+Furthermore, the logit corresponding to the ingress port is removed when at least one other usable port exists, so the packet never immediately bounces back out the port it arrived from while a forward alternative is available. When the ingress port is the only usable port, it is kept selectable and the packet may U-turn out of the dead end. We call this \emph{conditional Split-Horizon Rule}.
 
 The same rule is applied when the accuracy of a hop is scored: a hop whose Local Oracle label is the ingress port counts as an error unless the ingress was the only usable port. The label port is nevertheless kept open in the training loss, so such a hop still contributes a gradient.
 
@@ -1015,7 +1015,7 @@ Figures~\ref{fig:plot_teach_vs_stud_acc}, \ref{fig:plot_teach_vs_stud_deliv}, \r
 \section{Inference Latency}
 \label{sec:latency_results}
 \todo[inline]{Check this section}
-Table~\ref{tab:latency} reports the isolated latency of the three student artifacts measured on the same machine, together with the in-situ call time from a packet-walk evaluation with one snapshot and 100 routes on CPU. The student is the 42-feature, 256-hidden-unit MLP, with 45,020 parameters; the teacher used as the accuracy reference has 545,116 parameters.
+Table~\ref{tab:latency} reports the isolated latency of the three student artifacts measured on the same machine, together with the in-situ call time from a packet-walk evaluation with one snapshot and 100 routes on CPU. The student is the 42-feature, 256-hidden-unit MLP, with 45,020 parameters.
 
 {\footnotesize\renewcommand{\arraystretch}{1.25}
 \setlength{\tabcolsep}{4pt}
@@ -1031,7 +1031,7 @@ Table~\ref{tab:latency} reports the isolated latency of the three student artifa
     \label{tab:latency}
 \end{xltabular}}
 
-Exporting the trained network to ONNX reduces the median latency from 26.41 $\mu$s to 7.94 $\mu$s, a factor of about 3.3 in this run. The dedicated 3000-call benchmark, which measures each backend in contiguous blocks, gives 28.6 $\mu$s and 8.1 $\mu$s, i.e.\ a factor of about 3.5, as shown in Figure~\ref{fig:onnx_quant_plot}. Quantization to INT8 does not lower the batch-1 latency further (8.23 $\mu$s against 7.94 $\mu$s): at this size the forward pass is dominated by runtime and memory overhead rather than by arithmetic throughput. Its benefit is the artifact size, 49.2 KB against 176.8 KB for FP32 ONNX (27.8\%), while per-hop accuracy moves from 83.52\% to 83.28\%, a degradation of 0.24 percentage points.
+Exporting the trained network to ONNX reduces the median latency from 26.41 $\mu$s to 7.94 $\mu$s, a factor of about 3.3 in this run. The dedicated 3000-call benchmark, which measures each backend in contiguous blocks, gives 28.6 $\mu$s and 8.1 $\mu$s, i.e.\ a factor of about 3.5, as shown in Figure~\ref{fig:onnx_quant_plot}. Quantization to INT8 does not lower the batch-1 latency further (8.23 $\mu$s against 7.94 $\mu$s): at this size the forward pass is dominated by runtime and memory overhead rather than by arithmetic throughput. Its benefit is the artifact size, 49.2 KB against 176.8 KB for FP32 ONNX (27.8\% of the original size), while per-hop accuracy moves from 83.52\% to 83.28\%, a degradation of 0.24 percentage points.
 
 \clwidefig{plot_onnx_quantization}{Comparison of median and p95 latency and file size of the same student model in PyTorch format and quantized and unquantized ONNX format. 3000-call benchmark.}{fig:onnx_quant_plot}
 
@@ -1043,14 +1043,14 @@ Finally, it should be noted that these are desktop x86 measurements, not flight-
 
 \section{Impact of Feature Tiering}\label{sec:feature_tiers}
 
-The input vector can be shortened by dropping optional spatial groups, as defined by the four tiers of Table~\ref{tab:feature_tiers}: Compact (21), Relative (25), Full (33) and Enhanced (42). Four students with the same 256-hidden-unit architecture were trained on the same 960-satellite dataset and evaluated as INT8 ONNX artifacts on the same 15 validation snapshots, with seed 42, full IPA routing mode, loop handling off, a TTL of 100 and 500 routes per snapshot (7500 routes in total). Latency is the isolated batch-1 median on a single CPU thread after 200 warm-up and 2000 timed calls.
+The input vector can be shortened by dropping optional feature groups, as defined by the four tiers of Table~\ref{tab:feature_tiers}: Compact (21), Relative (25), Full (33) and Enhanced (42). Four students with the same 256-hidden-unit architecture were trained on the same 960-satellite dataset and evaluated as INT8 ONNX artifacts on the same 15 validation snapshots, with seed 42, full IPA routing mode, loop handling off, a TTL of 100 and 500 routes per snapshot (7500 routes in total). Latency is the isolated batch-1 median on a single CPU thread after 200 warm-up and 2000 timed calls.
 
 
-Figures~\ref{fig:plot_features_acc_lat}, \ref{fig:plot_features_deliv}, \ref{fig:plot_features_invoc}, \ref{fig:plot_features_str} and~\ref{fig:plot_features_drop_ttl} report the same metrics tier by tier.
+Figures~\ref{fig:plot_features_acc_lat}, \ref{fig:plot_features_deliv}, \ref{fig:plot_features_invoc}, \ref{fig:plot_features_str} and~\ref{fig:plot_features_drop_ttl} report the results metrics tier by tier.
 
 \clwidefig{plot_features_acc_lat.png}{Feature tiers comparison: per-hop accuracy and isolated latency (INT8).}{fig:plot_features_acc_lat}
 \clfig{plot_features_deliv.png}{.425}{Feature tiers comparison: reachable delivery rate.}{fig:plot_features_deliv}
-\clwidefig{plot_features_invoc.png}{Feature tiers comparison: average number of hops per route and total number of hops.}{fig:plot_features_invoc}
+\clwidefig{plot_features_invoc.png}{Feature tiers comparison: average number of hops (i.e., model invocations) per route and total number of hops.}{fig:plot_features_invoc}
 \clwidefig{plot_features_str.png}{Feature tiers comparison: average path stretch.}{fig:plot_features_str}
 \clwidefig{plot_features_drop_ttl.png}{Feature tiers comparison: physical packet drop rate and TTL expiration rate.}{fig:plot_features_drop_ttl}
 
@@ -1063,11 +1063,11 @@ Latency does not follow the feature count: the four artifacts decide in 8.14--8.
 The hidden width controls the capacity of the MLP. Four students with the full 42-feature input and 32, 64, 128 and 256 hidden units were trained on the same dataset and evaluated with the same protocol and the same 7500 validation routes as Section~\ref{sec:feature_tiers}.
 
 
-Figures~\ref{fig:plot_hidden_dim_acc_lat}, \ref{fig:plot_hidden_dim_deliv}, \ref{fig:plot_hidden_dim_invoc}, \ref{fig:plot_hidden_dim_str} and~\ref{fig:plot_hidden_dim_drop_ttl} report the same metrics at each hidden width.
+Figures~\ref{fig:plot_hidden_dim_acc_lat}, \ref{fig:plot_hidden_dim_deliv}, \ref{fig:plot_hidden_dim_invoc}, \ref{fig:plot_hidden_dim_str} and~\ref{fig:plot_hidden_dim_drop_ttl} report the results metrics at each hidden width.
 
 \clwidefig{plot_hidden_dim_acc_lat.png}{Hidden dimension comparison: per-hop accuracy and isolated latency (INT8).}{fig:plot_hidden_dim_acc_lat}
 \clfig{plot_hidden_dim_deliv.png}{.425}{Hidden dimension comparison: reachable delivery rate.}{fig:plot_hidden_dim_deliv}
-\clwidefig{plot_hidden_dim_invoc.png}{Hidden dimension comparison: average number of hops per route and total number of hops.}{fig:plot_hidden_dim_invoc}
+\clwidefig{plot_hidden_dim_invoc.png}{Hidden dimension comparison: average number of hops (i.e., model invocations) per route and total number of hops.}{fig:plot_hidden_dim_invoc}
 \clwidefig{plot_hidden_dim_str.png}{Hidden dimension comparison: average path stretch.}{fig:plot_hidden_dim_str}
 \clwidefig{plot_hidden_dim_drop_ttl.png}{Hidden dimension comparison: physical packet drop rate and TTL expiration rate.}{fig:plot_hidden_dim_drop_ttl}
 
@@ -1077,7 +1077,7 @@ The cost is size. The INT8 artifact grows from 6.3~KB at 32 units to 9.4, 18.6 a
 
 \section{Robustness Under Severe Link Failures}
 
-A single teacher and a single student were trained on the 200-failure dataset and then evaluated on all three failure levels, so the comparison measures transfer to milder regimes rather than retraining per regime. The dataset is a Walker Delta constellation of 360 satellites in 18 orbital planes, phasing parameter 1, inclination 53$^\circ$, altitude 550~km, with 25 fixed ground stations and failures placed by the hybrid strategy with a 50\% split. Each dataset has 12 snapshots of a 1800~s orbit sampled every 300~s; the 80/20 split with seed 42 leaves 3 validation snapshots per dataset. Routes were simulated with full IPA, loop handling off, a TTL of 100 and no route cap, giving 1658 routes at 50 failures, 1658 at 100 failures and 1566 at 200 failures. Both models use 42 per-hop features and 256 hidden units; the teacher is the 6-layer GCN and the student is the MLP evaluated as its dynamic INT8 ONNX artifact.
+A single teacher and a single student were trained on the 200-failure dataset and then evaluated on three failure levels, so the comparison measures transfer to milder regimes rather than retraining per regime. The dataset is a Walker Delta constellation of 360 satellites in 18 orbital planes, phasing parameter 1, inclination 53$^\circ$, altitude 550~km, with 25 fixed ground stations and failures placed by the hybrid strategy with a 50\% split. Each dataset has 12 snapshots of a 1800~s orbit sampled every 300~s; the 80/20 split with seed 42 leaves 3 validation snapshots per dataset. Routes were simulated with full IPA routing mode, loop handling off, a TTL of 100 and no route cap, giving 1658 routes at 50 failures, 1658 at 100 failures and 1566 at 200 failures. Both models use 42 per-hop features and 256 hidden units; the teacher is the usual 6-layer GCN and the student is the MLP evaluated as its dynamic INT8 ONNX artifact.
 
 {\footnotesize\renewcommand{\arraystretch}{1.25}
 \begin{xltabular}{\textwidth}{|c|X|c|c|c|c|}
@@ -1103,7 +1103,7 @@ Global and local stretch are computed only on delivered routes. At 200 failures 
 Figures~\ref{fig:plot_max_fail_acc_deliv}, \ref{fig:plot_max_fail_invoc}, \ref{fig:plot_max_fail_str} and~\ref{fig:plot_max_fail_drop_ttl} show the full metric breakdown at each failure count.
 
 \clwidefig{plot_max_fail_acc_deliv.png}{Failure count comparison: per-hop accuracy and reachable delivery rate.}{fig:plot_max_fail_acc_deliv}
-\clwidefig{plot_max_fail_invoc.png}{Failure count comparison: average number of hops per route and total number of hops.}{fig:plot_max_fail_invoc}
+\clwidefig{plot_max_fail_invoc.png}{Failure count comparison: average number of hops per route (i.e., model invocations) and total number of hops.}{fig:plot_max_fail_invoc}
 \clwidefig{plot_max_fail_str.png}{Failure count comparison: average path stretch.}{fig:plot_max_fail_str}
 \clwidefig{plot_max_fail_drop_ttl.png}{Failure count comparison: physical packet drop rate and TTL expiration rate.}{fig:plot_max_fail_drop_ttl}
 
@@ -1114,7 +1114,7 @@ The same 256-hidden-unit, 42-feature INT8 student trained on the 960~s dataset w
 {\footnotesize\renewcommand{\arraystretch}{1.25}
 \begin{xltabular}{\textwidth}{|X|c|c|c|c|c|}
     \hline
-    \textbf{Routing mode} & \textbf{Deliv. (\%)} & \textbf{Hops/route} & \textbf{Global str.} & \textbf{Total invocs} & \textbf{TTL (\%)} \\
+    \textbf{Mode} & \textbf{Deliv. (\%)} & \textbf{Model hops/route} & \textbf{Global str.} & \textbf{Tot. invocs} & \textbf{TTL (\%)} \\
     \hhline{|=|=|=|=|=|=|}
     \endhead
     Full IPA & 98.96 & 11.46 & 1.113 & 85,963 & 1.04 \\ \hline
@@ -1124,14 +1124,23 @@ The same 256-hidden-unit, 42-feature INT8 student trained on the 960~s dataset w
     \label{tab:routing_modes}
 \end{xltabular}}
 
-Table~\ref{tab:routing_modes} reports the measured values. Strict and loose PIF start from the Local Oracle forwarding table and consult the model only when the table entry is invalid, whereas full IPA consults the model at every hop. Most model calls therefore disappear: from 85,963 (11.46 per route) in full IPA to 32,441 (10.47 per route) in strict PIF and 7,047 (2.28 per route) in loose PIF. Delivery rises from 98.96\% to 99.32\% and 99.84\%, global stretch falls from 1.113 to 1.061 and 1.046, and TTL exhaustion falls from 1.04\% to 0.68\% and 0.16\%. Local stretch follows the same trend (1.078, 1.024 and 1.010). Physical drops are zero in every mode, so all failures are TTL expirations.
+Table~\ref{tab:routing_modes} reports the measured values. It is important to note that, when operating in a mode that is not full IPA, model invocations and number of hops do not coincide (unlinke in previous comparisons, which all operated in full IPA mode). Strict and loose PIF start from the Local Oracle forwarding table and consult the model only when the table entry is invalid, whereas full IPA consults the model at every hop. Most model calls therefore disappear: from 85,963 (11.46 per route) in full IPA to 32,441 (10.47 per route) in strict PIF and 7,047 (2.28 per route) in loose PIF. Delivery rises from 98.96\% to 99.32\% and 99.84\%, global stretch falls from 1.113 to 1.061 and 1.046, and TTL exhaustion falls from 1.04\% to 0.68\% and 0.16\%. Local stretch follows the same trend (1.078, 1.024 and 1.010). Physical drops are zero in every mode, so all failures are TTL expirations.
 
 The improvement comes from avoiding model calls rather than from faster inference: the isolated median latency is 7.86, 8.10 and 8.15~$\mu$s for full IPA, strict PIF and loose PIF respectively (p95 8.45, 9.57 and 10.24~$\mu$s), which is within run-to-run noise. The PIF modes are only available when a valid forwarding table can be maintained at the router; they should be read as the best case when such a table exists, while full IPA is the deployable policy when every decision must come from the student alone.
 
 
-Figures~\ref{fig:plot_routing_mode_deliv}, \ref{fig:plot_routing_mode_invoc}, \ref{fig:plot_routing_mode_str} and~\ref{fig:plot_routing_mode_ttl} show the routing-mode comparison.
+Figures \ref{fig:plot_routing_mode_deliv_ttl}, \ref{fig:plot_routing_mode_invoc} and \ref{fig:plot_routing_mode_str} show the routing mode comparison metrics.
 
-\cltwofig{plot_routing_mode_deliv.png}{Reachable delivery rate.}{fig:plot_routing_mode_deliv}{plot_routing_mode_ttl.png}{TTL exceeded rate.}{fig:plot_routing_mode_ttl}{Routing mode comparison: delivery and TTL.}
+\begin{figure}[H]
+    \centering
+    \subfloat{\includegraphics[width=.48\textwidth]{img/plot_routing_mode_deliv.png}}
+    \hfill
+    \subfloat{\includegraphics[width=.48\textwidth]{img/plot_routing_mode_ttl.png}}
+    \caption{Routing mode comparison: delivery and TTL.}
+    \label{fig:plot_routing_mode_deliv_ttl}
+\end{figure}
+
+% \cltwofig{plot_routing_mode_deliv.png}{Reachable delivery rate.}{fig:plot_routing_mode_deliv}{plot_routing_mode_ttl.png}{TTL exceeded rate.}{fig:plot_routing_mode_ttl}{Routing mode comparison: delivery and TTL.}
 \clwidefig{plot_routing_mode_invoc.png}{Routing mode comparison: model invocations per route and total invocations.}{fig:plot_routing_mode_invoc}
 \clwidefig{plot_routing_mode_str.png}{Routing mode comparison: global and local path stretch.}{fig:plot_routing_mode_str}
 
@@ -1197,7 +1206,7 @@ Figures~\ref{fig:plot_loop_mode_targeted_deliv} and~\ref{fig:plot_loop_mode_targ
 
 \section{Impact of failures strategy}
 \label{sec:failures_strat_tests}
-We generated three matched datasets that differ only in how up to 200 failures are placed: \emph{targeted} failures sample edges from the active ground-station shortest paths, \emph{random} failures sample uniformly over all edges, and \emph{hybrid} splits the failures 50/50. The constellation is a Walker Delta of 360 satellites in 18 planes, phasing 1, inclination 53$^\circ$, altitude 550~km, with 25 fixed ground stations and 12 snapshots per dataset (two runs of 1800~s sampled every 300~s). The per-snapshot failure count is drawn uniformly from 0 to 200 and is identical across the three datasets, and the topology and edge sets are identical, so the comparison is matched.
+We generated three matched datasets that differ only in how up to 200 failures are placed in each timestep: \emph{targeted} failures sample edges from the active ground-station shortest paths, \emph{random} failures sample uniformly over all edges, and \emph{hybrid} splits the failures 50/50. The constellation is a Walker Delta of 360 satellites in 18 planes, phasing 1, inclination 53$^\circ$, altitude 550~km, with 25 fixed ground stations and 12 snapshots per dataset (two runs of 1800~s sampled every 300~s). The per-snapshot failure count is drawn uniformly from 0 to 200 and is identical across the three datasets, and the topology and edge sets are identical, so the comparison is matched.
 
 Whether training on a mixture of failure types produces a better policy than training on either type alone is a separate question from which test-time distribution is harder. The intuition is that failures placed on active paths repeatedly break the preferred next hop and therefore teach recovery, while uniformly scattered failures teach robustness; a mixture should combine the two.
 
