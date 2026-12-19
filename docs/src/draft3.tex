@@ -1014,7 +1014,6 @@ Figures~\ref{fig:plot_teach_vs_stud_acc}, \ref{fig:plot_teach_vs_stud_deliv}, \r
 
 \section{Inference Latency}
 \label{sec:latency_results}
-\todo[inline]{Check this section}
 Table~\ref{tab:latency} reports the isolated latency of the three student artifacts measured on the same machine, together with the in-situ call time from a packet-walk evaluation with one snapshot and 100 routes on CPU. The student is the 42-feature, 256-hidden-unit MLP, with 45,020 parameters.
 
 {\footnotesize\renewcommand{\arraystretch}{1.25}
@@ -1109,7 +1108,7 @@ Figures~\ref{fig:plot_max_fail_acc_deliv}, \ref{fig:plot_max_fail_invoc}, \ref{f
 
 \section{Comparison of Routing Modes}
 \label{sec:routing_modes}
-The same 256-hidden-unit, 42-feature INT8 student trained on the 960~s dataset was evaluated on the same 15 validation snapshots under all three routing modes. The protocol is unchanged: seed 42, loop handling off, TTL 100, at most 500 routes per snapshot, giving 7500 routes. Per-hop accuracy is 87.83\% in every mode because it is measured on the same held-out hops before the walk begins; the modes differ only in how often the model is invoked.
+The same 256-hidden-unit, 42-feature INT8 student trained on the 960-satellite dataset was evaluated on the same 15 validation snapshots under all three routing modes. The protocol is unchanged: seed 42, loop handling off, TTL 100, at most 500 routes per snapshot, giving 7500 routes. Per-hop accuracy is 87.83\% in every mode because it is measured on the same held-out hops before the walk begins; the modes differ only in how often the model is invoked.
 
 {\footnotesize\renewcommand{\arraystretch}{1.25}
 \begin{xltabular}{\textwidth}{|X|c|c|c|c|c|}
@@ -1145,7 +1144,7 @@ Figures \ref{fig:plot_routing_mode_deliv_ttl}, \ref{fig:plot_routing_mode_invoc}
 \clwidefig{plot_routing_mode_str.png}{Routing mode comparison: global and local path stretch.}{fig:plot_routing_mode_str}
 
 \section{Loop Handling}
-The same 256-hidden-unit, 42-feature INT8 student trained on the 960~s dataset was evaluated on the same 15 validation snapshots under the loop-handling modes, with the same protocol as Section~\ref{sec:routing_modes}: seed 42, full IPA, TTL 100, at most 500 routes per snapshot, giving 7500 routes. The stateless modes \texttt{off} and \texttt{observe} use identical routing; \texttt{observe} only adds loop bookkeeping and reporting, so it is run once and its routing metrics reproduce the \texttt{off} report exactly. The \texttt{avoid} mode subtracts a visited-node penalty from the logits, and \texttt{terminate} additionally ends the route when a node is revisited.
+The same 256-hidden-unit, 42-feature INT8 student trained on the 960-satellite dataset was evaluated on the same 15 validation snapshots under the loop-handling modes, with the same protocol as Section~\ref{sec:routing_modes}: seed 42, full IPA, TTL 100, at most 500 routes per snapshot, giving 7500 routes. The stateless modes \texttt{off} and \texttt{observe} use identical routing; \texttt{observe} only adds loop bookkeeping and reporting, so it is run once and its routing metrics reproduce the \texttt{off} report exactly. The \texttt{avoid} mode subtracts a visited-node penalty from the logits, and \texttt{terminate} additionally ends the route when a node is revisited.
 
 \begin{table}[H]
 \centering
@@ -1286,7 +1285,7 @@ One teacher and one student were trained per strategy with the same settings as 
 
 The local-oracle columns use the same rule as the Local Oracle in Table~\ref{tab:metrics}: shortest paths are recomputed failure by failure on the full snapshot, other ground stations are blocked as relays, the walk may revisit nodes, and only pairs whose walk reaches the destination are counted.
 
-The four topologies have similar link density, so the comparison is about which edges exist rather than how many. "Closest" minimises inter-plane link length and produces the shortest local-oracle paths (14,830~km), but it also has the lowest physical reachability (87.00\%). Furthest does the opposite: it reaches 94.78\% of ground-station pairs with the fewest local-oracle hops (10.15), but its paths are the longest (25,209~km). "Adjacent-plane" and "Grid" lie between the two extremes.
+The four topologies have similar link density, so the comparison is about which edges exist rather than how many. "Closest" minimises inter-plane link length and produces the shortest local-oracle paths (14,830~km), but it also has the lowest physical reachability (87.00\%). "Furthest" does the opposite: it reaches 94.78\% of ground-station pairs with the fewest local-oracle hops (10.15), but its paths are the longest (25,209~km). "Adjacent-plane" and "Grid" lie between the two extremes.
 
 \clwidefig{plot_isl_topology.png}{ISL strategy comparison: active inter-plane ISLs and physical ground-station-pair reachability.}{fig:plot_isl_topology}
 
@@ -1418,7 +1417,7 @@ be read as properties of this generator, not as predictions for an
 operational constellation. The model comparisons use identical topologies
 and failure sets but, in a real scenario, these
 could change if the topology statistics, the failure process or the
-ground-station layout changed.
+ground-station layout changes.
 
 \subsection{Links and Ports}
 Each satellite has at most eight links: two intra-plane neighbours, up to
@@ -1438,11 +1437,15 @@ Latency is measured on a desktop x86 CPU with a single thread, with the
 INT8 model executed by ONNX Runtime; a flight processor, a different
 runtime or a real-time operating system will give different absolute
 times, so the $8~\mu$s median is an order-of-magnitude indication rather
-than a flight measurement. The forwarding plane is abstracted: the
+than a flight measurement.
+
+The forwarding plane is abstracted: the
 simulator models topology, failures and forwarding decisions, but does not recreate
 queues, link capacity, bandwidth management, energy or thermal limits, and
 no background traffic is generated, so congestion and the interaction
-between routing and transport are outside the evaluation. The training
+between routing and transport are outside the evaluation.
+
+The training
 protocol uses a single seed (42) and an 80/20 snapshot split, and the
 destination study validates on three snapshots, so run-to-run variation is
 only partially characterised and differences of a few tenths of a percentage
@@ -1456,7 +1459,7 @@ incurs.
 
 \section{Key Contributions Summary}
 
-This thesis set out to design and evaluate a local, learned routing policy for LEO constellations. The contributions below cover the teacher--student benchmark, what distillation transfers, the experimental evaluation of the design space, and destination-specific training:
+This thesis set out to design and evaluate a local, learned routing policy for LEO constellations. The contributions below cover the teacher--student benchmark, what distillation transfers, the experimental evaluation of the design space, and destination-specific training and summarizes what this work accomplishes:
 
 \begin{itemize}
     \item a matched-input teacher--student benchmark on the same 7500 validation routes, showing that a 49.2~KB INT8 student retains 98.0\% of the teacher's per-hop accuracy and 99.4\% of its delivery at approximately 8~$\mu$s per hop;
