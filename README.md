@@ -50,7 +50,7 @@ The simulator and all evaluation tools share the same three policies:
 | Mode | Behaviour |
 | --- | --- |
 | `loose_pif` *(default)* | Loose Proactive-to-IPA Fallback. Table-first. When the routing table port is invalid (failed link, already-visited neighbour, no route) the model decides. Returns to the table as soon as it is usable again. |
-| `strict_pif` | Strict Proactive-to-IPA Fallback. Table-first, but after the first model invocation the packet keeps using the model instead of returnign to the routing table. |
+| `strict_pif` | Strict Proactive-to-IPA Fallback. Table-first, but after the first model invocation the packet keeps using the model instead of returning to the routing table. |
 | `full_ipa` | Always uses the Intelligent Packet. The model decides at every hop; the routing table is never consulted. |
 
 ---
@@ -76,6 +76,7 @@ The simulator and all evaluation tools share the same three policies:
 │   │   ├── dataset.py              # JSONL → PyG conversion, features, labels, disk cache
 │   │   ├── model.py                # GCNRouter (teacher)
 │   │   ├── student_model.py        # MLPRouter (student)
+│   │   ├── port_mask.py            # Shared router/loss port masks
 │   │   ├── onnx_wrapper.py         # ONNX inference wrapper
 │   │   └── trainer.py              # Training/evaluation loop
 │   ├── training/
@@ -86,11 +87,17 @@ The simulator and all evaluation tools share the same three policies:
 │       ├── verify_routing.py       # Full hop-level + end-to-end report
 │       ├── eval_all.py             # Batch evaluation over several models
 │       ├── plot_results.py         # Comparison charts from evaluation reports
+│       ├── benchmark_inference.py  # PyTorch vs ONNX FP32/INT8 latency and size benchmark
 │       └── test_onnx_inference.py  # ONNX vs PyTorch parity check
 │
-├── ground_stations.json            # Example ground-station catalogue
+├── scripts/                        # Local helper wrappers (git-ignored, hard-coded paths)
+│   ├── distill_and_test.sh
+│   ├── quantize_and_test.sh
+│   └── test.sh
+├── docs/                           # Thesis sources (src/main.tex, src/draft3.tex), compiled PDF and presentation
+├── ground_stations.json            # 25-station ground-station catalogue
 ├── requirements.txt
-└── checkpoints/  onnx_out/  test_results/  data_*/   # generated artifacts (gitignored)
+└── checkpoints/  onnx_out/  test_results/  data_*/   # generated artifacts (git-ignored)
 ```
 
 ---
@@ -182,8 +189,11 @@ python satellite_simulator/generate_dataset.py \
   --seed 42 --workers 8
 ```
 
-Defaults produce a fixed `960/40/1` Walker constellation at 53° and 550 km, six random ground stations,
-and hybrid link failures (50% targeted along active paths, 50% random) with up to 6 simultaneous failures.
+Defaults produce a fixed `960/40/1` Walker constellation at 53° and 550 km, with hybrid link
+failures (50% targeted along active paths, 50% random) and a per-timestep failure count drawn from
+`0..--max-failures` (default 200). When `ground_stations.json` is found, its 25 fixed stations are
+loaded; otherwise six random stations are generated (`--num-rand-stations`). The default run has
+5 runs × 10 snapshots (`--duration 600 --step 60`).
 
 Key options (see `--help` for the full, grouped list):
 
@@ -316,12 +326,14 @@ drop only when a node has no selectable port at all.
 
 ```bash
 python ml_model/training/train_teacher.py \
-  --dir data_960s --model-type gcn --hidden-dim 256 --num-layers 6 \
+  --dir data_960s --hidden-dim 256 --num-layers 6 \
   --epochs 500 --patience 10 --lr 1e-3 --seed 42 \
   --output-model checkpoints/teacher_gcn_256h.pt
 ```
 
-Training uses an 80/20 random split of the snapshots and early stopping on validation accuracy.
+Training defaults are `--hidden-dim 256`, `--num-layers 6`, `--epochs 500`, `--patience 10`,
+`--lr 1e-3` and `--use-hop-features` enabled; `--seed` is unset by default (unseeded). Training uses an
+80/20 random split of the snapshots and early stopping on validation accuracy.
 Pass `--seed` to make the split, model initialization and DataLoader shuffling reproducible. Pass the
 same seed to the evaluation scripts to select the same split.
 
@@ -334,7 +346,15 @@ pair-only classifier. The choice is stored in the checkpoint and auto-detected o
 ### Student model
 
 `MLPRouter` is a three-layer MLP (`in → hidden → hidden/2 → 8`) with LayerNorm (important for INT8
-quantization) and dropout. Supported input sizes are **21, 25, 33 and 42** features.
+quantization) and dropout. Supported input sizes are **21, 25, 33 and 42** features (default 42),
+always taken as the prefix of the 42-feature vector:
+
+| Features | `--in-features` label | Contents |
+| ---: | --- | --- |
+| 21 | compact | interface states, ingress, current node, destination |
+| 25 | cartesian | + relative displacement and distance |
+| 33 | full clean | + 8 port directional cosines |
+| 42 | enhanced | + 8 port distance-progress values and relative plane |
 
 ### Distillation
 
@@ -346,6 +366,8 @@ python ml_model/training/distill_student.py \
   --output-model checkpoints/student_256h_42ft.pt
 ```
 
+Defaults are `--hidden-dim 128`, `--in-features 42`, `--epochs 500`, `--patience 10`, `--lr 1e-3`,
+`--temperature 1.5`, `--alpha 0.1` and masked soft targets enabled; `--seed` is unset by default.
 The loss mixes soft targets from the teacher (temperature-scaled KL) with the hard port labels.
 By default (`--mask-soft-target`) the KL is restricted with the loss mask: down links are removed
 from both the teacher target and the student distribution, and the ingress port is removed only when
@@ -395,8 +417,10 @@ and throughput, compares their file sizes, and writes a Markdown report plus a P
 
 Both evaluation scripts report per-hop accuracy and end-to-end routing metrics. By default they use a
 random 80/20 split and evaluate the validation subset; `--seed` seeds that split. `--eval-all` (alias
-`--no-split`) evaluates every snapshot and disables the split. `--max-routes` limits the number of
-end-to-end routes simulated per snapshot.
+`--no-split`) evaluates every snapshot and disables the split. `--num-snaps` caps the evaluated
+snapshots, and `--max-routes` limits the number of end-to-end routes simulated per snapshot
+(default 100; `0` means all routes). `--eval-path-match` adds exact Global/Local Oracle path-match
+metrics; without it, stretch is still reported.
 
 `--loop-mode` controls how the packet walk handles path history:
 
@@ -428,8 +452,9 @@ python ml_model/testing/verify_routing.py \
 ```
 
 Reports per-hop accuracy and call time, then end-to-end delivery, stretch against the Global Oracle
-(global Dijkstra) and the Local Oracle (per-hop Dijkstra baseline), exact path-match rates, loop rate,
-physical drops and TTL exhaustion.
+(global Dijkstra) and the Local Oracle (per-hop Dijkstra baseline), physical drops and TTL exhaustion.
+`--eval-path-match` adds exact path-match rates; loop metrics are reported when `--loop-mode` is not
+`off`.
 
 ### `eval_all.py` — several models side by side
 
@@ -460,7 +485,10 @@ python ml_model/testing/plot_results.py \
 Metrics: `acc`, `inf_time` (in-situ call time, diagnostic), `latency` (isolated median), `latency_p95`
 (isolated p95), `oracle_str` (Global Oracle stretch), `react_str` (Local Oracle stretch), `deliv`,
 `oracle_match` (Global Oracle exact match), `react_match` (Local Oracle exact match), `loop_rate`,
-`hops_per_route`, `total_invocs`, `phys_drop`, `ttl_exceed`. Run `--help` for the full table.
+`hops_per_route`, `total_invocs`, `phys_drop`, `ttl_exceed`. Run `--help` for the full table. Multiple
+report files can be overlaid with `--combine`; output formats are `png`, `pdf`, `svg`, `html`, `both`
+(PNG + HTML, default) or `all`, written to `test_results/plots/` unless `--output` is given. Charts
+also support `--all-metrics`, keyword filtering, renaming and sorting.
 
 ### Comparing modes fairly
 
@@ -479,14 +507,16 @@ next to the drop and delivery numbers.
 | Path | Contents |
 | --- | --- |
 | `checkpoints/` | Trained teacher/student `.pt` files, grouped by dataset |
-| `checkpoints/fixed_for_ppt/` | The teacher and seven students behind `test_results/fixed_for_ppt/`, with `.pt`, `.onnx` and `_quant.onnx` |
+| `checkpoints/fixed_for_ppt/` | The teacher and seven students behind `test_results/fixed_for_ppt/` (32h, 64h, 128h, and 256h with 21/25/33/42 features), with `.pt`, `.onnx` and `_quant.onnx`; `failure_sweep/` holds the 360 s sweep teacher and 256h/42ft student |
 | `onnx_out/` | Exported and quantized ONNX models |
-| `test_results/` | Evaluation reports (`.md`), charts (`.png`/`.html`) |
+| `test_results/` | Evaluation reports (`.md`) and charts (`.png`/`.html`), including `inference_bench/` |
+| `test_results/fixed_for_ppt/` | Canonical thesis reports: destination strategy and case studies, 50/100/200-failure sweeps, failure mix and strategy, ISL strategy, loop modes, feature tiers, hidden widths, routing-mode comparison, teacher vs student, and performance |
+| `scripts/` | Local helper wrappers for distillation/export/evaluation batches (hard-coded dataset and checkpoint paths) |
 | `data*/`, `demo_data/` | Generated JSONL datasets and `pyg_cache_v2.pt` |
 | `html_visualizations/` | Saved 3D route animations |
 
-All of these are git-ignored. `checkpoints/old/` holds pre-fix archival models (before the canonical port
-ordering was enforced); their metrics are **not** comparable with current checkpoints.
+All artifacts and local helper scripts in these paths are git-ignored (`checkpoints/`, `onnx_out/`,
+`test_results/`, `html_visualizations/`, `data/`, `scripts/*.sh`, and generated JSONL/HTML/model files).
 
 ---
 
