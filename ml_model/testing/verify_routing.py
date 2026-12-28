@@ -540,20 +540,6 @@ def verify_dataset_routing(model, loader, device, max_hops=100, max_degree=8, ro
                                     v_cnt = visited.count(nbr)
                                     logits[idx_nbr] -= 10.0 * v_cnt
 
-                        # if mask_dead_ports:
-                        #     for idx_nbr, nbr in enumerate(neighbors[:max_degree]):
-                        #         if idx_nbr < len(if_states) and if_states[idx_nbr] == 0:
-                        #             logits[idx_nbr] = -float('inf')
-
-                        # if ingress_port >= 0 and ingress_port < max_degree:
-                        #     logits[ingress_port] = -float('inf')
-
-                        # if apply_loop_penalty:
-                        #     for idx_nbr, nbr in enumerate(neighbors[:max_degree]):
-                        #         if nbr in visited and idx_nbr != ingress_port:
-                        #             v_cnt = visited.count(nbr)
-                        #             logits[idx_nbr] -= 10.0 * v_cnt
-
                         for idx_nbr, nbr in enumerate(neighbors[:max_degree]):
                             is_nbr_gs = (data.x[nbr, 3].item() == 0.0) or (hasattr(data, "node_ids") and data.node_ids[nbr].startswith("gs_"))
                             if is_nbr_gs and nbr != dst:

@@ -15,7 +15,7 @@ Traditional routing protocols were designed for networks whose topology changes 
 
 A second constraint is the forwarding hardware. Satellite switches operate on space-grade processors with limited computing power, memory and energy, and a per-hop decision must complete well below one millisecond to avoid queueing delay. A Graph Neural Network (GNN) can exploit the full constellation graph and produce near-optimal next hops, but a full-graph forward pass requires the complete topology and message passing over all nodes, which is too expensive to repeat at every hop. A small local model is cheap enough, but it observes only the current node and its neighbours, so it does not automatically inherit the global view that makes the GNN accurate.
 
-A third constraint is the packet overhead. In the original Intelligent Packet architecture, on which this work is based on, the routing model travels inside the packet header \cite{polverini2026intelligentPacketsEmbeddingMachineLearningModelsIntoNetworkPackets}; later variants relax this assumption and allow the model to be hosted by the router, so the model itself does not need to fit in the header. The per-hop features that the router cannot observe locally must still be carried, however, and the Maximum Transmission Unit (MTU) limits that payload. A compact model and a compact feature vector therefore remain desirable: they keep the per-packet overhead low and preserve the option of embedding the model in the header.
+A third constraint is the packet overhead. In the original Intelligent Packet architecture, on which this work is based, the routing model travels inside the packet header \cite{polverini2026intelligentPacketsEmbeddingMachineLearningModelsIntoNetworkPackets}; later variants relax this assumption and allow the model to be hosted by the router, so the model itself does not need to fit in the header. The per-hop features that the router cannot observe locally must still be carried, however, and the Maximum Transmission Unit (MTU) limits that payload. A compact model and a compact feature vector therefore remain desirable: they keep the per-packet overhead low and preserve the option of embedding the model in the header.
 
 The central problem of this thesis is therefore to obtain the routing quality of a global, graph-based policy while making each forwarding decision locally, in microseconds, from a compact feature vector that keeps the per-packet payload within the MTU.
 
@@ -185,7 +185,7 @@ Because the KL term trains the full distribution, distillation improves the stud
 
 \section{Overall System Overview}
 The general pipeline of the work is described in Figure \ref{fig:pipeline_schema}.
-We generate a dataset consisting of a satellite constellation and feed it to a ML model.
+We generate a dataset consisting of a satellite constellation and feed it to an ML model.
 We then train two ML models through a Teacher-Student Knowledge Distillation \cite{hinton2015distillingknowledgeneuralnetwork} framework. 
 The resulting Student model is converted and quantized \cite{jacob2018quantization,gholami2021survey}, making it ready for deployment.
 
@@ -273,10 +273,10 @@ The full list of arguments is reported in Table~\ref{tab:sat_generator_parameter
 
 \tbox{Example usages of \texttt{generate\_dataset.py}}{
     Default run, fixed 960/40/1 Walker constellation, 6 random GS, 200 hybrid 50\% link failures:\\
-    \texttt{python3 generate\_dataset.py ---dir data}\\
+    \texttt{python3 generate\_dataset.py --dir data}\\
 
     Random Walker constellation per run (seed 42) with fixed GS from JSON file:\\
-    \texttt{python3 generate\_dataset.py ---dir data ---runs 5 ---random-constellation ---seed 42 ---stations stations.json}
+    \texttt{python3 generate\_dataset.py --dir data --runs 5 --random-constellation --seed 42 --stations stations.json}
 }
 
 \subsection{Constellation}
@@ -290,9 +290,9 @@ The Generator creates a Walker constellation, allowing the tweaking of the follo
 \end{itemize}
 For global navigation
 constellations, the results in Guan 2020 \cite{guan2020optimalWalkerConstellationForGlobalNavigation} demonstrate that the optimal constellations with a near-polar Walker
-configuration need 264, 240, 210, 210, 200, 190 and 180 satellites with altitudes of 900, 1000, 1100, 1200,1300, 1400 and 1500 km, respectively. For broadband communications, commercial constellations at 550 km, such as Starlink Shell 1 \cite{ali2026starlink}, deploy 1,584 satellites (72 planes $\times$ 22 satellites at 53° inclination) because they enforce a much stricter minimum elevation angle ($\varepsilon$ = 25°) and prioritize high capacity/redundancy rather than bare minimum geometric visibility.
+configuration need 264, 240, 210, 210, 200, 190 and 180 satellites with altitudes of 900, 1000, 1100, 1200, 1300, 1400 and 1500 km, respectively. For broadband communications, commercial constellations at 550 km, such as Starlink Shell 1 \cite{ali2026starlink}, deploy 1,584 satellites (72 planes $\times$ 22 satellites at 53° inclination) because they enforce a much stricter minimum elevation angle ($\varepsilon$ = 25°) and prioritize high capacity/redundancy rather than bare minimum geometric visibility.
 
-By default, the generator creates a reference Walker Delta constellation with the following parameters: 960 satellites in 40 orbital planes, phasing 1, 53° inclination and 550 km altitude, mimicking the Starlink Shell 1 constellation at a reduced scale. Alternatively, it can generate a Walker constellation with randomized parameters for every run when the \texttt{---random-constellation} argument is passed in the command-line.
+By default, the generator creates a reference Walker Delta constellation with the following parameters: 960 satellites in 40 orbital planes, phasing 1, 53° inclination and 550 km altitude, mimicking the Starlink Shell 1 constellation at a reduced scale. Alternatively, it can generate a Walker constellation with randomized parameters for every run when the \texttt{--random-constellation} argument is passed in the command-line.
 
 \subsection{Network Topology}
 In regards to network topology, these are the configurable parameters:
@@ -333,7 +333,7 @@ To simulate failures, the generator injects between 0 and $K$ (default is $K = 2
     \item hybrid split.
 \end{itemize}
 
-There are 3 strategies for the placemnt of failures.
+There are 3 strategies for the placement of failures.
 \begin{itemize}
     \item \textbf{Random}: samples $K$ edges uniformly from all graph edges.
     \item \textbf{Targeted}: samples $K$ edges from edges lying on active shortest paths.
@@ -356,17 +356,17 @@ For each run $X$, the generator exports two JSONL files:
     \item \texttt{routing\_runX.jsonl}: stores the local Dijkstra shortest path decisions for every satellite pair at each timestep.
 \end{itemize}
 
-The ground stations can be generated at random or can be loaded from a JSON file by passing the \texttt{---stations} command-line argument.
+The ground stations can be generated at random or can be loaded from a JSON file by passing the \texttt{--stations} command-line argument.
 \tbox{Example of ground station list JSON file}{
 \lstinputlisting[language=java]{code/gs_json_ex.json}
 }
 
-The training dataset is created by concatenating the routing decisions from multiple simulation runs. Each run can differ for its failure placement, even when the other parameters are the same.
+The training dataset is created by concatenating the routing decisions from multiple simulation runs. Each run can differ in its failure placement, even when the other parameters are the same.
 
 \section{Orbital Simulator}\label{sec:oracles}
-The routing is carried out by applying Dijkstra's algorithm to the final graph, comprehensive of failures. The algorithm has a nominal view of the entire topology, meaning it knows the position of all the satellites and ground stations, alongside their connecting links, at each timestep but it is not aware of failures in advance. When encountering a failure, the algorithm recomputes the shortest path on the residual graph obtained by removing the broken link. We can thus say that this is a local Dijkstra algorithm, since it needs to encounter a failure in order to discover it. In the remainder of this work, the algorithm computing the shortest path on the complete snapshot with all failed links already removed is called the \emph{Global Oracle}, while the one utilizing this failure-by-failure repair is called the \emph{Local Oracle}.
+The routing is carried out by applying Dijkstra's algorithm to the final graph, including failures. The algorithm has a nominal view of the entire topology, meaning it knows the position of all the satellites and ground stations, alongside their connecting links, at each timestep but it is not aware of failures in advance. When encountering a failure, the algorithm recomputes the shortest path on the residual graph obtained by removing the broken link. We can thus say that this is a local Dijkstra algorithm, since it needs to encounter a failure in order to discover it. In the remainder of this work, the algorithm computing the shortest path on the complete snapshot with all failed links already removed is called the \emph{Global Oracle}, while the one utilizing this failure-by-failure repair is called the \emph{Local Oracle}.
 
-The dataset can be visualized in an HTML file via the \texttt{demo.py} script. By inputing a source and a destination, we can also visualize the shortest path connecting the two positions obtained by running Dijkstra's algorithm on the dataset.
+The dataset can be visualized in an HTML file via the \texttt{demo.py} script. By inputting a source and a destination, we can also visualize the shortest path connecting the two positions obtained by running Dijkstra's algorithm on the dataset.
 
 
 The full list of arguments is reported in Table~\ref{tab:demo_parameters} in Appendix~\ref{app:cli}.
@@ -377,10 +377,10 @@ The full list of arguments is reported in Table~\ref{tab:demo_parameters} in App
     \texttt{python3 demo.py}\\
 
     Larger constellation, custom endpoints, no dataset export:\\
-    \texttt{python3 demo.py --T 960 --P 40 --F 1 --gs1 'New York' --gs2 Tokyo ---no-export-dataset}\\
+    \texttt{python3 demo.py -T 960 -P 40 -F 1 -gs1 'New York' -gs2 Tokyo --no-export-dataset}\\
 
     Visualize an existing dataset instead of simulating a new one:\\
-    \texttt{python3 demo.py ---load-dataset demo\_data ---run-idx 0}
+    \texttt{python3 demo.py --load-dataset demo\_data --run-idx 0}
 }
 
 \section{Teacher Model: GCN}
@@ -585,12 +585,12 @@ The architecture is a 3-layer fully connected network $\texttt{fc1}\to\texttt{fc
 \end{xltabular}}
 
 For activation we use the ReLU function. This choice is made for hardware efficiency as, unlike GELU or Sigmoid, ReLU requires only a single comparison instruction, $\max(0,x)$ \cite{krizhevsky2012imagenet}.
-A very mild droput rate ($p = 0.05$) was introduced during training. High dropout ($p\ge0.2$) degraded routing precision on deterministic grid paths, while zero dropout caused the student to overfit to specific satellite IDs in the training set rather than learning generalized geometric navigation.
+A very mild dropout rate ($p = 0.05$) was introduced during training. High dropout ($p\ge0.2$) degraded routing precision on deterministic grid paths, while zero dropout caused the student to overfit to specific satellite IDs in the training set rather than learning generalized geometric navigation.
 
 The student can be made smaller along three independent axes: the number of input features (Section~\ref{sec:feature_vector}), the width of the hidden layers, and the numeric precision of the weights (Section~\ref{sec:onnx_quant}). The first two are architectural choices made before training; the third is a post-training transformation of the exported artifact. Sections~\ref{sec:feature_tiers} and~\ref{sec:hidden_dim} measure the accuracy, latency and size cost of the first two.
 
 \section{Feature Vector}\label{sec:feature_vector}
-At every satellite hop, the student model constructs and evaluates a 42-element input feature vector carrying the information described in Table~\ref{tab:features}. The 42 values are concatenated in a fixed order, the vector therefore has a constant width regardless of constellation size or node identity. The same vector is supplied to the teacher during training, where it is concatenated to the graph-derived pair representation;
+At every satellite hop, the student model constructs and evaluates a 42-element input feature vector carrying the information described in Table~\ref{tab:features}. The 42 values are concatenated in a fixed order; the vector therefore has a constant width regardless of constellation size or node identity. The same vector is supplied to the teacher during training, where it is concatenated to the graph-derived pair representation.
 At inference the student receives only this vector. It has no graph, no adjacency matrix and no message passing: the model is a plain MLP that maps $\mathbb{R}^{42} \to \mathbb{R}^{8}$ in a single forward pass. The feature tiers in Table~\ref{tab:feature_tiers} shorten the vector to 33, 25 or 21 elements by dropping the optional feature groups. The model outputs the probability distribution over the possible next hops. The outgoing port with the highest probability is selected as the next hop (classes 0 to 7: forward the packet to outgoing interface port 0 through 7).
 
 The choice of node representation is what keeps the vector independent of constellation size. A one-hot encoding of node identity, as used in \cite{polverini2026intelligentPacketsEmbeddingMachineLearningModelsIntoNetworkPackets}, grows with the number of nodes: that evaluation identifies 22 routers with one-hot IDs and needs 39 features in total, whereas applying the same encoding to a constellation of hundreds of satellites would make the input width grow with the constellation and dominate the vector. Replacing the one-hot IDs with normalised Cartesian coordinates and orbital indices keeps the width fixed. Because the model then learns 3D geometric relationships instead of memorizing node numbers, the policy is node-invariant: it works identically for any number of satellites, and the input dimension is independent of the constellation size.
@@ -650,7 +650,7 @@ Six values are taken into account:
     \item $\texttt{sat\_idx}/\texttt{max\_sat\_idx}$
 \end{itemize}
 
-The effective radius in the position terms is the scale used to normalise ECEF coordinates. By default it is 7,000 km, close to the 6,921 km orbital radius of the 550 km-altitude constellation, so coordinates lie roughly in $[-1,1]$. When passing \texttt{---normalize-scale} to the training script it is instead computed per snapshot as the largest node radius, making the representation scale-invariant.
+The effective radius in the position terms is the scale used to normalise ECEF coordinates. By default it is 7,000 km, close to the 6,921 km orbital radius of the 550 km-altitude constellation, so coordinates lie roughly in $[-1,1]$. When passing \texttt{--normalize-scale} to the training script it is instead computed per snapshot as the largest node radius, making the representation scale-invariant.
 
 To let the model distinguish a satellite hop from a ground-station hop and understand where it sits in the constellation, the following design choices were implemented:
 \begin{itemize}
@@ -769,7 +769,7 @@ $$
 $$
 where $\mathcal{L}_{\text{soft}} = T^2 D_{\mathrm{KL}}(p^{(T)}\|q^{(T)})$ is the KL term of Section~\ref{sec:soft_loss} and $\mathcal{L}_{\text{hard}} = \mathcal{L}_{\mathrm{CE}}(\mathbf{z}_S,y)$ the cross-entropy of Section~\ref{sec:hard_loss}. The meaning of the mixing coefficient $\alpha$ and the contribution of each term are discussed in Section~\ref{sec:kd_background}.
 
-The default is $\alpha=0.1$, set through the \texttt{---alpha} flag, i.e. $10\%$ of the weight on the teacher distribution and $90\%$ on the hard label.
+The default is $\alpha=0.1$, set through the \texttt{--alpha} flag, i.e. $10\%$ of the weight on the teacher distribution and $90\%$ on the hard label.
 
 \section{ONNX Export and Quantization}\label{sec:onnx_quant}
 
@@ -800,7 +800,7 @@ The teacher is trained by \texttt{train\_teacher.py}, which builds the PyG snaps
 
 \tbox{Example usage of \texttt{train\_teacher.py}}{
     GCN teacher, 256 hidden units, six layers, 42-feature classifier:\\
-    \texttt{python3 train\_teacher.py ---dir data\_960s ---hidden-dim 256 ---num-layers 6 ---use-hop-features ---epochs 500 ---patience 50 ---seed 42 ---output-model checkpoints/teacher.pt}
+    \texttt{python3 train\_teacher.py --dir data\_960s --hidden-dim 256 --num-layers 6 --use-hop-features --epochs 500 --patience 50 --seed 42 --output-model checkpoints/teacher.pt}
 }
 
 The student is trained by \texttt{distill\_student.py}. The teacher is frozen; only the MLP is updated. The loss mixes the hard oracle label with the temperature-scaled KL divergence over the eight ports, with both terms restricted to the loss mask by default. Table~\ref{tab:distill_student_parameters} in Appendix~\ref{app:cli} lists its arguments.
@@ -808,7 +808,7 @@ The student is trained by \texttt{distill\_student.py}. The teacher is frozen; o
 
 \tbox{Example usage of \texttt{distill\_student.py}}{
     Distil a 256-hidden-unit, 42-feature student with $\alpha=0.1$ and $T=1.5$:\\
-    \texttt{python3 distill\_student.py ---dir data\_960s ---teacher-model checkpoints/teacher.pt ---hidden-dim 256 ---in-features 42 ---alpha 0.1 ---temperature 1.5 ---epochs 500 ---patience 50 ---seed 42 ---output-model checkpoints/student.pt}
+    \texttt{python3 distill\_student.py --dir data\_960s --teacher-model checkpoints/teacher.pt --hidden-dim 256 --in-features 42 --alpha 0.1 --temperature 1.5 --epochs 500 --patience 50 --seed 42 --output-model checkpoints/student.pt}
 }
 
 \section{Automated Evaluation Pipeline}
@@ -858,7 +858,7 @@ The two reference paths are not interchangeable. The \emph{Local Oracle} repairs
     \label{tab:metrics}
 \end{xltabular}}
 
-It is possible to evaluate multiple model checkpoints at once by using the\\\texttt{eval\_all.py} script. This script runs \texttt{verify\_routing.py} for each of the provided models and produces a table comparing the selected metrics, which can be exported to a markdown file. Table~\ref{tab:eval_all_parameters} in Appendix~\ref{app:cli} summarizes the command-line arguments of the script. The \texttt{verify\_routing.py} script evaluates a single model at a time, so it has no model-selection or filtering options; its command-line arguments are listed in Table~\ref{tab:verify_routing_parameters} in Appendix~\ref{app:cli}.
+Multiple model checkpoints can be evaluated at once with the \texttt{eval\_all.py} script. This script runs \texttt{verify\_routing.py} for each of the provided models and produces a table comparing the selected metrics, which can be exported to a markdown file. Table~\ref{tab:eval_all_parameters} in Appendix~\ref{app:cli} summarizes the command-line arguments of the script. The \texttt{verify\_routing.py} script evaluates a single model at a time, so it has no model-selection or filtering options; its command-line arguments are listed in Table~\ref{tab:verify_routing_parameters} in Appendix~\ref{app:cli}.
 
 
 \subsection{Isolated Inference Latency}
@@ -875,12 +875,12 @@ The isolated inference latency removes this environment. The model is given a pr
 \end{itemize}
 Feature construction, port masking, loop handling, Dijkstra and model loading stay outside the timer. For ONNX the raw \texttt{session.run()} call is timed, without the torch-to-numpy wrapper.
 
-The protocol is implemented in \texttt{eval\_all.py} (when passing \texttt{---latency-benchmark}) and in the standalone \texttt{benchmark\_inference.py}. When several backends are compared, each runs a contiguous block of calls after a short reheat, and the blocks alternate between backends. Timing the backends call-by-call in a round-robin instead lets one model's weights be evicted by the next model's footprint; on the machine used for this work that inflated the ONNX latency by roughly a factor of two. The contiguous-block protocol keeps each backend's weights resident while still spreading slow clock drift across backends.
+The protocol is implemented in \texttt{eval\_all.py} (when passing \texttt{--latency-benchmark}) and in the standalone \texttt{benchmark\_inference.py}. When several backends are compared, each runs a contiguous block of calls after a short reheat, and the blocks alternate between backends. Timing the backends call-by-call in a round-robin instead lets one model's weights be evicted by the next model's footprint; on the machine used for this work that inflated the ONNX latency by roughly a factor of two. The contiguous-block protocol keeps each backend's weights resident while still spreading slow clock drift across backends.
 
-The in-situ call time remains available through \texttt{---report-call-time}, but it is reported separately and treated as a diagnostic. Graph models (the GCN teacher) report no isolated latency: a full-snapshot forward computes embeddings for all nodes at once and is not comparable to a single MLP hop decision.
+The in-situ call time remains available through \texttt{--report-call-time}, but it is reported separately and treated as a diagnostic. Graph models (the GCN teacher) report no isolated latency: a full-snapshot forward computes embeddings for all nodes at once and is not comparable to a single MLP hop decision.
 
 \section{3D Interactive Routing Simulator}
-The Interactive Simulator defined in\\\texttt{satellite\_simulator/interactive\_simulator.py} provides a real-time step-by-step packet walk visualization featuring the model's computed port probabilities, the chosen path, the isolated model latency, the in-situ per-hop call time and other metrics. It runs on a given dataset and model and computes a single source-to-destination path.
+The Interactive Simulator in \texttt{satellite\_simulator/}\allowbreak\texttt{interactive\_simulator.py} provides a real-time step-by-step packet walk visualization featuring the model's computed port probabilities, the chosen path, the isolated model latency, the in-situ per-hop call time and other metrics. It runs on a given dataset and model and computes a single source-to-destination path.
 
 
 The full list of arguments is reported in Table~\ref{tab:interactive_sim_parameters} in Appendix~\ref{app:cli}.
@@ -889,15 +889,15 @@ The full list of arguments is reported in Table~\ref{tab:interactive_sim_paramet
 \tbox{Example usages for \texttt{interactive\_simulator.py}}{
     Follow a single route step by step and export the 3D HTML view:
 
-    \texttt{python interactive\_simulator.py -m checkpoints/student.pt -d data ---src London ---dst Paris}\\
+    \texttt{python interactive\_simulator.py -m checkpoints/student.pt -d data --src London --dst Paris}\\
 
     Auto-play the route quickly without opening the visualization:
 
-    \texttt{python interactive\_simulator.py -m checkpoints/student.pt -d data ---src 12 ---dst 987 ---auto ---delay 0.1 ---no-viz}
+    \texttt{python interactive\_simulator.py -m checkpoints/student.pt -d data --src 12 --dst 987 --auto --delay 0.1 --no-viz}
 }
 
 \subsection{Command-Line Interface}
-When running the simulator on a single time step (when the \texttt{---multi-snap} argument is not passed), a command-line interface is shown. The interface provides detailed information at each hop in the simulated path, until the destination is reached or the packet is dropped. An example screenshot is pictured in Figure~\ref{fig:simulator_cli_ex}
+When running the simulator on a single time step (when the \texttt{--multi-snap} argument is not passed), a command-line interface is shown. The interface provides detailed information at each hop in the simulated path, until the destination is reached or the packet is dropped. An example screenshot is pictured in Figure~\ref{fig:simulator_cli_ex}
 
 \clfig{simulator_cli_ex.png}{.55}{The interactive simulator's command-line interface in loose PIF mode. At hop 3 the routing table points to a failed link, so the model selects the port with the highest probability.}{fig:simulator_cli_ex}
 
@@ -915,7 +915,7 @@ At each hop, the user is prompted with an action:
     \item \emph{quit} (\texttt{q}) - terminate the program.
 \end{itemize}
 
-When the \texttt{---auto} argument is passed, the simulator automatically progresses forward to the next hop after a fixed time interval, which can be set with the \texttt{---delay} argument.
+When the \texttt{--auto} argument is passed, the simulator automatically progresses forward to the next hop after a fixed time interval, which can be set with the \texttt{--delay} argument.
 
 
 After the packet reaches the destination or is dropped, the simulator reports the final results, showing some stats, such as path length, hop count, latency and comparisons between the simulated path and the oracle paths. Figure~\ref{fig:simulator_cli_ex2} shows an example of this final report.
@@ -923,7 +923,7 @@ After the packet reaches the destination or is dropped, the simulator reports th
 \clfig{simulator_cli_ex2.png}{.8}{An example of the final stats report of the interactive simulator. The packet was successfully delivered to the destination, following a path that was slightly longer than the optimal one.}{fig:simulator_cli_ex2}
 
 \subsection{3D Visualization}
-The Simulator can also produce a HTML file featuring a 3D visualization of the computed path and the optimal path. The exported visualization can also include multiple timesteps that the user can switch between through the use of a slider.
+The Simulator can also produce an HTML file featuring a 3D visualization of the computed path and the optimal path. The exported visualization can also include multiple timesteps that the user can switch between through the use of a slider.
 
 Each timestep features three different paths, as pictured in Figure~\ref{fig:3d_view_paths}:
 \begin{itemize}
@@ -934,7 +934,7 @@ Each timestep features three different paths, as pictured in Figure~\ref{fig:3d_
 
 The satellite nodes are shown as circles. When a node is on the simulated path, it can have one of two colors:
 \begin{itemize}
-    \item \textcolor{cyan}{blue}, indicating that, at that hop, the satellite's routing table was used to decided the forwarding port;
+    \item \textcolor{cyan}{blue}, indicating that, at that hop, the satellite's routing table was used to decide the forwarding port;
     \item \textcolor{green}{green}, indicating that the model was used instead.
 \end{itemize}
 Satellite nodes that are not on the simulated path are always colored in \textcolor{cyan}{blue}.
@@ -967,12 +967,12 @@ The same rule is applied when the accuracy of a hop is scored: a hop whose Local
 
 Because a U-turn is permitted at a dead end, a route fails as a physical drop only when a node has no selectable port at all. With loop handling in \texttt{off} mode, two adjacent nodes that are dead ends with respect to each other alternate until the TTL expires, and the route is reported as TTL-exceeded rather than as a physical drop.
 
-In a similar fashion, unless the \texttt{---allow-gs-relay} flag is set to true, any port leading directly to a ground station that is not the destination is masked. This is done because in a real scenario a GSL link introduces a signficant degree of latency due to the redirection of the packet towards Earth and later back into orbit.
+In a similar fashion, unless the \texttt{--allow-gs-relays} flag is set to true, any port leading directly to a ground station that is not the destination is masked. This is done because in a real scenario a GSL link introduces a significant degree of latency due to the redirection of the packet towards Earth and later back into orbit.
 
 \subsection{Loop Handling}
 The simulator can be stateful or stateless, depending on the chosen loop mode. In the stateful modes, outgoing ports leading to satellites already recorded in the packet's visited history are penalized in order to avoid potential loops. This is done by reducing the port's corresponding logit by 10 times the number of prior visits. A node is allowed to be revisited once; a loop event is recorded on the third visit to the same node.
 
-Loop handling is controlled by the \texttt{---loop-mode} flag, which accepts four values:
+Loop handling is controlled by the \texttt{--loop-mode} flag, which accepts four values:
 \begin{itemize}
     \item in \texttt{off} mode (default) no path history is used, no route is terminated, and no loop metric is reported;
     \item in \texttt{observe} mode routing is identical to \texttt{off}, but loop events are counted for reporting;
@@ -1045,7 +1045,7 @@ Finally, it should be noted that these are desktop x86 measurements, not flight-
 The input vector can be shortened by dropping optional feature groups, as defined by the four tiers of Table~\ref{tab:feature_tiers}: Compact (21), Relative (25), Full (33) and Enhanced (42). Four students with the same 256-hidden-unit architecture were trained on the same 960-satellite dataset and evaluated as INT8 ONNX artifacts on the same 15 validation snapshots, with seed 42, full IPA routing mode, loop handling off, a TTL of 100 and 500 routes per snapshot (7500 routes in total). Latency is the isolated batch-1 median on a single CPU thread after 200 warm-up and 2000 timed calls.
 
 
-Figures~\ref{fig:plot_features_acc_lat}, \ref{fig:plot_features_deliv}, \ref{fig:plot_features_invoc}, \ref{fig:plot_features_str} and~\ref{fig:plot_features_drop_ttl} report the results metrics tier by tier.
+Figures~\ref{fig:plot_features_acc_lat}, \ref{fig:plot_features_deliv}, \ref{fig:plot_features_invoc}, \ref{fig:plot_features_str} and~\ref{fig:plot_features_drop_ttl} report the results tier by tier.
 
 \clwidefig{plot_features_acc_lat.png}{Feature tiers comparison: per-hop accuracy and isolated latency (INT8).}{fig:plot_features_acc_lat}
 \clfig{plot_features_deliv.png}{.425}{Feature tiers comparison: reachable delivery rate.}{fig:plot_features_deliv}
@@ -1062,7 +1062,7 @@ Latency does not follow the feature count: the four artifacts decide in 8.14--8.
 The hidden width controls the capacity of the MLP. Four students with the full 42-feature input and 32, 64, 128 and 256 hidden units were trained on the same dataset and evaluated with the same protocol and the same 7500 validation routes as Section~\ref{sec:feature_tiers}.
 
 
-Figures~\ref{fig:plot_hidden_dim_acc_lat}, \ref{fig:plot_hidden_dim_deliv}, \ref{fig:plot_hidden_dim_invoc}, \ref{fig:plot_hidden_dim_str} and~\ref{fig:plot_hidden_dim_drop_ttl} report the results metrics at each hidden width.
+Figures~\ref{fig:plot_hidden_dim_acc_lat}, \ref{fig:plot_hidden_dim_deliv}, \ref{fig:plot_hidden_dim_invoc}, \ref{fig:plot_hidden_dim_str} and~\ref{fig:plot_hidden_dim_drop_ttl} report the results at each hidden width.
 
 \clwidefig{plot_hidden_dim_acc_lat.png}{Hidden dimension comparison: per-hop accuracy and isolated latency (INT8).}{fig:plot_hidden_dim_acc_lat}
 \clfig{plot_hidden_dim_deliv.png}{.425}{Hidden dimension comparison: reachable delivery rate.}{fig:plot_hidden_dim_deliv}
@@ -1123,7 +1123,7 @@ The same 256-hidden-unit, 42-feature INT8 student trained on the 960-satellite d
     \label{tab:routing_modes}
 \end{xltabular}}
 
-Table~\ref{tab:routing_modes} reports the measured values. It is important to note that, when operating in a mode that is not full IPA, model invocations and number of hops do not coincide (unlinke in previous comparisons, which all operated in full IPA mode). Strict and loose PIF start from the Local Oracle forwarding table and consult the model only when the table entry is invalid, whereas full IPA consults the model at every hop. Most model calls therefore disappear: from 85,963 (11.46 per route) in full IPA to 32,441 (10.47 per route) in strict PIF and 7,047 (2.28 per route) in loose PIF. Delivery rises from 98.96\% to 99.32\% and 99.84\%, global stretch falls from 1.113 to 1.061 and 1.046, and TTL exhaustion falls from 1.04\% to 0.68\% and 0.16\%. Local stretch follows the same trend (1.078, 1.024 and 1.010). Physical drops are zero in every mode, so all failures are TTL expirations.
+Table~\ref{tab:routing_modes} reports the measured values. It is important to note that, when operating in a mode that is not full IPA, model invocations and number of hops do not coincide (unlike in previous comparisons, which all operated in full IPA mode). Strict and loose PIF start from the Local Oracle forwarding table and consult the model only when the table entry is invalid, whereas full IPA consults the model at every hop. Most model calls therefore disappear: from 85,963 (11.46 per route) in full IPA to 32,441 (10.47 per route) in strict PIF and 7,047 (2.28 per route) in loose PIF. Delivery rises from 98.96\% to 99.32\% and 99.84\%, global stretch falls from 1.113 to 1.061 and 1.046, and TTL exhaustion falls from 1.04\% to 0.68\% and 0.16\%. Local stretch follows the same trend (1.078, 1.024 and 1.010). Physical drops are zero in every mode, so all failures are TTL expirations.
 
 The improvement comes from avoiding model calls rather than from faster inference: the isolated median latency is 7.86, 8.10 and 8.15~$\mu$s for full IPA, strict PIF and loose PIF respectively (p95 8.45, 9.57 and 10.24~$\mu$s), which is within run-to-run noise. The PIF modes are only available when a valid forwarding table can be maintained at the router; they should be read as the best case when such a table exists, while full IPA is the deployable policy when every decision must come from the student alone.
 
@@ -1166,7 +1166,7 @@ The same 256-hidden-unit, 42-feature INT8 student trained on the 960-satellite d
 
 Table~\ref{tab:loop_modes} reports the measured values. Without path history, 78 of the 7500 routes (1.04\%) enter a cycle and run until the TTL expires. The visited-node penalty removes every one of them: delivery rises from 98.96\% to 100.00\%, the walk shortens from 11.46 to 10.63 hops per route, and TTL exhaustion disappears. The small rise in global stretch (1.113 to 1.120) is expected, because the recovered routes now reach the destination instead of being counted as failures, and they take a detour. \texttt{Avoid} and \texttt{terminate} produce identical results: once the penalty removes all loops, the termination rule never fires on this dataset.
 
-The two modes can nevertheless diverge. The penalty exempts the ingress port, so at a node whose only selectable interface is the link back to the previous hop, the conditional port mask leaves that U-turn open and the penalty does not apply. A pair of nodes in that situation can keep bouncing: the second revisit of a node triggers the loop rule, so \texttt{terminate} ends the route as a loop after a handful of hops while \texttt{avoid} keeps walking until the TTL expires. Both outcomes are failures, so delivery is unchanged; what differs is failure attribution and wasted inference. The 960~s dataset contains no such dead-end pair, which is why the two rows coincide.
+The two modes can nevertheless diverge. The penalty exempts the ingress port, so at a node whose only selectable interface is the link back to the previous hop, the conditional port mask leaves that U-turn open and the penalty does not apply. A pair of nodes in that situation can keep bouncing: the second revisit of a node triggers the loop rule, so \texttt{terminate} ends the route as a loop after a handful of hops while \texttt{avoid} keeps walking until the TTL expires. Both outcomes are failures, so delivery is unchanged; what differs is failure attribution and wasted inference. The 960-satellite dataset contains no such dead-end pair, which is why the two rows coincide.
 
 Loop handling is a deployment safeguard rather than a learned behaviour. It is applied to the logits outside the model, so per-hop accuracy is unchanged, and the recovery does not depend on the student. The trade-off is state: \texttt{avoid} requires the router to carry the visited set, whereas the stateless mode needs nothing beyond the current packet header. The penalty therefore belongs with the port mask in the data plane, and it can be enabled when the loop rate justifies the extra state.
 
@@ -1203,7 +1203,7 @@ Figures~\ref{fig:plot_loop_mode_targeted_deliv} and~\ref{fig:plot_loop_mode_targ
 \clwidefig{plot_loop_mode_targeted_deliv.png}{Targeted-failure loop modes: reachable delivery rate and TTL exceeded rate.}{fig:plot_loop_mode_targeted_deliv}
 \clwidefig{plot_loop_mode_targeted_loop.png}{Targeted-failure loop modes: routing loop rate and total number of hops.}{fig:plot_loop_mode_targeted_loop}
 
-\section{Impact of failures strategy}
+\section{Impact of failure strategy}
 \label{sec:failures_strat_tests}
 We generated three matched datasets that differ only in how up to 200 failures are placed in each timestep: \emph{targeted} failures sample edges from the active ground-station shortest paths, \emph{random} failures sample uniformly over all edges, and \emph{hybrid} splits the failures 50/50. The constellation is a Walker Delta of 360 satellites in 18 planes, phasing 1, inclination 53$^\circ$, altitude 550~km, with 25 fixed ground stations and 12 snapshots per dataset (two runs of 1800~s sampled every 300~s). The per-snapshot failure count is drawn uniformly from 0 to 200 and is identical across the three datasets, and the topology and edge sets are identical, so the comparison is matched.
 
@@ -1459,7 +1459,7 @@ incurs.
 
 \section{Key Contributions Summary}
 
-This thesis set out to design and evaluate a local, learned routing policy for LEO constellations. The contributions below cover the teacher--student benchmark, what distillation transfers, the experimental evaluation of the design space, and destination-specific training and summarizes what this work accomplishes:
+This thesis set out to design and evaluate a local, learned routing policy for LEO constellations. The contributions below cover the teacher--student benchmark, what distillation transfers, the experimental evaluation of the design space, and destination-specific training and summarize what this work accomplishes:
 
 \begin{itemize}
     \item a matched-input teacher--student benchmark on the same 7500 validation routes, showing that a 49.2~KB INT8 student retains 98.0\% of the teacher's per-hop accuracy and 99.4\% of its delivery at approximately 8~$\mu$s per hop;
@@ -1485,7 +1485,7 @@ The evaluation is simulation-based, so the best extension for this work is reali
 \appendix
 \chapter{Command-Line Reference}\label{app:cli}
 
-This appendix collects the command-line arguments of the scripts described in Chapters~\ref{ch:system} and~\ref{ch:implementation}. Each table reproduces the output of the script's \texttt{---help} option.
+This appendix collects the command-line arguments of the scripts described in Chapters~\ref{ch:system} and~\ref{ch:implementation}. Each table reproduces the output of the script's \texttt{--help} option.
 
 \section{generate\_dataset.py}
 
@@ -1495,57 +1495,57 @@ This appendix collects the command-line arguments of the scripts described in Ch
     \textbf{Parameter} & \textbf{Description} & \textbf{Default} \\
     \hhline{|=|=|=|}
     \endhead
-    \texttt{---help, -h} & Show the help message and exit & - \\
+    \texttt{--help, -h} & Show the help message and exit & - \\
     \hhline{|=|=|=|}
-    \texttt{---runs} & Number of simulation runs to generate & 5\\
+    \texttt{--runs} & Number of simulation runs to generate & 5\\
     \hline
-    \texttt{---dir, ---data, ---dataset, -d} & Path of the directory where to save the dataset & -\\
+    \texttt{--dir, --data, --dataset, -d} & Path of the directory where to save the dataset & -\\
     \hline
-    \texttt{---duration} & Simulation duration per run (in seconds) & 600\\
+    \texttt{--duration} & Simulation duration per run (in seconds) & 600\\
     \hline
-    \texttt{---step} & Timestep size (in seconds) & 60\\
+    \texttt{--step} & Timestep size (in seconds) & 60\\
     \hline
-    \texttt{---workers} & Number of parallel CPU worker processes to use for generation & Auto\\
+    \texttt{--workers} & Number of parallel CPU worker processes to use for generation & Auto\\
     \hline
-    \texttt{---save-routing-tables} & Save full Dijkstra next-hop routing tables in the dataset (takes a lot of space) & False\\
+    \texttt{--save-routing-tables} & Save full Dijkstra next-hop routing tables in the dataset (takes a lot of space) & False\\
     \hhline{|=|=|=|}
-    \texttt{---seed} & Seed for random generation & 42\\
+    \texttt{--seed} & Seed for random generation & 42\\
     \hline
-    \texttt{---random-constellation} & Create a new random Walker constellation for every run (ignores fixed constellation parameters if passed) & False\\
+    \texttt{--random-constellation} & Create a new random Walker constellation for every run (ignores fixed constellation parameters if passed) & False\\
     \hline
-    \texttt{---num-sats, ---sats} & Number of satellites $T$ of the fixed constellation & 960\\
+    \texttt{--num-sats, --sats} & Number of satellites $T$ of the fixed constellation & 960\\
     \hline
-    \texttt{---planes} & Number of planes $P$ of the fixed constellation & 40\\
+    \texttt{--planes} & Number of planes $P$ of the fixed constellation & 40\\
     \hline
-    \texttt{---phasing} & Phasing parameter $F$ of the fixed constellation & 1\\
+    \texttt{--phasing} & Phasing parameter $F$ of the fixed constellation & 1\\
     \hline
-    \texttt{---inclination, ---inc} & Inclination in degrees of the fixed constellation & 53\\
+    \texttt{--inclination, --inc} & Inclination in degrees of the fixed constellation & 53\\
     \hline
-    \texttt{---altitude, ---alt} & Altitude in km of the fixed constellation & 550\\
+    \texttt{--altitude, --alt} & Altitude in km of the fixed constellation & 550\\
     \hline
-    \texttt{---stations, ---stations-file} & Path to JSON file specifying fixed custom ground stations & None (random)\\
+    \texttt{--stations, --stations-file} & Path to JSON file specifying fixed custom ground stations & None (random)\\
     \hline
-    \texttt{---num-rand-stations} & Number of random ground stations to generate (ignored if \texttt{---stations} is passed) & 6\\
+    \texttt{--num-rand-stations} & Number of random ground stations to generate (ignored if \texttt{--stations} is passed) & 6\\
     \hline
-    \texttt{---target--destination, ---target-dst} & Generate all routes towards one specific destination & None (all)\\
+    \texttt{--target-destination, --target-dst} & Generate all routes towards one specific destination & None (all)\\
     \hhline{|=|=|=|}
-    \texttt{---max-isl} & Maximum ISL distance in meters & 4500000 \\
+    \texttt{--max-isl} & Maximum ISL distance in meters & 4500000 \\
     \hline
-    \texttt{---min-elevation} & Minimum GSL elevation threshold in degrees & 25\\
+    \texttt{--min-elevation} & Minimum GSL elevation threshold in degrees & 25\\
     \hline
-    \texttt{---inter-plane-strategy} & Strategy for inter-plane ISL: \texttt{closest}, \texttt{closest\_adj\_plane}, \texttt{furthest}, \texttt{grid} or \texttt{none} & \texttt{closest}\\
+    \texttt{--inter-plane-strategy} & Strategy for inter-plane ISL: \texttt{closest}, \texttt{closest\_adj\_plane}, \texttt{furthest}, \texttt{grid} or \texttt{none} & \texttt{closest}\\
     \hline
-    \texttt{---gsl-strategy} & Strategy for GSL connections: \texttt{closest}, \texttt{closest\_k} or \texttt{all\_visible} & \texttt{closest\_k}\\
+    \texttt{--gsl-strategy} & Strategy for GSL connections: \texttt{closest}, \texttt{closest\_k} or \texttt{all\_visible} & \texttt{closest\_k}\\
     \hline
-    \texttt{---max-gsl-links} & Maximum GSL links per GS for \texttt{closest\_k} strategy & 8\\
+    \texttt{--max-gsl-links} & Maximum GSL links per GS for \texttt{closest\_k} strategy & 8\\
     \hhline{|=|=|=|}
-    \texttt{---max-failures} & Maximum number $K$ of simultaneous link failures & 200\\
+    \texttt{--max-failures} & Maximum number $K$ of simultaneous link failures & 200\\
     \hline
-    \texttt{---failure-strategy} & Strategy for link failure generation: \texttt{random}, \texttt{targeted} or \texttt{hybrid} & \texttt{hybrid}\\
+    \texttt{--failure-strategy} & Strategy for link failure generation: \texttt{random}, \texttt{targeted} or \texttt{hybrid} & \texttt{hybrid}\\
     \hline
-    \texttt{---hybrid-ratio, ---hybrid-split} & Fraction of failures that are targeted in \texttt{hybrid} failure strategy & 0.5\\
+    \texttt{--hybrid-ratio, --hybrid-split} & Fraction of failures that are targeted in \texttt{hybrid} failure strategy & 0.5\\
     \hline
-    \caption{Command-Line Arguments of the \texttt{generate\_dataset.py} script. Obtained by running the script with the \texttt{---help} argument.}
+    \caption{Command-Line Arguments of the \texttt{generate\_dataset.py} script. Obtained by running the script with the \texttt{--help} argument.}
     \label{tab:sat_generator_parameters}
 \end{xltabular}}
 
@@ -1557,53 +1557,53 @@ This appendix collects the command-line arguments of the scripts described in Ch
     \textbf{Parameter} & \textbf{Description} & \textbf{Default} \\
     \hhline{|=|=|=|}
     \endhead
-    \texttt{---help, -h} & Show the help message and exit & - \\
+    \texttt{--help, -h} & Show the help message and exit & - \\
     \hhline{|=|=|=|}
-    \texttt{--T, ---satellites} & Total number of satellites & 100 \\
+    \texttt{-T, --satellites} & Total number of satellites & 100 \\
     \hline
-    \texttt{--P, ---planes} & Number of orbital planes & 5 \\
+    \texttt{-P, --planes} & Number of orbital planes & 5 \\
     \hline
-    \texttt{--F, --phasing} & Phasing parameter & 1\\
+    \texttt{-F, --phasing} & Phasing parameter & 1\\
     \hline
-    \texttt{-i, ---inclination} & Inclination in degrees & 53\\
+    \texttt{-i, --inclination} & Inclination in degrees & 53\\
     \hline
-    \texttt{--a, ---altitude} & Altitude in km & 550\\
+    \texttt{-a, --altitude} & Altitude in km & 550\\
     \hhline{|=|=|=|}
-    \texttt{--gs1, ---src} & Source ground station ID & None\\
+    \texttt{-gs1, --src} & Source ground station ID & None\\
     \hline
-    \texttt{--gs2, ---dst} & Destination ground station ID & None\\
+    \texttt{-gs2, --dst} & Destination ground station ID & None\\
     \hline
-    \texttt{---stations, ---stations-file} & Path to JSON file specifying custom ground stations & None \\
+    \texttt{--stations, --stations-file} & Path to JSON file specifying custom ground stations & None \\
     \hhline{|=|=|=|}
-    \texttt{--d, ---duration} & Simulation duration in seconds & 1800 \\
+    \texttt{-d, --duration} & Simulation duration in seconds & 1800 \\
     \hline
-    \texttt{--s, ---step} & Simulation time step duration in seconds & 60 \\
+    \texttt{-s, --step} & Simulation time step duration in seconds & 60 \\
     \hline
-    \texttt{---max-isl} & Maximum ISL distance in meters & 4500000 \\
+    \texttt{--max-isl} & Maximum ISL distance in meters & 4500000 \\
     \hline
-    \texttt{---min-elevation} & Minimum GSL elevation threshold in degrees & 25\\
+    \texttt{--min-elevation} & Minimum GSL elevation threshold in degrees & 25\\
     \hline
-    \texttt{---inter-plane-strategy} & Strategy for inter-plane ISL: \texttt{closest}, \texttt{closest\_adj\_plane}, \texttt{furthest}, \texttt{grid} or \texttt{none} & \texttt{closest}\\
+    \texttt{--inter-plane-strategy} & Strategy for inter-plane ISL: \texttt{closest}, \texttt{closest\_adj\_plane}, \texttt{furthest}, \texttt{grid} or \texttt{none} & \texttt{closest}\\
     \hline
-    \texttt{---gsl-strategy} & Strategy for GSL connections: \texttt{closest}, \texttt{closest\_k} or \texttt{all\_visible} & \texttt{closest\_k}\\
+    \texttt{--gsl-strategy} & Strategy for GSL connections: \texttt{closest}, \texttt{closest\_k} or \texttt{all\_visible} & \texttt{closest\_k}\\
     \hline
-    \texttt{---max-gsl-links} & Maximum GSL links per GS for \texttt{closest\_k} strategy & 8\\
+    \texttt{--max-gsl-links} & Maximum GSL links per GS for \texttt{closest\_k} strategy & 8\\
     \hhline{|=|=|=|}
-    \texttt{---max-failures} & Maximum number $K$ of simultaneous link failures & 200\\
+    \texttt{--max-failures} & Maximum number $K$ of simultaneous link failures & 200\\
     \hline
-    \texttt{---failure-strategy} & Strategy for link failure generation: \texttt{random}, \texttt{targeted} or \texttt{hybrid} & \texttt{hybrid}\\
+    \texttt{--failure-strategy} & Strategy for link failure generation: \texttt{random}, \texttt{targeted} or \texttt{hybrid} & \texttt{hybrid}\\
     \hline
-    \texttt{---hybrid-ratio, ---hybrid-split} & Fraction of failures that are targeted in \texttt{hybrid} failure strategy & 0.5\\
+    \texttt{--hybrid-ratio, --hybrid-split} & Fraction of failures that are targeted in \texttt{hybrid} failure strategy & 0.5\\
     \hhline{|=|=|=|}
-    \texttt{---load-dataset, ---load-dir} & Path to an existing dataset directory or topology file to load instead of generating a new simulation & None \\
+    \texttt{--load-dataset, --load-dir} & Path to an existing dataset directory or topology file to load instead of generating a new simulation & None \\
     \hline
-    \texttt{---run-idx, ---run} & Run index to load from multi-run dataset directory & 0 \\
+    \texttt{--run-idx, --run} & Run index to load from multi-run dataset directory & 0 \\
     \hline
-    \texttt{---export-dataset} & Export topology and routing dataset JSONL files. Use \texttt{---no-export-dataset} to skip & True \\
+    \texttt{--export-dataset} & Export topology and routing dataset JSONL files. Use \texttt{--no-export-dataset} to skip & True \\
     \hhline{|=|=|=|}
-    \texttt{---visualization, ---viz} & Generate interactive 3D HTML visualization with optional file name. Use \texttt{---no-visualization} or \texttt{---no-viz} to skip & \texttt{demo\_viz.html} \\
+    \texttt{--visualization, --viz} & Generate interactive 3D HTML visualization with optional file name. Use \texttt{--no-visualization} or \texttt{--no-viz} to skip & \texttt{demo\_viz.html} \\
     \hline
-    \caption{Command-Line Arguments of the \texttt{demo.py} script. Obtained from running it with the \texttt{---help} flag.}
+    \caption{Command-Line Arguments of the \texttt{demo.py} script. Obtained from running it with the \texttt{--help} flag.}
     \label{tab:demo_parameters}
 \end{xltabular}}
 
@@ -1615,29 +1615,29 @@ This appendix collects the command-line arguments of the scripts described in Ch
     \textbf{Parameter} & \textbf{Description} & \textbf{Default} \\
     \hhline{|=|=|=|}
     \endhead
-    \texttt{---help, -h} & Show the help message and exit & - \\
+    \texttt{--help, -h} & Show the help message and exit & - \\
     \hhline{|=|=|=|}
-    \texttt{---epochs, -e} & Number of training epochs & 500 \\
+    \texttt{--epochs, -e} & Number of training epochs & 500 \\
     \hline
-    \texttt{---patience, -p} & Epochs without validation accuracy improvement before early stopping; 0 disables it & 10 \\
+    \texttt{--patience, -p} & Epochs without validation accuracy improvement before early stopping; 0 disables it & 10 \\
     \hhline{|=|=|=|}
-    \texttt{---dir, -d} & Space-separated dataset directories or files & - \\
+    \texttt{--dir, -d} & Space-separated dataset directories or files & - \\
     \hline
-    \texttt{---lr} & Learning rate & $10^{-3}$ \\
+    \texttt{--lr} & Learning rate & $10^{-3}$ \\
     \hline
-    \texttt{---hidden-dim} & Hidden dimension of the GNN & 256 \\
+    \texttt{--hidden-dim} & Hidden dimension of the GNN & 256 \\
     \hline
-    \texttt{---num-layers} & Number of GNN message-passing layers & 6 \\
+    \texttt{--num-layers} & Number of GNN message-passing layers & 6 \\
     \hline
-    \texttt{---use-hop-features, ---no-use-hop-features} & Feed the 42 per-hop features into the classifier. Use the second form for the legacy pair-only teacher & True \\
+    \texttt{--use-hop-features, --no-use-hop-features} & Feed the 42 per-hop features into the classifier. Use the second form for the legacy pair-only teacher & True \\
     \hhline{|=|=|=|}
-    \texttt{---output-model, ---output, -o} & Output checkpoint path for the teacher (\texttt{.pt}), relative to \texttt{checkpoints/} & \texttt{gcn\_router\_teacher\_*.pt} \\
+    \texttt{--output-model, --output, -o} & Output checkpoint path for the teacher (\texttt{.pt}), relative to \texttt{checkpoints/} & \texttt{gcn\_router\_teacher\_*.pt} \\
     \hline
-    \texttt{---seed} & Seed for the snapshot split, initialisation and shuffling. Use the same value at evaluation & None (unseeded) \\
+    \texttt{--seed} & Seed for the snapshot split, initialisation and shuffling. Use the same value at evaluation & None (unseeded) \\
     \hline
-    \texttt{---normalize-scale} & Use scale-invariant normalised features & False \\
+    \texttt{--normalize-scale} & Use scale-invariant normalised features & False \\
     \hline
-    \caption{Command-Line Arguments of the \texttt{train\_teacher.py} script. Obtained by running the script with the \texttt{---help} argument.}
+    \caption{Command-Line Arguments of the \texttt{train\_teacher.py} script. Obtained by running the script with the \texttt{--help} argument.}
     \label{tab:train_teacher_parameters}
 \end{xltabular}}
 
@@ -1649,35 +1649,35 @@ This appendix collects the command-line arguments of the scripts described in Ch
     \textbf{Parameter} & \textbf{Description} & \textbf{Default} \\
     \hhline{|=|=|=|}
     \endhead
-    \texttt{---help, -h} & Show the help message and exit & - \\
+    \texttt{--help, -h} & Show the help message and exit & - \\
     \hhline{|=|=|=|}
-    \texttt{---epochs, -e} & Number of distillation epochs & 500 \\
+    \texttt{--epochs, -e} & Number of distillation epochs & 500 \\
     \hline
-    \texttt{---patience, -p} & Epochs without validation accuracy improvement before early stopping; 0 disables it & 10 \\
+    \texttt{--patience, -p} & Epochs without validation accuracy improvement before early stopping; 0 disables it & 10 \\
     \hhline{|=|=|=|}
-    \texttt{---dir, -d} & Space-separated dataset directories or files & - \\
+    \texttt{--dir, -d} & Space-separated dataset directories or files & - \\
     \hline
-    \texttt{---lr} & Learning rate for the student optimiser & $10^{-3}$ \\
+    \texttt{--lr} & Learning rate for the student optimiser & $10^{-3}$ \\
     \hline
-    \texttt{---temperature, -t} & Softmax temperature $T$ of the distillation target & 1.5 \\
+    \texttt{--temperature, -t} & Softmax temperature $T$ of the distillation target & 1.5 \\
     \hline
-    \texttt{---alpha, -a} & Weight $\alpha$ of the soft term; at 0 only hard labels are used & 0.1 \\
+    \texttt{--alpha, -a} & Weight $\alpha$ of the soft term; at 0 only hard labels are used & 0.1 \\
     \hline
-    \texttt{---mask-soft-target, ---no-mask-soft-target} & Restrict the KL to the loss mask: down links removed, ingress removed only when a forward port exists, label port kept open & True \\
+    \texttt{--mask-soft-target, --no-mask-soft-target} & Restrict the KL to the loss mask: down links removed, ingress removed only when a forward port exists, label port kept open & True \\
     \hhline{|=|=|=|}
-    \texttt{---hidden-dim} & Hidden dimension of the student MLP & 128 \\
+    \texttt{--hidden-dim} & Hidden dimension of the student MLP & 128 \\
     \hline
-    \texttt{---in-features} & Input tier: 21 compact, 25 cartesian, 33 full clean or 42 enhanced & 42 \\
+    \texttt{--in-features} & Input tier: 21 compact, 25 cartesian, 33 full clean or 42 enhanced & 42 \\
     \hline
-    \texttt{---teacher-model, ---teacher, -i} & Input teacher checkpoint (\texttt{.pt}) & - \\
+    \texttt{--teacher-model, --teacher, -i} & Input teacher checkpoint (\texttt{.pt}) & - \\
     \hhline{|=|=|=|}
-    \texttt{---output-model, ---output, -o} & Output checkpoint path for the student, relative to \texttt{/checkpoints} (\texttt{.pt}) & \texttt{student\_router.pt} \\
+    \texttt{--output-model, --output, -o} & Output checkpoint path for the student, relative to \texttt{/checkpoints} (\texttt{.pt}) & \texttt{student\_router.pt} \\
     \hline
-    \texttt{---seed} & Seed for the snapshot split, initialisation and shuffling. Use the same value as for the teacher and evaluation & None (unseeded) \\
+    \texttt{--seed} & Seed for the snapshot split, initialisation and shuffling. Use the same value as for the teacher and evaluation & None (unseeded) \\
     \hline
-    \texttt{---normalize-scale} & Use scale-invariant normalised features & False \\
+    \texttt{--normalize-scale} & Use scale-invariant normalised features & False \\
     \hline
-    \caption{Command-Line Arguments of the \texttt{distill\_student.py} script. Obtained by running the script with the \texttt{---help} argument.}
+    \caption{Command-Line Arguments of the \texttt{distill\_student.py} script. Obtained by running the script with the \texttt{--help} argument.}
     \label{tab:distill_student_parameters}
 \end{xltabular}}
 
@@ -1689,59 +1689,59 @@ This appendix collects the command-line arguments of the scripts described in Ch
     \textbf{Parameter} & \textbf{Description} & \textbf{Default} \\
     \hhline{|=|=|=|}
     \endhead
-    \texttt{---help, -h} & Show the help message and exit & - \\
+    \texttt{--help, -h} & Show the help message and exit & - \\
     \hhline{|=|=|=|}
-    \texttt{---dir, ---data, ---dataset, -d} & Space-separated dataset directories or files to evaluate & - \\
+    \texttt{--dir, --data, --dataset, -d} & Space-separated dataset directories or files to evaluate & - \\
     \hline
-    \texttt{---num-snaps} & Maximum number of snapshots to evaluate & All \\
+    \texttt{--num-snaps} & Maximum number of snapshots to evaluate & All \\
     \hline
-    \texttt{---eval-all, ---no-split} & Evaluate every snapshot instead of a random 80/20 validation subset & False \\
+    \texttt{--eval-all, --no-split} & Evaluate every snapshot instead of a random 80/20 validation subset & False \\
     \hline
-    \texttt{---no-cache} & Disable the PyG disk cache and re-parse the raw JSONL files & False \\
+    \texttt{--no-cache} & Disable the PyG disk cache and re-parse the raw JSONL files & False \\
     \hhline{|=|=|=|}
-    \texttt{---models, -m} & Space-separated checkpoint paths or directories containing checkpoints & - \\
+    \texttt{--models, -m} & Space-separated checkpoint paths or directories containing checkpoints & - \\
     \hline
-    \texttt{---filter-models, ---filter} & Only evaluate models whose names contain all of these keywords & None (all) \\
+    \texttt{--filter-models, --filter} & Only evaluate models whose names contain all of these keywords & None (all) \\
     \hline
-    \texttt{---filter-any, ---filter-or} & Match any of the filter keywords instead of all & False \\
+    \texttt{--filter-any, --filter-or} & Match any of the filter keywords instead of all & False \\
     \hhline{|=|=|=|}
-    \texttt{---routing-mode, ---mode} & Routing mode: \texttt{loose\_pif}, \texttt{strict\_pif} or \texttt{full\_ipa} & \texttt{loose\_pif} \\
+    \texttt{--routing-mode, --mode} & Routing mode: \texttt{loose\_pif}, \texttt{strict\_pif} or \texttt{full\_ipa} & \texttt{loose\_pif} \\
     \hline
-    \texttt{---max-hops, ---ttl} & Maximum TTL/hops for the packet walk & 100 \\
+    \texttt{--max-hops, --ttl} & Maximum TTL/hops for the packet walk & 100 \\
     \hline
-    \texttt{---target-destination, ---target-dst} & Evaluate all routes towards one specific destination node & None \\
+    \texttt{--target-destination, --target-dst} & Evaluate all routes towards one specific destination node & None \\
     \hline
-    \texttt{---loop-mode} & Loop handling: \texttt{off}, \texttt{observe}, \texttt{avoid} or \texttt{terminate} & \texttt{off} \\
+    \texttt{--loop-mode} & Loop handling: \texttt{off}, \texttt{observe}, \texttt{avoid} or \texttt{terminate} & \texttt{off} \\
     \hhline{|=|=|=|}
-    \texttt{---seed} & Seed for the random 80/20 validation split & None \\
+    \texttt{--seed} & Seed for the random 80/20 validation split & None \\
     \hline
-    \texttt{---max-routes} & Maximum routes per snapshot to simulate (0 = all) & 100 \\
+    \texttt{--max-routes} & Maximum routes per snapshot to simulate (0 = all) & 100 \\
     \hline
-    \texttt{---only-model-routes, ---eval-model-only} & Only evaluate routes where the model decision was used at least once & False \\
+    \texttt{--only-model-routes, --eval-model-only} & Only evaluate routes where the model decision was used at least once & False \\
     \hline
-    \texttt{---eval-path-match, ---path-match} & Compute exact path match against the Global and Local Oracles (path stretch is always computed) & False \\
+    \texttt{--eval-path-match, --path-match} & Compute exact path match against the Global and Local Oracles (path stretch is always computed) & False \\
     \hline
-    \texttt{---normalize-scale} & Use scale-invariant normalised features & False \\
+    \texttt{--normalize-scale} & Use scale-invariant normalised features & False \\
     \hline
-    \texttt{---latency-device} & Device for inference: \texttt{auto} (GPU if available) or \texttt{cpu} & \texttt{auto} \\
+    \texttt{--latency-device} & Device for inference: \texttt{auto} (GPU if available) or \texttt{cpu} & \texttt{auto} \\
     \hline
-    \texttt{---report-call-time} & Add the in-situ per-hop call time (diagnostic only) & False \\
+    \texttt{--report-call-time} & Add the in-situ per-hop call time (diagnostic only) & False \\
     \hline
-    \texttt{---latency-benchmark} & Add isolated forward-pass latency columns (batch 1, CPU, one thread) & False \\
+    \texttt{--latency-benchmark} & Add isolated forward-pass latency columns (batch 1, CPU, one thread) & False \\
     \hline
-    \texttt{---latency-iterations} & Timed forward passes per model for \texttt{---latency-benchmark} & 2000 \\
+    \texttt{--latency-iterations} & Timed forward passes per model for \texttt{--latency-benchmark} & 2000 \\
     \hline
-    \texttt{---latency-warmup} & Warm-up forward passes per model for \texttt{---latency-benchmark} & 200 \\
+    \texttt{--latency-warmup} & Warm-up forward passes per model for \texttt{--latency-benchmark} & 200 \\
     \hline
-    \texttt{---latency-inputs} & Number of real feature vectors used for \texttt{---latency-benchmark} & 256 \\
+    \texttt{--latency-inputs} & Number of real feature vectors used for \texttt{--latency-benchmark} & 256 \\
     \hhline{|=|=|=|}
-    \texttt{---model-names, ---names, ---labels} & Custom display names, positional or as \texttt{key=value} pairs & None \\
+    \texttt{--model-names, --names, --labels} & Custom display names, positional or as \texttt{key=value} pairs & None \\
     \hline
-    \texttt{---rename} & Rename models using \texttt{key=value} mappings & None \\
+    \texttt{--rename} & Rename models using \texttt{key=value} mappings & None \\
     \hline
-    \texttt{---save, ---save-md, ---save-output, ---output-md, -o} & Save the results as a markdown table, optionally to a given filepath & None \\
+    \texttt{--save, --save-md, --save-output, --output-md, -o} & Save the results as a markdown table, optionally to a given filepath & None \\
     \hline
-    \caption{Command-Line Arguments of the \texttt{eval\_all.py} script. Obtained by running the script with the \texttt{---help} argument.}
+    \caption{Command-Line Arguments of the \texttt{eval\_all.py} script. Obtained by running the script with the \texttt{--help} argument.}
     \label{tab:eval_all_parameters}
 \end{xltabular}}
 
@@ -1753,41 +1753,41 @@ This appendix collects the command-line arguments of the scripts described in Ch
     \textbf{Parameter} & \textbf{Description} & \textbf{Default} \\
     \hhline{|=|=|=|}
     \endhead
-    \texttt{---help, -h} & Show the help message and exit & - \\
+    \texttt{--help, -h} & Show the help message and exit & - \\
     \hhline{|=|=|=|}
-    \texttt{---model, ---model-path, -m} & Path to the student MLP checkpoint (\texttt{.pt}) & - \\
+    \texttt{--model, --model-path, -m} & Path to the student MLP checkpoint (\texttt{.pt}) & - \\
     \hline
-    \texttt{---dir, ---data, ---dataset, ---dataset-dir, -d} & Space-separated dataset directories or files to evaluate & - \\
+    \texttt{--dir, --data, --dataset, --dataset-dir, -d} & Space-separated dataset directories or files to evaluate & - \\
     \hline
-    \texttt{---num-snaps} & Maximum number of snapshots to evaluate & All \\
+    \texttt{--num-snaps} & Maximum number of snapshots to evaluate & All \\
     \hline
-    \texttt{---eval-all, ---no-split} & Evaluate every snapshot instead of a random 80/20 validation subset & False \\
+    \texttt{--eval-all, --no-split} & Evaluate every snapshot instead of a random 80/20 validation subset & False \\
     \hline
-    \texttt{---no-cache} & Disable the PyG disk cache and re-parse the raw JSONL files & False \\
+    \texttt{--no-cache} & Disable the PyG disk cache and re-parse the raw JSONL files & False \\
     \hhline{|=|=|=|}
-    \texttt{---routing-mode, ---mode} & Routing mode: \texttt{loose\_pif}, \texttt{strict\_pif} or \texttt{full\_ipa} & \texttt{loose\_pif} \\
+    \texttt{--routing-mode, --mode} & Routing mode: \texttt{loose\_pif}, \texttt{strict\_pif} or \texttt{full\_ipa} & \texttt{loose\_pif} \\
     \hline
-    \texttt{---max-hops, ---ttl} & Maximum TTL/hops for the packet walk & 100 \\
+    \texttt{--max-hops, --ttl} & Maximum TTL/hops for the packet walk & 100 \\
     \hline
-    \texttt{---target-destination, ---target-dst} & Evaluate all routes towards one specific destination node & None \\
+    \texttt{--target-destination, --target-dst} & Evaluate all routes towards one specific destination node & None \\
     \hline
-    \texttt{---loop-mode} & Loop handling: \texttt{off}, \texttt{observe}, \texttt{avoid} or \texttt{terminate} & \texttt{off} \\
+    \texttt{--loop-mode} & Loop handling: \texttt{off}, \texttt{observe}, \texttt{avoid} or \texttt{terminate} & \texttt{off} \\
     \hline
-    \texttt{---mask-dead-ports, ---no-mask-dead-ports} & Enable or disable switch interface masking for dead links & True \\
+    \texttt{--mask-dead-ports, --no-mask-dead-ports} & Enable or disable switch interface masking for dead links & True \\
     \hhline{|=|=|=|}
-    \texttt{---seed} & Seed for the random 80/20 validation split & None \\
+    \texttt{--seed} & Seed for the random 80/20 validation split & None \\
     \hline
-    \texttt{---max-routes} & Maximum routes per snapshot to simulate (0 = all) & 100 \\
+    \texttt{--max-routes} & Maximum routes per snapshot to simulate (0 = all) & 100 \\
     \hline
-    \texttt{---only-model-routes, ---eval-model-only} & Only evaluate routes where the model decision was used at least once & False \\
+    \texttt{--only-model-routes, --eval-model-only} & Only evaluate routes where the model decision was used at least once & False \\
     \hline
-    \texttt{---eval-path-match, ---eval-path-matches, ---path-match} & Compute exact path match against the Global and Local Oracles (path stretch is always computed) & False \\
+    \texttt{--eval-path-match, --eval-path-matches, --path-match} & Compute exact path match against the Global and Local Oracles (path stretch is always computed) & False \\
     \hline
-    \texttt{---normalize-scale} & Use scale-invariant normalised features & False \\
+    \texttt{--normalize-scale} & Use scale-invariant normalised features & False \\
     \hline
-    \texttt{---latency-device} & Device for inference: \texttt{auto} (GPU if available) or \texttt{cpu} & \texttt{auto} \\
+    \texttt{--latency-device} & Device for inference: \texttt{auto} (GPU if available) or \texttt{cpu} & \texttt{auto} \\
     \hline
-    \caption{Command-Line Arguments of the \texttt{verify\_routing.py} script. Obtained by running the script with the \texttt{---help} argument.}
+    \caption{Command-Line Arguments of the \texttt{verify\_routing.py} script. Obtained by running the script with the \texttt{--help} argument.}
     \label{tab:verify_routing_parameters}
 \end{xltabular}}
 
@@ -1799,38 +1799,38 @@ This appendix collects the command-line arguments of the scripts described in Ch
         \textbf{Parameter} & \textbf{Description} & \textbf{Default} \\
         \hhline{|=|=|=|}
         \endhead
-        \texttt{---help, -h} & Show the help message and exit & - \\
+        \texttt{--help, -h} & Show the help message and exit & - \\
         \hhline{|=|=|=|}
-        \texttt{---model-path, ---model, -m} & Path to model checkpoint & -\\
+        \texttt{--model-path, --model, -m} & Path to model checkpoint & -\\
         \hline
-        \texttt{---dir, ---data, ---dataset, -d} & Path of the directory containing dataset files & -\\
+        \texttt{--dir, --data, --dataset, -d} & Path of the directory containing dataset files & -\\
         \hline
-        \texttt{---run-idx, ---run} & Run index to load from multi-run dataset directory & 0\\
+        \texttt{--run-idx, --run} & Run index to load from multi-run dataset directory & 0\\
         \hline
-        \texttt{---snap-idx, -t} & Snapshot (timestep) index in dataset to simulate & 0\\
+        \texttt{--snap-idx, -t} & Snapshot (timestep) index in dataset to simulate & 0\\
         \hhline{|=|=|=|}
-        \texttt{---src} & Source satellite/node ID or index & Auto\\
+        \texttt{--src} & Source satellite/node ID or index & Auto\\
         \hline
-        \texttt{---dst} & Destination satellite node ID or index & Auto\\
+        \texttt{--dst} & Destination satellite node ID or index & Auto\\
         \hline
-        \texttt{---routing-mode, ---mode} & Routing mode to be chosen between \texttt{loose\_pif}, \texttt{strict\_pif} or \texttt{full\_ipa} & \texttt{loose\_pif}\\
+        \texttt{--routing-mode, --mode} & Routing mode to be chosen between \texttt{loose\_pif}, \texttt{strict\_pif} or \texttt{full\_ipa} & \texttt{loose\_pif}\\
         \hline
-        \texttt{---max-hops, ---ttl} & Maximum TTL/hops for packet walk & 100\\
+        \texttt{--max-hops, --ttl} & Maximum TTL/hops for packet walk & 100\\
         \hline
-        \texttt{---allow-gs-relay} & Allow GS to act as intermediate relay hops & False\\
+        \texttt{--allow-gs-relays} & Allow GS to act as intermediate relay hops & False\\
         \hline
-        \texttt{---loop-mode} & Loop handling mode: \texttt{off}, \texttt{observe}, \texttt{avoid} or \texttt{terminate} & \texttt{off}\\
+        \texttt{--loop-mode} & Loop handling mode: \texttt{off}, \texttt{observe}, \texttt{avoid} or \texttt{terminate} & \texttt{off}\\
         \hhline{|=|=|=|}
-        \texttt{---auto} & Auto-play route walk to completion (ignored if \texttt{---multi-snap} is passed) & False \\
+        \texttt{--auto} & Auto-play route walk to completion (ignored if \texttt{--multi-snap} is passed) & False \\
         \hline
-        \texttt{---delay} & Delay in seconds between steps during auto-play & 0.5\\
+        \texttt{--delay} & Delay in seconds between steps during auto-play & 0.5\\
         \hhline{|=|=|=|}
-        \texttt{---visualization, ---viz, ---export-html, ---html} & Generate a 3D HTML visualization. Pass \texttt{---no-visualization}, \texttt{---no-viz} or \texttt{---no-html} to disable & \texttt{route.html}\\
+        \texttt{--visualization, --viz, --export-html, --html} & Generate a 3D HTML visualization. Pass \texttt{--no-visualization}, \texttt{--no-viz} or \texttt{--no-html} to disable & \texttt{route.html}\\
         \hline
-        \texttt{---multi-snap}, \texttt{---all-snaps} & Evaluate route and export multi-snapshot slider in HTML visualization across dataset snapshots & False\\
+        \texttt{--multi-snap}, \texttt{--all-snaps} & Evaluate route and export multi-snapshot slider in HTML visualization across dataset snapshots & False\\
         \hline
-        \texttt{---num-snaps} & Number of snapshots to simulate for multi-snapshot slider & All\\
+        \texttt{--num-snaps} & Number of snapshots to simulate for multi-snapshot slider & All\\
         \hline
-    \caption{Command-Line Arguments of the \texttt{interactive\_simulator.py} script. Obtained by running it with the \texttt{---help} flag.}
+    \caption{Command-Line Arguments of the \texttt{interactive\_simulator.py} script. Obtained by running it with the \texttt{--help} flag.}
     \label{tab:interactive_sim_parameters}
 \end{xltabular}}

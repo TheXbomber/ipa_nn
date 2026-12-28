@@ -295,7 +295,6 @@ def main():
     def run_int8_batch(x):
         return sess_int8.run([out_name], {in_name: x})[0]
 
-    # ---- numerical parity on the full input batch -------------------------
     logits_pt = run_pt_batch(x_all)
     logits_fp32 = run_fp32_batch(x_all)
     logits_int8 = run_int8_batch(x_all)
@@ -321,7 +320,6 @@ def main():
         acc["ONNX FP32"] = float((pred_fp32 == y_all).mean() * 100.0)
         acc["ONNX INT8"] = float((pred_int8 == y_all).mean() * 100.0)
 
-    # ---- size -------------------------------------------------------------
     n_params = sum(p.numel() for p in pytorch_model.parameters())
     sizes = {
         "PyTorch FP32": os.path.getsize(ckpt),
@@ -329,7 +327,6 @@ def main():
         "ONNX INT8": os.path.getsize(onnx_int8),
     }
 
-    # ---- latency ----------------------------------------------------------
     pt_forward = pytorch_model
 
     rows_np = [x_all[i:i + 1] for i in range(x_all.shape[0])]
@@ -350,7 +347,6 @@ def main():
     if not args.no_plot:
         plot_results(lat, sizes, labels, png_path, pdf_path, speedups=speedups)
 
-    # ---- report -----------------------------------------------------------
     base_lat = lat["PyTorch FP32"]["median"]
     lines = []
     lines.append(f"# Inference Benchmark — `{stem}`\n")
