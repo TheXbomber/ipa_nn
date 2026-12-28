@@ -9,6 +9,8 @@ The simulator builds a Walker Delta constellation, derives inter-satellite (ISL)
 Those records are used to train a **GNN teacher**, which is then distilled into a **small MLP student**
 suitable for ONNX export and quantization.
 
+![Simulator Globe](./docs/globe_ref.png)
+
 ---
 
 ## How it works
